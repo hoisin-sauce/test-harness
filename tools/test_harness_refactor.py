@@ -328,6 +328,35 @@ def test_task_bundle_linter_accepts_all_bundles_and_rejects_bad(tmp_path):
     assert "hidden/ directory missing" in joined
     assert "cycle" in joined
 
+    # closure checks reject missing repo/phase files, absent imports and
+    # undeclared package export edits.
+    repo = tmp_path / "repo"
+    (repo / "notes").mkdir(parents=True)
+    (repo / "notes" / "store.py").write_text("class Store: pass\n",
+                                             encoding="utf-8")
+    closure = tmp_path / "closure"
+    (closure / "visible").mkdir(parents=True)
+    (closure / "visible" / "test_closure.py").write_text(
+        "from notes.absent import thing\n", encoding="utf-8")
+    (closure / "task.json").write_text(json.dumps({
+        "id": "closure", "title": "closure", "repo": str(repo),
+        "package": "notes",
+        "spec": ["Phase 1: add notes/missing.py.", "Re-export helpers from notes/__init__.py."],
+        "required_files": ["notes/store.py"],
+        "phases": [{"id": 1, "goal": "add", "files": ["notes/missing.py"]}],
+        "visible": True, "hidden": True, "hidden/tests": [],
+    }), encoding="utf-8")
+    (closure / "hidden").mkdir()
+    (closure / "hidden" / "test_h.py").write_text(
+        "def test_h():\n    assert True\n", encoding="utf-8")
+    res2 = task_lint.lint_task_bundle(closure)
+    assert res2["ok"] is False
+    joined2 = "\n".join(res2["errors"])
+    assert "neither in the task repo nor declared" in joined2
+    assert "hidden test" not in joined2
+    assert "imports notes.absent" in joined2
+    assert "notes/__init__.py" in joined2
+
 
 def test_runtime_prompting_extraction_proxy_monkeypatch_compat(monkeypatch):
     import longscope_twoagent as ta

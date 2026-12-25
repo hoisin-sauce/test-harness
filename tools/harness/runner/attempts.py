@@ -24,9 +24,23 @@ from harness.compat import CallProxy
 LEGACY_MODULE = "longscope_task"
 
 
+def _legacy_module():
+    """Resolve the legacy longscope_task module (also under direct __main__)."""
+    legacy = sys.modules.get("longscope_task")
+    if legacy is not None:
+        return legacy
+    main_mod = sys.modules.get("__main__")
+    try:
+        if Path(getattr(main_mod, "__file__", "") or "").name == "longscope_task.py":
+            return main_mod
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
 def _sync_lt_globals() -> None:
     """Refresh module globals from tools/longscope_task (monkeypatch compat)."""
-    legacy = sys.modules.get("longscope_task")
+    legacy = _legacy_module()
     if legacy is None:
         return
     g = globals()
@@ -184,11 +198,21 @@ def _run_attempt_impl(args, base_task: dict, task_dir: Path, planned_text: str,
     _agent_log.configure(out_path)
     _journal.configure(out_path=out_path)
     suffix = f"-a{attempt_idx + 1}" if total > 1 else ""
-    ws = seed_workspace(task["id"], suffix=suffix)
+    task_repo_raw = str(task.get("_repo_root") or "").strip()
+    seed_repo = Path(task_repo_raw) if task_repo_raw else None
+    if seed_repo is not None:
+        ws = seed_workspace(task["id"], suffix=suffix, repo=seed_repo)
+    else:
+        ws = seed_workspace(task["id"], suffix=suffix)
+    seed_issues = verify_task_seed(task, ws, seed_repo) if seed_repo is not None else []
     result = {"task": task["id"], "mode": args.mode, "workspace": str(ws),
               "schema_version": _outcome.SCHEMA_VERSION,
               "harness_version": _outcome.TOOL_VERSION,
               "oracle_ok": None, "corpus_ok": None}
+    if seed_repo is not None:
+        result["repo_root"] = str(seed_repo)
+    if seed_issues:
+        result["seed_error"] = seed_issues
     if out_path is not None:
         result["out"] = str(out_path)
     if total > 1:
@@ -328,6 +352,21 @@ def _run_attempt_impl(args, base_task: dict, task_dir: Path, planned_text: str,
         if out_path:
             out_path.write_text(text, encoding="utf-8")
         return res
+
+    if seed_issues:
+        result["red_expected"] = False
+        result["error"] = ("task seed identity mismatch: "
+                           + "; ".join(seed_issues[:4]))
+        result["skipped_final_gates"] = "seed_preflight"
+        result["elapsed_s"] = round(time.time() - t_attempt_start, 1)
+        bench["attempt_wall_s"] = round(time.time() - t_attempt_start, 3)
+        _events.emit("seed_mismatch", task=task.get("id"),
+                     repo=str(seed_repo or ""), issues=seed_issues[:8])
+        _agent_log.log_action(
+            "validator", "Task seed preflight failed",
+            text=result["error"],
+            data={"repo": str(seed_repo or ""), "issues": seed_issues[:8]})
+        return _finish_early(result)
 
     t0_attempt = time.time()
     oracle = copy.deepcopy(oracle_base) if oracle_base is not None else None

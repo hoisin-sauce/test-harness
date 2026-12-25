@@ -2012,3 +2012,55 @@ def test_chat_raw_transcript_keeps_tool_turns(tmp_path, monkeypatch):
     assert "SYS" in seen["prompt"] and "TASK" in seen["prompt"]
     assert '{"read":["a.py"]}' in seen["prompt"]
     assert "TOOL RESULT:" in seen["prompt"]
+
+
+def test_declared_targets_manifest_includes_missing_create_paths(tmp_path):
+    ws = tmp_path / "ws"
+    (ws / "pkg").mkdir(parents=True)
+    (ws / "pkg" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    task = {"required_files": ["pkg/a.py", "newpkg/mod.py"],
+            "extra_context": ["pkg/a.py"]}
+    ctx = ta.build_common_context(ws, task, "spec", {})
+    assert "DECLARED TARGET FILES" in ctx
+    assert "pkg/a.py" in ctx and "newpkg/mod.py" in ctx
+    assert "NEW FILES" in ctx and "whole_file" in ctx
+    hint = ta.first_failure_hint({"tail": [
+        "E ModuleNotFoundError: No module named 'notes'"]}, ws, [])
+    assert "notes" in hint["text"]
+    assert "create the declared module/package file" in hint["text"]
+
+
+def test_looks_truncated_json_detection():
+    assert ta._looks_truncated_json('{"edits":[{"path":"a.py","find":"x"') is True
+    assert ta._looks_truncated_json('{"edits":[]}') is False
+    assert ta._looks_truncated_json("I need to know the schema.") is False
+    assert ta._looks_truncated_json("") is False
+
+
+def test_undefined_local_reference_fixer_skips_locally_bound_names(tmp_path):
+    ws = tmp_path / "ws"
+    (ws / "pkg").mkdir(parents=True)
+    (ws / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+    target = ws / "pkg" / "a.py"
+    target.write_text(
+        "COUNT = 2\n\n"
+        "def f(items):\n"
+        "    count = 1\n"
+        "    return count + len(items)\n",
+        encoding="utf-8")
+    before = target.read_text(encoding="utf-8")
+    fixed = ta.fix_undefined_local_references(
+        ws, "pkg/a.py:4: undefined name(s) count referenced at runtime")
+    assert fixed == []
+    assert target.read_text(encoding="utf-8") == before
+    # An attribute/keyword use is not a module-symbol drift rewrite either.
+    target.write_text(
+        "HELPER_VALUE = 2\n\n"
+        "def f(obj, g):\n"
+        "    return obj.HELPER, g(HELPER=1)\n",
+        encoding="utf-8")
+    before2 = target.read_text(encoding="utf-8")
+    fixed2 = ta.fix_undefined_local_references(
+        ws, "pkg/a.py:4: undefined name(s) HELPER referenced at runtime")
+    assert fixed2 == []
+    assert target.read_text(encoding="utf-8") == before2

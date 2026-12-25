@@ -14,6 +14,7 @@ from pathlib import Path
 from harness.config import HarnessConfig
 from harness.context import PhaseContext, RunContext, RunState
 from harness.phase import executor as _phase_executor
+from harness.prompting.files import declared_targets_manifest
 
 _OWN_NAMES = {
     "run", "_sync_legacy_globals", "_phase_executor", "PhaseContext",
@@ -339,15 +340,20 @@ def run(ws: Path, task: dict, log: Path, max_phases: int | None = None,
         else:
             # the planner writes the phase list, so it needs the module inventory too
             plan_ctx = module_manifest(ws)
+            plan_ctx = declared_targets_manifest(ws, task) + plan_ctx
             plan_msg = (f"TASK:\n{spec}\n\n{task_phases_text(task)}\n\n{planned}{plan_ctx}"
                         f"FILES (task-required; include all, plus other existing modules from the manifest when needed):\n{files_list}")
+
+            plan_task_phases = task.get("phases") if isinstance(task.get("phases"), list) else []
+            required_plan_phases = len(plan_task_phases) if plan_task_phases else 3
 
             def _plan_validation_error(p) -> str | None:
                 if not isinstance(p, dict):
                     return "plan JSON must be an object"
                 phases = p.get("phases")
-                if not isinstance(phases, list) or len(phases) < 3:
-                    return "plan JSON missing a >=3 phase list"
+                if not isinstance(phases, list) or len(phases) < required_plan_phases:
+                    return (f"plan JSON missing a >={required_plan_phases} "
+                            "phase list")
                 for item in phases:
                     if not isinstance(item, dict):
                         return "plan phase entry must be an object"
@@ -391,7 +397,11 @@ def run(ws: Path, task: dict, log: Path, max_phases: int | None = None,
                     [{"role": "system", "content": PLAN_PHASES_SYS},
                      {"role": "user", "content": plan_msg +
                       "\n\nYour previous reply was not a plan. It must have a \"phases\""
-                      " array with at least 3 objects. Reply with ONLY this shape:\n"
+                      f" array with at least {required_plan_phases} objects."
+                      + (" TASK PHASES were supplied: keep exactly those phases, ids, goals,"
+                         " file ownership, dependencies and order."
+                         if plan_task_phases else "")
+                      + " Reply with ONLY this shape:\n"
                       '{"phases":[{"id":1,"goal":"short goal","files":["relative/path.py"],'
                       '"depends_on":[]}],"invariants":["one line"]}'
                       "\nKeep every goal to 6 words and at most 2 files."}],

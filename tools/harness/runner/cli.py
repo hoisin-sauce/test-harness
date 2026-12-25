@@ -86,6 +86,21 @@ def main() -> int:
     else:
         REPO = DEFAULT_REPO
         PY = DEFAULT_PY
+    # Legacy facades close over longscope_task globals; propagate the resolved
+    # task repo/python so seeding/reference builds never use the default repo.
+    try:
+        _legacy_lt = sys.modules.get("longscope_task")
+        if _legacy_lt is None:
+            _main_mod = sys.modules.get("__main__")
+            _mf = str(getattr(_main_mod, "__file__", "") or "")
+            if Path(_mf).name == "longscope_task.py":
+                _legacy_lt = _main_mod
+        if _legacy_lt is not None:
+            _legacy_lt.REPO = REPO
+            _legacy_lt.PY = PY
+            _legacy_lt._repo_root = str(REPO)
+    except (AttributeError, TypeError):
+        pass
     base_task["_repo_root"] = str(REPO)
     if base_task.get("relations"):
         base_task["relations"] = str((task_dir / base_task["relations"]).resolve())
@@ -157,7 +172,8 @@ def main() -> int:
         ref_tree = None
         ref_root = None
         try:
-            ref_tree, ref_root = build_reference_tree(task_dir, base_task)
+            ref_tree, ref_root = build_reference_tree(
+                task_dir, base_task, repo=REPO, py=PY)
             oracle_base = _or.prepare(
                 REPO, base_task["relations"], reference_tree=ref_tree, py=PY,
                 allow_error_delta=bool(base_task.get("oracle_allow_error_delta", False)))

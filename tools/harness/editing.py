@@ -443,6 +443,52 @@ def _create_symbol_edit(s: str, e: dict) -> tuple[str | None, str | None]:
     return "".join(lines[:at]) + prefix + "".join(lines_new) + "".join(lines[at:]), None
 
 
+def symbol_owner_files(ws: Path, symbol: str, *,
+                       exclude: str | None = None) -> list[str]:
+    """Workspace files defining the first component of ``Class.member``/name."""
+    first = str(symbol or "").strip().strip("'\"").split(".", 1)[0]
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", first):
+        return []
+    ex = str(exclude or "").replace("\\", "/").lstrip("/")
+    skip_dirs = {"__pycache__", ".venv", ".harness", ".git", ".pytest_cache",
+                 ".hypothesis", "cache", "tests"}
+    owners: list[str] = []
+    try:
+        files = sorted(ws.rglob("*.py"))
+    except OSError:
+        return []
+    for p in files:
+        try:
+            rel = p.relative_to(ws).as_posix()
+        except ValueError:
+            continue
+        if rel == ex or any(part in skip_dirs for part in rel.split("/")):
+            continue
+        try:
+            src = p.read_text(encoding="utf-8", errors="replace")
+            tree = ast.parse(src)
+        except (OSError, SyntaxError):
+            continue
+        found = False
+        for node in tree.body:
+            if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                if node.name == first:
+                    found = True
+                    break
+            elif isinstance(node, ast.Assign):
+                if any(isinstance(t, ast.Name) and t.id == first
+                       for t in node.targets):
+                    found = True
+                    break
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                if node.target.id == first:
+                    found = True
+                    break
+        if found:
+            owners.append(rel)
+    return owners
+
+
 def _structured_edit(s: str, e: dict) -> tuple[str | None, str | None]:
     """Apply a symbol-, create-, or line-range edit against current source."""
     repl = e.get("replace")
@@ -690,14 +736,19 @@ def valid_edit_paths(ws: Path, task: dict | None = None, ph: dict | None = None,
                      max_paths: int = 160) -> list[str]:
     """Paths the model is allowed to name in an edit/revert directive."""
     paths: list[str] = []
+    tracked_generated: set[str] = set()
+    try:
+        tracked_generated = {
+            _wg.normalize_rel_path(k)
+            for k in (_gtests.load(ws).get("tests") or {}).keys()}
+    except (OSError, ValueError, TypeError):
+        tracked_generated = set()
 
     def add(raw) -> None:
         rel = str(raw or "").replace("\\", "/").lstrip("/")
         if not rel or rel in paths:
             return
-        if _wg.is_locked_path(rel):
-            return
-        if rel.startswith("tests/") and not rel.rsplit("/", 1)[-1].startswith("test_agent_"):
+        if _wg.is_locked_for_edit(rel, tracked_generated):
             return
         if not re.fullmatch(r"[A-Za-z0-9_./-]+", rel):
             return

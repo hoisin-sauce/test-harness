@@ -239,3 +239,20 @@ def test_deterministic_import_fixer_repairs_corrupt_near_duplicate(tmp_path):
     assert "cache_key_key" not in src
     assert "from .cache import cache_key" in src
     compile(src, "base.py", "exec")
+
+
+def test_fix_missing_local_imports_skips_locally_bound_names(tmp_path):
+    ws = _ws(tmp_path)
+    pkg = ws / "pkg"
+    pkg.mkdir(parents=True, exist_ok=True)
+    target = pkg / "broken.py"
+    target.write_text(
+        "def f(raw):\n"
+        "    json = None\n"
+        "    return json.loads(raw)\n",
+        encoding="utf-8")
+    before = target.read_text(encoding="utf-8")
+    fixed = ta.fix_missing_local_imports(
+        ws, "pkg/broken.py:3: NameError: name 'json' is not defined")
+    assert fixed == []
+    assert target.read_text(encoding="utf-8") == before

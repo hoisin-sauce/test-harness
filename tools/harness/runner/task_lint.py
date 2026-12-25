@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -96,6 +97,116 @@ def _lint_corpus(task_dir: Path, task: dict, errors: list[str]) -> None:
     cases = data.get("cases")
     if not isinstance(cases, list) or not cases:
         errors.append("corpus.golden.json has no recorded cases")
+
+
+def _resolve_task_repo(task: dict) -> Path | None:
+    raw = str(task.get("repo") or "").strip()
+    if not raw:
+        return None
+    rp = Path(raw)
+    if not rp.is_absolute():
+        cands = [ROOT / rp, ROOT.parent / rp]
+        rp = next((c for c in cands if c.exists()), cands[0])
+    return rp
+
+
+def _lint_import_export_closure(task_dir: Path, task: dict,
+                                errors: list[str], warnings: list[str]) -> None:
+    """Generic repo/phase/import/export closure checks when the repo exists."""
+    required = [str(x).replace("\\", "/").lstrip("/")
+                for x in (task.get("required_files") or [])
+                if isinstance(x, str) and x.strip()]
+    phases = [p for p in (task.get("phases") or []) if isinstance(p, dict)]
+    phase_files = {str(f).replace("\\", "/").lstrip("/")
+                   for p in phases for f in (p.get("files") or [])
+                   if isinstance(f, str) and str(f).strip()}
+    for rel in required:
+        if rel not in phase_files:
+            warnings.append(
+                f"required file {rel} is not directly owned by any phase file list")
+    declared_targets = set(required) | phase_files
+    package = str(task.get("package") or "").strip().replace("\\", "/").strip("/")
+    repo = _resolve_task_repo(task)
+    if str(task.get("repo") or "").strip() and (repo is None or not repo.is_dir()):
+        errors.append(f"repo path not found: {task.get('repo')!r}")
+        return
+    if repo is not None:
+        if package and not (repo / package).is_dir():
+            if not any(rel.startswith(package + "/") for rel in declared_targets):
+                errors.append(
+                    f"package {package!r} absent from repo and no declared target under it")
+        for p in phases:
+            pid = p.get("id")
+            for raw in p.get("files") or []:
+                rel = str(raw).replace("\\", "/").lstrip("/")
+                if not rel:
+                    continue
+                if not (repo / rel).is_file() and rel not in required:
+                    errors.append(
+                        f"phase {pid} file {rel} is neither in the task repo nor "
+                        "declared in required_files")
+        # Existing Python files referenced by the task must at least compile.
+        for rel in sorted(declared_targets):
+            if not rel.endswith(".py"):
+                continue
+            pth = repo / rel
+            if not pth.is_file():
+                continue
+            try:
+                compile(pth.read_text(encoding="utf-8", errors="replace"),
+                        rel, "exec")
+            except (OSError, SyntaxError) as exc:
+                errors.append(f"task source {rel} does not compile: {exc}")
+    # Visible tests importing the task package must target an existing repo
+    # module or a declared/new target path (import/export closure).
+    vis = task_dir / "visible"
+    if package and vis.is_dir():
+        for tf in sorted(vis.rglob("*.py")):
+            try:
+                tree = ast.parse(tf.read_text(encoding="utf-8", errors="replace"))
+            except (OSError, SyntaxError):
+                continue
+            mods: list[str] = []
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        if alias.name.split(".")[0] == package:
+                            mods.append(alias.name)
+                elif (isinstance(node, ast.ImportFrom) and node.level == 0
+                      and node.module
+                      and node.module.split(".")[0] == package):
+                    mods.append(node.module)
+            for modname in sorted(set(mods)):
+                rel = modname.replace(".", "/")
+                exists = False
+                if repo is not None:
+                    exists = ((repo / (rel + ".py")).is_file()
+                              or (repo / rel / "__init__.py").is_file())
+                if not exists and not (
+                        (rel + ".py") in declared_targets
+                        or (rel + "/__init__.py") in declared_targets):
+                    errors.append(
+                        f"visible test {tf.name} imports {modname} which is "
+                        "neither in the repo nor a declared task target")
+    # Package export closure: specs that require re-exports/__init__ changes
+    # must declare the package __init__.py as an editable target.
+    spec_text = "\n".join(str(x) for x in (task.get("spec") or []))
+    if package and re.search(r"__init__\.py|re-export|reexport", spec_text,
+                             re.I):
+        init_rel = f"{package}/__init__.py"
+        if init_rel not in declared_targets:
+            errors.append(
+                f"spec requires package exports/__init__.py but {init_rel} is "
+                "not in required_files or any phase files")
+    # Phase/spec ownership closure: every explicit "Phase N:" spec tag should
+    # correspond to a declared phase id (and each phase should have a goal).
+    phase_ids = {str(p.get("id")) for p in phases if p.get("id") is not None}
+    for line in (task.get("spec") or []):
+        m = re.match(r"^\s*(?:[-*]\s*)?Phase\s+([A-Za-z0-9_]+)\s*:",
+                     str(line), re.I)
+        if m and phase_ids and m.group(1) not in phase_ids:
+            errors.append(
+                f"spec references Phase {m.group(1)} which is not a declared phase id")
 
 
 def lint_task_bundle(task_dir: str | Path) -> dict:
@@ -250,6 +361,7 @@ def lint_task_bundle(task_dir: str | Path) -> dict:
 
     _lint_relations(task_dir, task, errors)
     _lint_corpus(task_dir, task, errors)
+    _lint_import_export_closure(task_dir, task, errors, warnings)
     return {"name": task_dir.name, "ok": not errors, "errors": errors,
             "warnings": warnings}
 

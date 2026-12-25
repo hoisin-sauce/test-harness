@@ -38,7 +38,8 @@ from harness.config import HarnessConfig, default_harness_root
 
 EXEC_PORT = HarnessConfig.from_env().server.exec_port
 from .parsing import _edits_from_reply, _safe_reply
-from .files import pack, api_index, module_manifest, pack_list
+from .files import (pack, api_index, module_manifest, pack_list,
+                    declared_targets_manifest)
 from .protocol import chat_with_reads
 from .prompts import PY_GATE, EXECUTOR_SYS
 from harness.runtime.concurrency import RequestCancelled
@@ -480,6 +481,7 @@ def build_skeleton_common(ws: Path, task: dict, *, phase: dict | None = None,
         f"REPO SKELETON + SYMBOL INDEX (fingerprint {fp}; signatures, docstring "
         "contracts and line ranges only - NOT source):\n"
         f"{fallback}{skeleton_md}\n"
+        f"{declared_targets_manifest(ws, task, phase)}"
         "EXACT SOURCE RETRIEVAL (live workspace, authoritative): the skeleton is NOT "
         "source and may be stale after edits. Before editing a file or symbol, reply "
         "with a JSON tool request instead of guessing:\n"
@@ -501,9 +503,10 @@ def build_skeleton_common(ws: Path, task: dict, *, phase: dict | None = None,
 def _build_legacy_common(ws: Path, task: dict, spec: str, planned) -> str:
     prefix = pack(ws, pack_list(task))
     manifest = module_manifest(ws)
+    declared = declared_targets_manifest(ws, task)
     api_idx = api_index(ws, pack_list(task))
     return (f"You are working in a Python repository. The context below is the current source.\n"
-            f"{manifest}{prefix}\n{api_idx}\nTASK:\n{spec}\n\n{planned}")
+            f"{declared}{manifest}{prefix}\n{api_idx}\nTASK:\n{spec}\n\n{planned}")
 
 
 def build_common_context(ws: Path, task: dict, spec: str, planned,

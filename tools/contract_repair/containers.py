@@ -491,7 +491,25 @@ def fix_return_accumulator_typo(ws: Path, paths: list[str] | None = None,
                     collect(ch)
             collect(fn)
             list_vars: set[str] = set()
+            top_list_vars: set[str] = set()
+            top_assign_line: dict[str, int] = {}
             mutated_params: set[str] = set()
+            for stmt in fn.body:
+                if not isinstance(stmt, (ast.Assign, ast.AnnAssign)):
+                    continue
+                targets = (list(stmt.targets)
+                           if isinstance(stmt, ast.Assign) else [stmt.target])
+                val = stmt.value
+                for t in targets:
+                    if isinstance(t, ast.Name):
+                        if isinstance(val, ast.List) and not val.elts:
+                            top_list_vars.add(t.id)
+                            top_assign_line[t.id] = stmt.lineno
+                        elif (isinstance(val, ast.Call)
+                              and isinstance(val.func, ast.Name)
+                              and val.func.id == "list"):
+                            top_list_vars.add(t.id)
+                            top_assign_line[t.id] = stmt.lineno
             for node in own_nodes:
                 if isinstance(node, (ast.Assign, ast.AnnAssign)):
                     targets = (list(node.targets)
@@ -516,6 +534,13 @@ def fix_return_accumulator_typo(ws: Path, paths: list[str] | None = None,
             if len(accumulators) != 1:
                 continue
             acc = accumulators[0]
+            # The accumulator must be initialized unconditionally at the top
+            # of the function body; a branch-local assignment may leave the
+            # variable unbound on other paths and must never be used as a
+            # replacement for an intentional early return.
+            if acc not in top_list_vars:
+                continue
+            acc_init_line = top_assign_line.get(acc, 0)
             # accumulator must actually be appended somewhere
             has_append = any(
                 isinstance(node, ast.Call)
@@ -526,8 +551,13 @@ def fix_return_accumulator_typo(ws: Path, paths: list[str] | None = None,
                 for node in own_nodes)
             if not has_append:
                 continue
-            for node in own_nodes:
+            # Only rewrite unconditional top-level return statements that
+            # occur after the accumulator initialization; conditional early
+            # returns often intentionally return the input param.
+            for node in fn.body:
                 if not isinstance(node, ast.Return) or node.value is None:
+                    continue
+                if node.lineno <= acc_init_line:
                     continue
                 if not isinstance(node.value, ast.Name):
                     continue

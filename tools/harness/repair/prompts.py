@@ -44,6 +44,11 @@ def classify_rejection(why: str) -> str:
         return "doc"
     if "stale edit" in w:
         return "stale"
+    if "evaluator test file is immutable" in w:
+        return "locked_path"
+    if ("wrong target" in w or "wrong_target" in w
+            or "defined in " in w and "this file" in w):
+        return "wrong_target"
     if ("bad path" in w or "file missing" in w or "unsafe file path" in w
             or "path is missing" in w):
         return "bad_path"
@@ -66,6 +71,8 @@ STRATEGY_BY_CATEGORY = {
     "bad_path": "path_fix",
     "noop": "behavior",
     "missing_symbol": "create_symbol",
+    "wrong_target": "wrong_target",
+    "locked_path": "locked_path",
     "syntax": "whole_file",
     "duplicate_def": "replace_def",
     "doc": "doc_fix",
@@ -98,6 +105,14 @@ REPAIR_STRATEGY_TEXTS = {
                       '{"class":"...","new_method":"def ..."} or '
                       '{"symbol":"Class.method","create":true,"replace":"..."} '
                       "inside the existing class, then fix only that symbol body."),
+    "wrong_target": ("That symbol belongs to a DIFFERENT repository file than the "
+                     "path you edited. Use the owning file named in the rejection "
+                     "message and the CURRENT source shown for it; do not create a "
+                     "duplicate class/function in an unrelated module. If the real "
+                     "missing method is on a class in THAT file, edit that file."),
+    "locked_path": ("That path is an evaluator/repository test that cannot be edited. "
+                    "Change production code under the repository package instead; "
+                    "never modify tests/ files or test infrastructure."),
     "whole_file": ("Repeated syntax/compile errors: return a whole-file edit "
                    '{"path":"...","whole_file":true,"content":"FULL FILE"} or a '
                    "unified diff patch; the resulting file must compile."),
@@ -454,8 +469,17 @@ def first_failure_hint(g: dict | None, ws: Path | None = None,
         parts.append("FAILING SOURCE LOCATIONS: " + ", ".join(locations))
     if re.search(r"(NameError|ImportError|ModuleNotFoundError|undefined name)",
                  assertion or ""):
-        parts.append("NOTE: fix the missing name/import in EVERY target file that uses it "
-                     "(emit one import edit per file in the same batch).")
+        m_mod = re.search(
+            r"ModuleNotFoundError:\s*No module named ['\"]?([A-Za-z_][\w]*)",
+            assertion or text)
+        if m_mod:
+            parts.append(
+                f"NOTE: module '{m_mod.group(1)}' is missing or misnamed; "
+                "create the declared module/package file (or fix the import) "
+                "instead of editing unrelated files.")
+        else:
+            parts.append("NOTE: fix the missing name/import in EVERY target file that uses it "
+                         "(emit one import edit per file in the same batch).")
     if src:
         parts.append(src.strip())
     if not parts and focused_tail:

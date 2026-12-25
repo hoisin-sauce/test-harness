@@ -624,6 +624,41 @@ def test_required_symbol_inventory_ignores_future_phase_specs(tmp_path):
     assert "Thing.common" in {e["symbol"] for e in inv3["items"]}
 
 
+def test_required_symbol_inventory_scopes_unphased_spec_lines_by_phase_goal(tmp_path):
+    ws = tmp_path / "ws"
+    pkg = ws / "pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "cache.py").write_text(
+        "class Cache:\n    def get(self, key):\n        return None\n",
+        encoding="utf-8")
+    task = {
+        "spec": [
+            "Cache constructor takes schema= and applies it to cache keys.",
+            "Add Cache.invalidate for prefix invalidation.",
+        ],
+        "phases": [
+            {"id": 1, "goal": "schema in the cache",
+             "files": ["pkg/cache.py"]},
+            {"id": 2, "goal": "prefix invalidation",
+             "files": ["pkg/cache.py"], "depends_on": [1]},
+        ],
+        "required_files": ["pkg/cache.py"],
+    }
+    inv1 = ta.required_symbol_inventory(ws, task, task["phases"][0])
+    syms1 = {e["symbol"] for e in inv1["items"]}
+    assert "Cache.schema" in syms1
+    assert "Cache.invalidate" not in syms1
+    # Explicit qualified class mention alone (same class in both phases) must
+    # not push a line to another phase when no goal/file/member signal matches.
+    task["spec"].append("Cache must remain importable everywhere.")
+    inv1b = ta.required_symbol_inventory(ws, task, task["phases"][0])
+    inv2 = ta.required_symbol_inventory(ws, task, task["phases"][1])
+    syms2 = {e["symbol"] for e in inv2["items"]}
+    assert "Cache.invalidate" in syms2
+    assert "Cache.schema" not in syms2
+
+
 def test_plan_phases_prompt_preserves_supplied_task_phases():
     prompt = ta.PLAN_PHASES_SYS
     assert "Exactly 3 or 4 phases" not in prompt

@@ -1594,3 +1594,154 @@ def test_run_resume_protocol_skips_planner_and_runs_remaining_phase(
     assert out["phases"][0]["gate"]["exit"] == 0
     assert not any("Split the task into 3-5 ordered phases" in c["prompt"]
                    for c in script.calls)
+
+
+def test_run_bad_path_limit_counts_failed_turns_not_batch_edits(tmp_path, monkeypatch):
+    class _ManyBadPaths(_PostScript):
+        def __init__(self):
+            super().__init__(mode="fixed")
+
+        def __call__(self, port, prompt, n_predict, timeout=3600, draft_n=None,
+                     slot=None, cancel=None):
+            if ("THE PHASE TESTS FAILED:" in prompt
+                    and "Your previous reply was rejected because:" not in prompt):
+                self.calls.append({"port": port, "prompt": prompt,
+                                   "n_predict": n_predict, "slot": slot})
+                return self._ok({"edits": [
+                    {"path": f"ghost{i}/m.py", "find": "X", "replace": "Y"}
+                    for i in range(6)]})
+            if ("REPAIR STRATEGY:" in prompt
+                    and "Your previous reply was rejected because:" in prompt):
+                vals = re.findall(r"VALUE = (\d+)", prompt)
+                cur = int(vals[-1]) if vals else 1
+                return self._ok({"edits": [{
+                    "path": "whack26/value.py",
+                    "find": f"VALUE = {cur}", "replace": "VALUE = 3"}]})
+            return super().__call__(port, prompt, n_predict, timeout, draft_n,
+                                    slot, cancel)
+
+    script = _ManyBadPaths()
+    _setup_run_env(monkeypatch, tmp_path, script, prefetch="0", repair_attempts=2)
+    monkeypatch.setenv("HARNESS_PARALLEL_REPAIR", "0")
+    monkeypatch.setenv("HARNESS_BAD_PATH_LIMIT", "6")
+    ws, task = _run_ws(tmp_path)
+    rt = _FakeRuntime(npar=3, save_dir=tmp_path / "slots")
+    gate, _ = _value_gate()
+    try:
+        out = ta.run(ws, task, tmp_path / "run", max_phases=1, gate=gate, runtime=rt)
+    finally:
+        ta._agent_log.reset()
+        ta._events.configure(None, None)
+    rec = out["phases"][0]
+    assert rec["gate"]["exit"] == 0, rec
+    assert not rec.get("repair_aborted")
+    assert rec["repair_category_counts"].get("bad_path", 0) == 6
+    tracking = rec["repair_failure_tracking"]
+    assert len(tracking["bad_path_turns"]) == 1
+    assert len(tracking["bad_path_invalid"]) == 6
+
+
+def test_run_long_planner_directives_are_not_truncated_at_300(tmp_path, monkeypatch):
+    long_dir = "DIRSTART-" + ("x" * 650) + "-DIREND"
+
+    class _LongDirective(_PostScript):
+        def __call__(self, port, prompt, n_predict, timeout=3600, draft_n=None,
+                     slot=None, cancel=None):
+            if "EXECUTOR QUESTIONS:" in prompt:
+                self.calls.append({"port": port, "prompt": prompt,
+                                   "n_predict": n_predict, "slot": slot})
+                return self._ok({"directives": [long_dir]})
+            return super().__call__(port, prompt, n_predict, timeout, draft_n,
+                                    slot, cancel)
+
+    script = _LongDirective(mode="fixed")
+    _setup_run_env(monkeypatch, tmp_path, script, prefetch="0", repair_attempts=1)
+    monkeypatch.setenv("HARNESS_PARALLEL_REPAIR", "0")
+    ws, task = _run_ws(tmp_path)
+    rt = _FakeRuntime(npar=3, save_dir=tmp_path / "slots")
+    gate, _ = _value_gate()
+    try:
+        out = ta.run(ws, task, tmp_path / "run", max_phases=1, gate=gate, runtime=rt)
+    finally:
+        ta._agent_log.reset()
+        ta._events.configure(None, None)
+    assert out["phases"][0]["gate"]["exit"] == 0
+    assert any("DIRSTART-" in c["prompt"] and "-DIREND" in c["prompt"]
+               for c in script.calls)
+
+
+def test_phase_applied_fixers_respect_deterministic_opt_in(tmp_path, monkeypatch):
+    import contract_repair as cr
+
+    calls: list[list[str]] = []
+
+    class _FakeFixer:
+        id = "fake_phase_fixer"
+        description = "fake phase fixer"
+        metadata = {"attempt_key": "fake_fixes", "log_label": "fake fixer"}
+
+        def fn(self, ws, applied, *a, **k):
+            calls.append(list(applied or []))
+            return []
+
+    monkeypatch.setattr(cr, "phase_applied_fixers", lambda: (_FakeFixer(),))
+    counts = []
+    for allow in (False, True):
+        sub = tmp_path / f"allow_{allow}"
+        sub.mkdir()
+        script = _PostScript(mode="fixed")
+        _setup_run_env(monkeypatch, sub, script, prefetch="0", repair_attempts=1)
+        monkeypatch.setenv("HARNESS_PARALLEL_REPAIR", "0")
+        if allow:
+            monkeypatch.setenv("HARNESS_DETERMINISTIC_FIXERS", "1")
+        else:
+            monkeypatch.delenv("HARNESS_DETERMINISTIC_FIXERS", raising=False)
+        ws, task = _run_ws(sub)
+        if allow:
+            task["allow_deterministic_fixers"] = True
+        rt = _FakeRuntime(npar=3, save_dir=sub / "slots")
+        gate, _ = _value_gate()
+        before = len(calls)
+        try:
+            out = ta.run(ws, task, sub / "run", max_phases=1,
+                         gate=gate, runtime=rt)
+        finally:
+            ta._agent_log.reset()
+            ta._events.configure(None, None)
+        assert out["phases"][0]["gate"]["exit"] == 0
+        counts.append(len(calls) - before)
+    assert counts[0] == 0
+    assert counts[1] > 0
+
+
+def test_wrong_target_symbol_rejection_identifies_owner_file(tmp_path):
+    ws = tmp_path / "ws"
+    pkg = ws / "pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "cache.py").write_text(
+        "class Cache:\n    def get(self, key):\n        return None\n",
+        encoding="utf-8")
+    other = pkg / "other.py"
+    other.write_text("VALUE = 1\n", encoding="utf-8")
+    before = other.read_text(encoding="utf-8")
+    applied, rejected = ta.apply_edits(ws, [{
+        "path": "pkg/other.py", "symbol": "Cache.missing",
+        "replace": "def missing(self):\n    return 1"}], log=False)
+    assert applied == [] and rejected
+    why = rejected[0]["why"]
+    assert "wrong target file" in why and "pkg/cache.py" in why
+    assert ta.classify_rejection(why) == "wrong_target"
+    applied, rejected = ta.apply_edits(ws, [{
+        "path": "pkg/other.py", "class": "Cache",
+        "new_method": "def extra(self):\n    return 2"}], log=False)
+    assert applied == [] and rejected
+    assert "wrong target file" in rejected[0]["why"]
+    assert "pkg/cache.py" in rejected[0]["why"]
+    assert other.read_text(encoding="utf-8") == before
+    # A truly missing member on the owning file keeps the normal category.
+    applied, rejected = ta.apply_edits(ws, [{
+        "path": "pkg/cache.py", "symbol": "Cache.extra",
+        "replace": "def extra(self):\n    return 2"}], log=False)
+    assert applied == [] and rejected
+    assert ta.classify_rejection(rejected[0]["why"]) == "missing_symbol"

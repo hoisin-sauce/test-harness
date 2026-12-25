@@ -116,3 +116,38 @@ near-specific wording/literals/defaults that purity tokens do not catch.
 may contain scenario symbols, but core modules, prompts, comments, docstrings,
 and generic-named heuristics must not. See `CODE_QUALITY.md` §1-2 for the full
 rule set.
+
+## 6. Recovery safeguards for initial-generation failures
+
+- **Task repo propagation:** `cli.py` propagates the resolved task repo/python
+  into the legacy compatibility facade and `attempts.py` passes the task
+  `_repo_root` explicitly to `seed_workspace`; `verify_task_seed` fails setup
+  early when the seeded tree does not match the declared repo/package/required
+  files. Direct `tools/longscope_task.py` execution registers the canonical
+  `longscope_task` module name before `main()` so facade global sync works.
+- **Declared creation paths:** `resolve_workspace_path(..., allow_create=True)`
+  and `apply_edits(..., allow_create_paths=...)` authorize creation of
+  task/phase declared missing targets (including new top-level packages) while
+  keeping traversal/control/evaluator-test rejections. Declared missing files
+  appear in the prompt manifest/new-target lists and repair path hints; locked
+  repository tests named `test_agent_*` are distinguished from harness-generated
+  `test_agent_phase*` self-tests via the generated-tests manifest.
+- **Contract/fixer safety:** `fix_return_accumulator_typo` only rewrites
+  unconditional top-level returns after an unconditional accumulator init;
+  phase-applied fixers respect `deterministic_fixers_enabled`; local-import and
+  undefined-reference fixers skip locally bound/attribute/keyword names.
+  `required_symbol_inventory` scopes unphased spec lines by phase-goal/file
+  evidence so later-phase requirements are deferred.
+- **Repair loop honesty:** wrong-file symbol edits are classified as
+  `wrong_target` with the owning file named; locked-test edit attempts get a
+  dedicated strategy; bad-path aborts count failed turns (distinct invalid
+  paths tracked separately) and exempt declared targets; planner phase-count
+  validation accepts the supplied task phase count; long directives are not
+  truncated at 300 chars; survey shape and truncated-JSON replies are detected
+  and surfaced with smaller-batch continuation guidance.
+- **Regression detection:** `batch_regression_reason` treats a failure that
+  moves to a deeper assertion line in the same test or to a different failing
+  test under `pytest -x` as progress rather than rolling back the fix, and
+  stale `STALLED` strategy text is cleared when the failure signature changes.
+- Task bundle linting checks repo/phase target closure, local visible imports,
+  package/export targets, compile validity, and spec phase references.

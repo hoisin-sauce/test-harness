@@ -101,6 +101,34 @@ def _edits_from_reply(raw) -> list:
     return salvage_edits(text)
 
 
+def _looks_truncated_json(raw) -> bool:
+    """Heuristic: JSON-looking model text that failed to parse (cut off)."""
+    text = raw if isinstance(raw, str) else ("" if raw is None else str(raw))
+    if not text.strip():
+        return False
+    if json_obj(text) is not None:
+        return False
+    stripped = text.strip()
+    if stripped.startswith("```"):
+        lines = stripped.splitlines()
+        if len(lines) > 1:
+            stripped = "\n".join(lines[1:])
+    i = stripped.find("{")
+    if i < 0:
+        return False
+    frag = stripped[i:].strip()
+    if frag.endswith("```"):
+        frag = frag[:-3].strip()
+    if not frag or frag == "{":
+        return True
+    # An opening brace/bracket that is still unbalanced or a reply that does
+    # not close with a JSON terminator is treated as truncated.
+    return (frag.count("{") > frag.count("}")
+            or frag.count("[") > frag.count("]")
+            or not frag.endswith(("}", "]", '"', "true", "false", "null", "0",
+                                  "1", "2", "3", "4", "5", "6", "7", "8", "9")))
+
+
 def _coerce_text_list(value, max_items: int, max_len: int) -> list[str]:
     """Accept only a JSON list of strings/scalars; reject scalar/string/dict."""
     if not isinstance(value, (list, tuple)):

@@ -85,6 +85,44 @@ def is_locked_path(rel: str) -> bool:
             or is_control_path(rel))
 
 
+def is_harness_generated_test_path(rel: str) -> bool:
+    """True for the harness's own per-phase generated self-test files."""
+    parts = [_cmp_seg(p) for p in _rel_parts(rel)]
+    if len(parts) < 2 or parts[0] != "tests":
+        return False
+    name = parts[-1]
+    return name.startswith("test_agent_phase") and name.endswith(".py")
+
+
+def is_locked_for_edit(rel: str, tracked_generated=(), *,
+                       exists: bool | None = None) -> bool:
+    """True when *rel* is immutable for model edits.
+
+    Repository tests are locked. The only editable test exception is the
+    harness's own generated per-phase self-test (or a path recorded in the
+    generated-tests manifest, or creation of a brand-new test-agent file) so
+    pre-existing repo tests whose names happen to start with ``test_agent_``
+    stay protected.
+    """
+    if is_locked_path(rel):
+        return True
+    parts = _rel_parts(rel)
+    if len(parts) >= 2 and _cmp_seg(parts[0]) == "tests":
+        base = _cmp_seg(parts[-1])
+        if not base.startswith("test_agent_"):
+            return True
+        norm = "/".join(parts)
+        if is_harness_generated_test_path(norm):
+            return False
+        tracked = {str(x).replace("\\", "/").lstrip("/") for x in (tracked_generated or ())}
+        if norm in tracked:
+            return False
+        if exists is False:
+            return False
+        return True
+    return False
+
+
 def flatten_test_name(dir_name: str, rel_posix: str) -> str:
     """Legacy flattened test filename for a task test directory."""
     return f"test_ls_{dir_name}_{str(rel_posix).replace('/', '_')}"
@@ -136,7 +174,8 @@ def is_workspace_relative(path: str | Path, ws: str | Path) -> bool:
 def resolve_workspace_path(ws: str | Path, rel: str, *, allow_tests: bool = False,
                            must_exist: bool = False,
                            require_root_exists: bool = False,
-                           allow_hidden: bool = False) -> Path | None:
+                           allow_hidden: bool = False,
+                           allow_create: bool = False) -> Path | None:
     """Resolve a repository-relative path safely inside ``ws``.
 
     Returns ``None`` for absolute/drive paths, ``..`` escapes, NUL bytes,
@@ -170,7 +209,8 @@ def resolve_workspace_path(ws: str | Path, rel: str, *, allow_tests: bool = Fals
         ws_resolved = ws_path.resolve()
     except OSError:
         return None
-    if require_root_exists and len(parts) > 1 and _cmp_seg(parts[0]) != "tests":
+    if (require_root_exists and not allow_create
+            and len(parts) > 1 and _cmp_seg(parts[0]) != "tests"):
         if not (ws_path / parts[0]).exists():
             return None
     try:

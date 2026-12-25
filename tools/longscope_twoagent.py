@@ -428,6 +428,23 @@ def fix_missing_local_imports(ws: Path, text: str) -> list[dict]:
         missing = [nm for nm in file_names if nm not in defined]
         if not missing:
             continue
+        # Do not mask a broken local edit (undefined variable/parameter typo)
+        # by inventing an import for a name that is bound locally somewhere in
+        # the same module; also skip stdlib imports for look-alike variable names.
+        locally_bound: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.arg):
+                locally_bound.add(node.arg)
+            elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                locally_bound.add(node.id)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                if node is not tree:
+                    pass
+            elif isinstance(node, ast.ExceptHandler) and node.name:
+                locally_bound.add(node.name)
+        missing = [nm for nm in missing if nm not in locally_bound]
+        if not missing:
+            continue
         lines = src.splitlines()
         changed = False
         file_fixed: list[dict] = []
@@ -457,7 +474,8 @@ def fix_missing_local_imports(ws: Path, text: str) -> list[dict]:
             if len(mods) == 1:
                 mod = mods[0]
                 kind = "sibling"
-            elif nm in getattr(sys, "stdlib_module_names", set()):
+            elif (nm in getattr(sys, "stdlib_module_names", set())
+                  and nm.islower() and len(nm) >= 3):
                 mod = nm
                 kind = "stdlib"
             if not mod:
@@ -1054,20 +1072,22 @@ def current_impl(ws: Path, rel: str, name: str, max_lines: int = 40) -> str:
             break
     return "\n".join(out)
 
-def _safe(ws: Path, rel: str) -> Path | None:
-    return _wg.resolve_workspace_path(ws, rel or "", allow_tests=True,
-                                      require_root_exists=True)
+def _safe(ws: Path, rel: str, *, allow_create: bool = False) -> Path | None:
+    return _wg.resolve_workspace_path(
+        ws, rel or "", allow_tests=True,
+        require_root_exists=not allow_create)
 
 
 def _coerce_internal_dotdot_path(ws: Path, rel: str, *,
-                                 allow_missing: bool = False) -> str:
+                                 allow_missing: bool = False,
+                                 authorized_create: set[str] | None = None) -> str:
     """Coerce ``dir/../file`` to the same-dir target ``dir/file``.
 
     Models sometimes emit ``pkg/sub/../file.py`` when they mean
     ``pkg/sub/file.py``.  Internal ``..`` segments are stripped to a safe
     in-workspace candidate; leading ``..`` escapes stay rejected.  For
     existing files the candidate must exist; creation edits may target a path
-    that does not exist yet.
+    that does not exist yet (declared targets may create a new top-level dir).
     """
     parts = str(rel or "").replace("\\", "/").split("/")
     if not parts or ".." not in parts or parts[0] == "..":
@@ -1077,7 +1097,10 @@ def _coerce_internal_dotdot_path(ws: Path, rel: str, *,
     cand = "/".join(p for p in parts if p not in ("..", "."))
     if not cand or cand == rel:
         return rel
-    p = _safe(ws, cand)
+    authorized = bool(
+        allow_missing and authorized_create
+        and _wg.normalize_rel_path(cand) in authorized_create)
+    p = _safe(ws, cand, allow_create=authorized)
     if p is not None and (p.exists() or allow_missing):
         return cand
     return rel
@@ -1203,6 +1226,37 @@ def gate_failure_signatures(g: dict | None) -> set[str]:
     return sigs
 
 
+def _gate_failed_tests(g: dict | None) -> set[str]:
+    """FAILED test node ids reported by a gate tail (``file::test``)."""
+    if not isinstance(g, dict):
+        return set()
+    text = "\n".join(str(x) for x in (g.get("tail") or [])) + "\n" + str(g.get("last") or "")
+    out: set[str] = set()
+    for m in re.finditer(
+            r"\b([A-Za-z0-9_./\\-]+\.py)::([A-Za-z0-9_\[\]\-]+)", text):
+        rel = m.group(1).replace("\\", "/")
+        out.add(f"{rel}::{m.group(2)}")
+    return out
+
+
+def _gate_failure_locations(g: dict | None) -> dict[str, int]:
+    """Map normalized test file path -> deepest failing source line in tail."""
+    if not isinstance(g, dict):
+        return {}
+    out: dict[str, int] = {}
+    for line in list(g.get("tail") or []) + [g.get("last") or ""]:
+        s = str(line).strip().replace("\\", "/")
+        m = re.match(r"^([A-Za-z0-9_./-]+\.py):(\d+):", s)
+        if not m:
+            continue
+        pth, lno = m.group(1), int(m.group(2))
+        if not pth.startswith("tests/"):
+            continue
+        if lno > out.get(pth, 0):
+            out[pth] = lno
+    return out
+
+
 def gate_failure_count(g: dict | None) -> int:
     if not isinstance(g, dict) or g.get("exit", 0) == 0:
         return 0
@@ -1265,6 +1319,23 @@ def batch_regression_reason(prev_gate: dict | None, now_gate: dict | None,
         if (bool((now_gate or {}).get("timed_out"))
                 and not bool((prev_gate or {}).get("timed_out"))):
             return "edit caused the gate to time out"
+        prev_failed = _gate_failed_tests(prev_gate)
+        now_failed = _gate_failed_tests(now_gate)
+        # With ``pytest -x`` only the first failing test is reported: if the
+        # previous first failure was fixed and a different test now fails,
+        # that is progress (a latent failure surfaced), not a regression.
+        if prev_failed and now_failed and prev_failed.isdisjoint(now_failed):
+            return None
+        # Same test still reports failure but at a deeper source line: the
+        # earlier failing assertion passed, so keep the edit.
+        if prev_failed and now_failed and (prev_failed & now_failed):
+            prev_lines = _gate_failure_locations(prev_gate)
+            now_lines = _gate_failure_locations(now_gate)
+            for node in prev_failed & now_failed:
+                test_file = node.split("::", 1)[0]
+                if (test_file in prev_lines and test_file in now_lines
+                        and now_lines[test_file] > prev_lines[test_file]):
+                    return None
         new_sigs = gate_failure_signatures(now_gate) - gate_failure_signatures(prev_gate)
         if new_sigs:
             return f"introduced new failure: {sorted(new_sigs)[0][:240]}"
@@ -1283,7 +1354,8 @@ def apply_edits(ws: Path, edits: list[dict], *, stop_on_reject: bool = False,
                 max_edits: int | None = None, log: bool = True,
                 actor: str = "model", reason: str = "",
                 expected_versions: dict[str, str] | None = None,
-                forbid_find_paths: set[str] | None = None) -> tuple[list, list]:
+                forbid_find_paths: set[str] | None = None,
+                allow_create_paths: set[str] | None = None) -> tuple[list, list]:
     doc_warn_list = _doc_warnings()
     doc_warn_list.clear()
     applied, rejected = [], []
@@ -1291,6 +1363,26 @@ def apply_edits(ws: Path, edits: list[dict], *, stop_on_reject: bool = False,
                     for k, v in (expected_versions or {}).items()}
     forbid_find = {_wg.normalize_rel_path(x)
                    for x in (forbid_find_paths or set())}
+    create_paths = {_wg.normalize_rel_path(x)
+                    for x in (allow_create_paths or set()) if str(x or "").strip()}
+    tracked_generated: set[str] = set()
+    try:
+        tracked_generated = {
+            _wg.normalize_rel_path(k)
+            for k in (_gtests.load(ws).get("tests") or {}).keys()}
+    except (OSError, ValueError, TypeError):
+        tracked_generated = set()
+
+    def _edit_safe(rel_i: str, *, creation: bool = False) -> Path | None:
+        authorized = bool(
+            creation and _wg.normalize_rel_path(rel_i) in create_paths)
+        return _safe(ws, rel_i, allow_create=authorized)
+
+    def _locked_edit_rel(rel_i: str) -> bool:
+        _resolved = _wg.resolve_workspace_path(ws, rel_i, allow_tests=True)
+        _exists = None if _resolved is None else _resolved.is_file()
+        return _wg.is_locked_for_edit(
+            rel_i, tracked_generated, exists=_exists)
     batch_last_versions: dict[str, str] = {}
     batch_line_delta: dict[str, int] = {}
 
@@ -1391,13 +1483,13 @@ def apply_edits(ws: Path, edits: list[dict], *, stop_on_reject: bool = False,
             or e.get("content") is not None or e.get("file_content") is not None
             or e.get("diff") is not None or e.get("patch") is not None)
         _coerced_rel = _coerce_internal_dotdot_path(
-            ws, rel, allow_missing=_is_create_edit)
+            ws, rel, allow_missing=_is_create_edit,
+            authorized_create=create_paths)
         if _coerced_rel != rel:
             rel = _coerced_rel
             e = dict(e)
             e["path"] = rel
-        if _wg.is_locked_path(rel) or (rel.startswith("tests/")
-                                       and not rel.rsplit("/", 1)[-1].startswith("test_agent_")):
+        if _locked_edit_rel(rel):
             rejected.append({"path": e.get("path"), "why": "evaluator test file is immutable"})
             if stop_on_reject:
                 break
@@ -1452,11 +1544,10 @@ def apply_edits(ws: Path, edits: list[dict], *, stop_on_reject: bool = False,
                     if not rel_i or rel_i == "/dev/null":
                         rel_i = sec.get("old_path") or sec.get("new_path") or ""
                 rel_i = _wg.normalize_rel_path(rel_i or "")
-                if _wg.is_locked_path(rel_i) or (rel_i.startswith("tests/")
-                        and not rel_i.rsplit("/", 1)[-1].startswith("test_agent_")):
+                if _locked_edit_rel(rel_i):
                     err = "evaluator test file is immutable"
                     break
-                p_i = _safe(ws, rel_i)
+                p_i = _edit_safe(rel_i, creation=True)
                 if p_i is None:
                     err = "bad path" + (f": {rel_i}" if rel_i else "")
                     break
@@ -1530,7 +1621,7 @@ def apply_edits(ws: Path, edits: list[dict], *, stop_on_reject: bool = False,
                                 old_src=(old_src_i if existed_i else None))
             continue
         if is_whole:
-            p = _safe(ws, e.get("path") or "")
+            p = _edit_safe(e.get("path") or "", creation=True)
             if p is None:
                 rejected.append({"path": e.get("path"), "why": "bad path"})
                 if stop_on_reject:
@@ -1593,7 +1684,8 @@ def apply_edits(ws: Path, edits: list[dict], *, stop_on_reject: bool = False,
                             reason=reason or "apply_edits:whole_file",
                             old_src=(old_src if existed else None))
             continue
-        p = _safe(ws, e.get("path") or "")
+        _find_pre = str(e.get("find") or "")
+        p = _edit_safe(e.get("path") or "", creation=(_find_pre == ""))
         if p is None:
             rejected.append({"path": e.get("path"), "why": "bad path"})
             if stop_on_reject:
@@ -1663,6 +1755,15 @@ def apply_edits(ws: Path, edits: list[dict], *, stop_on_reject: bool = False,
                 else:
                     why = f"find occurs {n}x"
             if s2 is None:
+                if why and why.startswith(("symbol ", "class ")):
+                    _sym = str(e_use.get("symbol") or "").strip()
+                    if not _sym:
+                        _m = re.match(r"(?:symbol|class)\s+'?([^'\s]+)'?", why)
+                        _sym = _m.group(1) if _m else ""
+                    _owners = _editing.symbol_owner_files(ws, _sym, exclude=rel)
+                    if _owners:
+                        why = (f"{why} (wrong target file: {_sym} is defined "
+                               f"in {_owners[0]}; edit that file instead)")
                 rejected.append({"path": e.get("path"), "why": why or "edit failed"})
                 if stop_on_reject:
                     break
@@ -2525,6 +2626,7 @@ _safe_model_reply = _legacy_facade('_safe_model_reply', _pr_parsing._safe_model_
 _json_dict = _legacy_facade('_json_dict', _pr_parsing._json_dict)
 _edits_from_reply = _legacy_facade('_edits_from_reply', _pr_parsing._edits_from_reply)
 _coerce_text_list = _legacy_facade('_coerce_text_list', _pr_parsing._coerce_text_list)
+_looks_truncated_json = _legacy_facade('_looks_truncated_json', _pr_parsing._looks_truncated_json)
 _phase_sort_key = _legacy_facade('_phase_sort_key', _pr_parsing._phase_sort_key)
 _phase_ready_sort_key = _legacy_facade('_phase_ready_sort_key', _pr_parsing._phase_ready_sort_key)
 _reply_unknowns_only = _legacy_facade('_reply_unknowns_only', _pr_parsing._reply_unknowns_only)

@@ -358,6 +358,24 @@ def test_site1_planner_plan_non_dict_json_list(tmp_path, monkeypatch):
     assert out["phases"][0]["phase"] == 1
 
 
+def test_site1_planner_plan_accepts_supplied_two_phase_task(tmp_path, monkeypatch):
+    phases = [
+        {"id": 1, "goal": "set value", "files": ["whack26/value.py"],
+         "depends_on": []},
+        {"id": 2, "goal": "next", "files": ["whack26/value.py"],
+         "depends_on": [1]},
+    ]
+    plan = {"phases": phases, "invariants": ["x"]}
+    script = _script({"plan": _ok(plan), "plan_retry": _ok(plan)})
+    _setup(monkeypatch, tmp_path, script)
+    ws = _ws(tmp_path)
+    out = _run(ws, _task(phases=phases), tmp_path, _pass_gate)
+    assert out.get("plan_error") is None, out
+    assert not out.get("plan_fallback")
+    assert [p["id"] for p in out["plan"]["phases"]] == [1, 2]
+    assert [p["phase"] for p in out["phases"]] == [1]
+
+
 def test_site1_planner_plan_non_dict_phase_entries(tmp_path, monkeypatch):
     bad = _ok({"phases": ["phase one", 2, {"id": 3}]})
     script = _script({"plan": bad, "plan_retry": bad})

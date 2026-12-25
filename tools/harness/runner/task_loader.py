@@ -52,8 +52,69 @@ def seed_workspace(tid: str, *, runs_dir: Path, repo: Path,
     while ws.exists():
         n += 1
         ws = runs_dir / f"ls{tid}-{stamp}{suffix}-{n}"
-    shutil.copytree(Path(repo), ws, ignore=copy_ignore(Path(repo)))
+    repo_path = Path(repo)
+    if not repo_path.is_dir():
+        raise RuntimeError(f"task repository does not exist: {repo_path}")
+    shutil.copytree(repo_path, ws, ignore=copy_ignore(repo_path))
     return ws
+
+
+def verify_task_seed(task: dict | None, ws: Path, repo: Path | None) -> list[str]:
+    """Return setup-identity mismatches between the seeded workspace and task repo.
+
+    Generic preflight: if the task names a repo, existing required files and the
+    declared package directory must come from that repo, not a stale default.
+    """
+    task = task or {}
+    if repo is None or not str(repo).strip():
+        return []
+    repo_path = Path(repo)
+    ws = Path(ws)
+    issues: list[str] = []
+    if not repo_path.is_dir():
+        return [f"task repository does not exist: {repo_path}"]
+    declared_repo = str(task.get("_repo_root") or "").strip()
+    if declared_repo:
+        try:
+            if Path(declared_repo).resolve() != repo_path.resolve():
+                issues.append(
+                    f"seeded workspace repo {repo_path} does not match task repo "
+                    f"{Path(declared_repo).resolve()}")
+        except OSError:
+            issues.append(f"cannot resolve task repo path: {declared_repo}")
+    for raw in task.get("required_files") or []:
+        rel = str(raw or "").replace("\\", "/").lstrip("/")
+        if not rel:
+            continue
+        src = repo_path / rel
+        if not src.is_file():
+            continue
+        try:
+            src_bytes = src.read_bytes()
+        except OSError:
+            continue
+        dst = ws / rel
+        if not dst.is_file():
+            issues.append(
+                f"seeded workspace missing required file {rel} from {repo_path}")
+            continue
+        try:
+            if dst.read_bytes() != src_bytes:
+                issues.append(
+                    f"seeded workspace differs from task repo for {rel} "
+                    f"(expected content of {repo_path / rel})")
+        except OSError:
+            issues.append(f"seeded workspace unreadable for {rel}")
+    pkg = str(task.get("package") or "").strip().replace("\\", "/").strip("/")
+    if pkg and (repo_path / pkg).is_dir():
+        try:
+            repo_py = list((repo_path / pkg).glob("*.py"))
+        except OSError:
+            repo_py = []
+        if repo_py and not (ws / pkg).is_dir():
+            issues.append(
+                f"seeded workspace lacks task package {pkg}/ from {repo_path}")
+    return issues
 
 
 def copy_tests(src: Path, ws: Path) -> int:

@@ -167,6 +167,18 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
         relf = str(fsrc or "").replace("\\", "/").lstrip("/")
         if relf and relf not in phase_paths:
             phase_paths.append(relf)
+    # Declared task/phase targets (including files that do not exist yet):
+    # these paths are authorized for creation so a model can add new files or
+    # top-level packages that the task explicitly requires.
+    _declared_paths: list[str] = []
+    for _raw in (list(ph.get("files") or [])
+                 + list((task or {}).get("required_files") or [])
+                 + list((task or {}).get("extra_context") or [])):
+        _rel_d = _wg.normalize_rel_path(_raw or "")
+        if _rel_d and _rel_d not in _declared_paths:
+            _declared_paths.append(_rel_d)
+    _declared_set = set(_declared_paths)
+    _allow_create_paths = set(_declared_paths)
 
     def _missing_phase_files_now() -> list[str]:
         missing: list[str] = []
@@ -257,11 +269,27 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
         handoff_job.erase_and_release()
     pt["survey_s"] = round(_add_t("totals", "survey", time.time() - t_survey), 3)
     t1 = r1.get("timings", {})
-    unk = _json_dict(r1.get("content") or "")
+    _survey_raw = r1.get("content") or ""
+    unk = _json_dict(_survey_raw)
     unknowns = _coerce_text_list(unk.get("unknowns"), 3, 300)
+    _survey_obj = json_obj(_survey_raw)
+    _survey_valid_shape = (
+        isinstance(_survey_obj, dict)
+        and isinstance(_survey_obj.get("unknowns", []), list))
+    if _survey_raw.strip() and not _survey_valid_shape:
+        _agent_log.log_action(
+            "validator", f"Phase {ph.get('id')} survey reply shape invalid",
+            text=("survey reply must be a JSON object with an 'unknowns' list; "
+                  + ("truncated/incomplete JSON detected"
+                     if _looks_truncated_json(_survey_raw)
+                     else "treating unknowns as empty")),
+            phase=ph.get("id"),
+            data={"raw": _survey_raw[:300],
+                  "truncated": _looks_truncated_json(_survey_raw)})
     survey_call = {"stage": f"phase{ph.get('id')}-survey", "role": "executor",
                    "prompt_n": t1.get("prompt_n"), "predicted_n": t1.get("predicted_n"),
-                   "unknowns": unknowns, "raw": (r1.get("content") or "")[:200]}
+                   "unknowns": unknowns, "raw": _survey_raw[:200],
+                   "valid_shape": _survey_valid_shape}
     if r1.get("error"):
         survey_call["error"] = r1["error"]
     local_calls.append(survey_call)
@@ -293,7 +321,13 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
     pt["planner_s"] = round(_add_t("totals", "planner", time.time() - t_planner), 3)
     t2 = r2.get("timings", {})
     pl = _json_dict(r2.get("content") or "")
-    directives = _coerce_text_list(pl.get("directives"), 4, 300)
+    try:
+        directive_max_chars = int(os.environ.get(
+            "HARNESS_DIRECTIVE_MAX_CHARS", "1200") or "1200")
+    except ValueError:
+        directive_max_chars = 1200
+    directives = _coerce_text_list(
+        pl.get("directives"), 4, max(300, directive_max_chars))
     plan_call = {"stage": f"phase{ph.get('id')}-plan", "role": "planner",
                  "prompt_n": t2.get("prompt_n"), "predicted_n": t2.get("predicted_n"),
                  "directives": directives, "raw": (r2.get("content") or "")[:200]}
@@ -379,9 +413,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
         for rel in _edit_rel_paths(edits_in):
             if rel in before_edit_src:
                 continue
-            if _wg.is_locked_path(rel) or (
-                    rel.startswith("tests/")
-                    and not rel.rsplit("/", 1)[-1].startswith("test_agent_")):
+            if _wg.is_locked_for_edit(rel):
                 continue
             p = _wg.resolve_workspace_path(
                 ws, rel, allow_tests=True, must_exist=True)
@@ -485,6 +517,13 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
         edits3 = []
     else:
         edits3 = _edits_from_reply(raw3)
+    if _looks_truncated_json(raw3) and edits3:
+        _agent_log.log_action(
+            "validator",
+            f"Phase {ph.get('id')} executor reply JSON truncated; "
+            "recovered complete edits",
+            text=f"recovered {len(edits3)} complete edit(s) from a truncated reply",
+            phase=ph.get("id"))
     reverted_initial = bool(rev3 and rev3.get("ok"))
     if not edits3 and not reverted_initial:
         if _reply_unknowns_only(r3):
@@ -495,6 +534,11 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
         _agent_log.log_action("validator", "No edits in executor reply; asking again",
                               phase=ph.get("id"))
         t_retry = time.time()
+        _trunc3 = _looks_truncated_json(raw3)
+        _trunc_txt = (
+            " Your previous reply JSON was truncated or incomplete; emit a "
+            "smaller batch (at most 2 edits) with shorter bodies and close the JSON."
+            if _trunc3 else "")
         r3b = _safe_model_reply(
             chat_with_reads, ws, port, EXECUTOR_SYS,
             base + f"\nDIRECTIVES:\n{dirs_txt}\n\n{contract}" +
@@ -502,7 +546,8 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
             (("\n\n" + phase_live) if phase_live else "") +
             "\n\nYou emitted no edits. Emit at least one minimal edit now. "
             "Do not return unknowns; you already completed SURVEY; reply with "
-            "edits or a read/grep/docs/find_symbol/read_range tool request. JSON:",
+            "edits or a read/grep/docs/find_symbol/read_range tool request."
+            + _trunc_txt + " JSON:",
             phase_act_n, stage=f"Phase {ph.get('id')} edits retry (no edits emitted)",
             phase=ph.get("id"), slot=exec_slot,
             grammar=_path_grammar_now())
@@ -537,7 +582,8 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
         _prepare_edit_batch(f"phase{ph.get('id')}-act")
     applied, rejected = apply_edits(ws, edits3 or [],
                                     stop_on_reject=False,
-                                    max_edits=phase_max_edits)
+                                    max_edits=phase_max_edits,
+                                    allow_create_paths=_allow_create_paths)
     _note_applied(applied)
     _note_rejections(rejected)
     pt["apply_s"] = round(_add_t("totals", "apply", time.time() - t_apply), 3)
@@ -568,11 +614,21 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
             rej_edits_txt = json.dumps(rej_edits, ensure_ascii=False)[:1800]
         except Exception:
             rej_edits_txt = "[]"
+        _bad_rej = [
+            r for r in (rejected or []) if isinstance(r, dict)
+            and classify_rejection(str(r.get("why", ""))) == "bad_path"]
+        _declared_txt = ""
+        if _bad_rej:
+            _declared_txt = (
+                "\nDECLARED TARGET FILES (valid edit paths; create missing "
+                "files with whole_file/content or find:\"\" + replace):\n"
+                + "\n".join(f"- {p}" for p in _declared_paths[:40]) + "\n")
         retry_msg = (
             f"TASK:\n{spec}\n\nPHASE {ph.get('id')}: {ph.get('goal')}\n\n"
             f"DIRECTIVES:\n{dirs_txt}\n\n"
             f"YOUR PREVIOUS EDITS WERE REJECTED: {rej}\n"
             f"REJECTED EDIT(S) TO RE-ISSUE WITH A CORRECTED ANCHOR: {rej_edits_txt}\n"
+            + _declared_txt +
             "Use the live CURRENT source below. Re-issue only the same intended change "
             "with a corrected anchor; do not replace unrelated methods or symbols. Prefer "
             "a symbol or line-range edit; otherwise copy the exact find text from CURRENT. "
@@ -604,7 +660,8 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
             _prepare_edit_batch(f"phase{ph.get('id')}-act-retry")
         a2, r2 = apply_edits(ws, p4_edits,
                              stop_on_reject=False,
-                             max_edits=max(16, min(32, 2 * max(1, len(phase_paths)))))
+                             max_edits=max(16, min(32, 2 * max(1, len(phase_paths)))),
+                             allow_create_paths=_allow_create_paths)
         _note_applied(a2)
         _note_rejections(r2)
         pt["apply_s"] = round(pt.get("apply_s", 0.0)
@@ -623,11 +680,6 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
     # Run deterministic static fixers before coverage rounds so a
     # declared file that was already edited but only needed an import
     # fix (or was fixed by the fixer itself) counts as covered.
-    _declared_paths = [
-        _wg.normalize_rel_path(x)
-        for x in (list(ph.get("files") or [])
-                  + list((task or {}).get("required_files") or []))
-        if str(x or "").strip()]
     _declared_paths = [x for i, x in enumerate(_declared_paths)
                        if x and x not in _declared_paths[:i]]
     if _declared_paths and not initial_batches:
@@ -754,7 +806,8 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                 _prepare_edit_batch(f"phase{ph.get('id')}-act-continue")
             a_c, r_c = apply_edits(ws, p_cont_edits,
                                    stop_on_reject=False,
-                                   max_edits=phase_max_edits)
+                                   max_edits=phase_max_edits,
+                                   allow_create_paths=_allow_create_paths)
             _note_applied(a_c)
             _note_rejections(r_c)
             pt["apply_s"] = round(pt.get("apply_s", 0.0)
@@ -912,7 +965,8 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                         f"phase{ph.get('id')}-act-continue-r{_cont_round}")
                 a_c, r_c = apply_edits(
                     ws, p_cont_edits, stop_on_reject=False,
-                    max_edits=phase_max_edits)
+                    max_edits=phase_max_edits,
+                    allow_create_paths=_allow_create_paths)
                 _note_applied(a_c)
                 _note_rejections(r_c)
                 pt["apply_s"] = round(
@@ -1031,7 +1085,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                 ws, task, ph, applied=applied,
                 before_sources=before_edit_src)
             preflight_errors = list(preflight_info.get("errors") or [])
-    if applied:
+    if applied and fixers_ok:
         for _fx in _contract.phase_applied_fixers():
             _fx_fixes = _fx.fn(ws, applied) or []
             if not _fx_fixes:
@@ -1775,6 +1829,9 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
     find0_by_path: dict[str, int] = {}
     find0_limit = max(1, int(os.environ.get("HARNESS_FIND0_LIMIT_PER_FILE", "1") or "1"))
     bad_path_limit = max(1, int(os.environ.get("HARNESS_BAD_PATH_LIMIT", "6") or "6"))
+    bad_path_bad_turns: set[str] = set()
+    bad_path_invalid_paths: set[str] = set()
+    bad_path_declared_paths: set[str] = set()
     _valid_paths_cache: dict[str, list[str]] = {}
 
     def _valid_paths() -> list[str]:
@@ -1787,8 +1844,13 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                     + list((task or {}).get("extra_context") or [])
                     + list((task or {}).get("visible_test_paths") or [])):
             rel = str(raw or "").replace("\\", "/").lstrip("/")
-            if rel and (ws / rel).is_file() and rel not in preferred:
-                preferred.append(rel)
+            if not rel or rel in preferred:
+                continue
+            if _wg.is_locked_for_edit(rel):
+                continue
+            if _wg.resolve_workspace_path(ws, rel, allow_tests=True) is None:
+                continue
+            preferred.append(rel)
         cand.extend(preferred)
         skip = {"__pycache__", ".pytest_cache", ".harness", ".git", ".venv",
                 ".hypothesis", "cache"}
@@ -1798,14 +1860,32 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                 if any(part in skip for part in rp.parts):
                     continue
                 rel = rp.as_posix()
-                if rel not in cand:
-                    cand.append(rel)
+                if rel in cand or _wg.is_locked_for_edit(rel):
+                    continue
+                cand.append(rel)
                 if len(cand) >= 80:
                     break
         except OSError:
             pass
         _valid_paths_cache["v"] = cand[:80]
         return _valid_paths_cache["v"]
+
+    def _valid_paths_hint() -> str:
+        existing: list[str] = []
+        new_targets: list[str] = []
+        for rel in _valid_paths():
+            try:
+                is_file = (ws / rel).is_file()
+            except OSError:
+                is_file = False
+            (existing if is_file else new_targets).append(rel)
+        txt = ("\n\nVALID REPOSITORY PATHS (copy exactly one of these):\n"
+               + "\n".join(f"- {x}" for x in existing[:60]))
+        if new_targets:
+            txt += ("\n\nDECLARED NEW TARGETS (authorized to create; use a "
+                    'whole_file/content edit or {"find":"","replace":"<full file>"}):\n'
+                    + "\n".join(f"- {x}" for x in new_targets[:30]))
+        return txt
     try:
         _wf_limit = int(os.environ.get("HARNESS_WHOLE_FILE_MAX_CHARS", "8000") or "0")
     except ValueError:
@@ -1852,12 +1932,23 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
         nonlocal consec_find0, repair_aborted, bad_path_seen
         cats: list[str] = []
         find0_seen_this_batch: set[str] = set()
+        had_invalid_bad_path = False
         for r in rejs or []:
             why = str(r.get("why", ""))
             cat = classify_rejection(why)
+            relp = str(r.get("path") or "").replace("\\", "/").lstrip("/")
             if cat == "bad_path":
                 bad_path_seen = True
-            relp = str(r.get("path") or "").replace("\\", "/").lstrip("/")
+                norm_path = _wg.normalize_rel_path(r.get("path") or relp)
+                if norm_path and norm_path in _declared_set:
+                    # A task-declared target is never an invented path; keep
+                    # it out of the abort counter and let the creation hint
+                    # guide the next turn.
+                    bad_path_declared_paths.add(norm_path)
+                else:
+                    had_invalid_bad_path = True
+                    bad_path_invalid_paths.add(
+                        norm_path or f"<{stage_name}:{attempt_no}>")
             cats.append(cat)
             repair_rejection_reasons.append(why)
             repair_rejection_cats.append(cat)
@@ -1881,14 +1972,18 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                             f"find0 limit {find0_limit} exceeded for {relp}; "
                             "switching file to whole_file/symbol-only failed")
                         break
-            if cat == "bad_path" and repair_cat_counts.get("bad_path", 0) >= bad_path_limit:
+        if had_invalid_bad_path and not repair_aborted:
+            # Count failed turns (not individual edits in one reply): a single
+            # batch with several rejected variants must get its corrected retry.
+            bad_path_bad_turns.add(f"{stage_name}:{attempt_no}")
+            if len(bad_path_bad_turns) >= bad_path_limit:
                 repair_aborted = (
-                    f"bad_path limit {bad_path_limit} exceeded in phase; "
-                    "model is repeatedly inventing invalid repository paths")
-                break
+                    f"bad_path limit {bad_path_limit} exceeded in phase over "
+                    f"{len(bad_path_bad_turns)} turns; rejected invalid paths "
+                    "outside the declared target list")
         if cats and not repair_aborted:
             hard_cats = {"find0", "stale", "syntax", "duplicate_def",
-                         "missing_symbol", "doc"}
+                         "missing_symbol", "wrong_target", "doc"}
             switched_at = strategy_state.setdefault("switched_at_attempt", {})
             switched_paths = strategy_state.setdefault("switched_paths", {})
             for r in rejs or []:
@@ -2061,13 +2156,36 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                 mm.append("mutants your tests did not catch: "
                           + "; ".join(mut["survived"][:4]))
             hint += "\n\nMUTATION CHECK:\n" + "\n".join(mm)
+        _mm_mod = re.search(
+            r"ModuleNotFoundError:\s*No module named ['\"]?([A-Za-z_][\w]*)",
+            hint or "")
+        if _mm_mod:
+            _modname = _mm_mod.group(1)
+            _new_decl = [p for p in _valid_paths()
+                         if not (ws / p).is_file()]
+            _mod_targets = [
+                p for p in _new_decl
+                if p == _modname + ".py" or p.startswith(_modname + "/")]
+            if _mod_targets:
+                hint += (
+                    "\n\nMISSING MODULE: Python cannot import "
+                    f"'{_modname}'. Create the declared module/package file(s) "
+                    "with a whole_file/content edit "
+                    '({"path": "...", "whole_file": true, "content": "<full file>"} '
+                    'or {"path": "...", "find": "", "replace": "<full file>"}):\n'
+                    + "\n".join(f"- {p}" for p in _mod_targets[:6]))
+            else:
+                hint += (
+                    "\n\nMISSING MODULE: Python cannot import "
+                    f"'{_modname}'. Fix the import to a real existing module from "
+                    "the manifest or the declared target files; do not create "
+                    "files at invented paths.")
         if repair_rejections:
             hint += ("\n\nPREVIOUS REPAIR EDITS WERE REJECTED:\n"
                      + "\n".join(f"- {r}" for r in repair_rejections[-6:]))
         if (repair_cat_counts.get("bad_path")
                 or strategy_state.get("strategy") == "path_fix"):
-            hint += ("\n\nVALID REPOSITORY PATHS (copy exactly one of these):\n"
-                     + "\n".join(f"- {x}" for x in _valid_paths()[:60]))
+            hint += _valid_paths_hint()
         if preflight_errors:
             hint = ("PREFLIGHT ERRORS:\n"
                     + "\n".join(f"- {e}" for e in preflight_errors[:6])
@@ -2112,6 +2230,10 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                 f"PHASE DIRECTIVES:\n{dirs_txt}\n\n" + hint)
         else:
             stall_count = 0
+            if strategy_state.get("strategy") == "behavior":
+                # The failure signature changed; clear the stale STALLED strategy
+                # so a new, different failure gets a normal repair instruction.
+                strategy_state["strategy"] = "normal"
         last_fail_sig = fail_sig
         # current live source for this attempt and strategy prefix (strategy
         # precedes the unknown failure hint, so prefetched strategy prefixes match)
@@ -2496,7 +2618,8 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                 _ensure_attempt_ckpt()
             a3, r3j = apply_edits(ws, pr_edits,
                                   stop_on_reject=False, max_edits=24,
-                                  expected_versions=prompt_versions)
+                                  expected_versions=prompt_versions,
+                                  allow_create_paths=_allow_create_paths)
             if _pre_rej:
                 r3j = list(r3j or []) + _pre_rej
             if r3j:
@@ -2551,12 +2674,22 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
             if model_reverted_primary:
                 no_edits_parsed = False
             if no_edits_parsed and not stub_added_now:
+                _raw_rep = rr.get("content") or ""
+                _trunc_rep = _looks_truncated_json(_raw_rep)
                 no_edit_why = (
+                    "reply JSON was truncated or incomplete; emit a smaller "
+                    "batch (at most 2 edits) with shorter bodies and close the JSON"
+                    if _trunc_rep else
                     "reply contained no usable edits (echoed a template or instructions?)")
                 repair_rejections.append(no_edit_why)
                 repair_rejection_reasons.append(no_edit_why)
                 repair_rejection_cats.append("other")
                 repair_cat_counts["other"] = repair_cat_counts.get("other", 0) + 1
+            elif _looks_truncated_json(rr.get("content") or "") and a3:
+                attempt_record["truncated_reply"] = True
+                repair_rejections.append(
+                    "previous reply JSON was truncated; only complete edits were "
+                    "applied — emit any remaining edits in a smaller batch")
             if ((r3j or no_edits_parsed) and not repair_aborted
                     and not stub_added_now and not model_reverted_primary):
                 why = ("; ".join(f"{r.get('path')}: {r.get('why')}"
@@ -2595,9 +2728,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                 _disabled = ", ".join(sorted(find0_by_path))
                 _path_txt = ""
                 if retry_strategy == "path_fix" or repair_cat_counts.get("bad_path"):
-                    _path_txt = ("\nVALID REPOSITORY PATHS (copy exactly one):\n"
-                                 + "\n".join(f"- {x}" for x in _valid_paths()[:60])
-                                 + "\n")
+                    _path_txt = _valid_paths_hint() + "\n"
                 retry_msg = (
                     f"TASK:\n{str(spec)[:1200]}\n\n"
                     f"PHASE {ph.get('id')}: {ph.get('goal')}\n\n"
@@ -2647,7 +2778,8 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                         attempt_pre_ckpt = _rr2_pre
                 a4, r4j = apply_edits(ws, pr2_edits,
                                       stop_on_reject=False, max_edits=24,
-                                      expected_versions=prompt_versions2)
+                                      expected_versions=prompt_versions2,
+                                      allow_create_paths=_allow_create_paths)
                 if _pre_rej2:
                     r4j = list(r4j or []) + _pre_rej2
                 if r4j:
@@ -2805,7 +2937,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                             ws, task, ph, applied=a3,
                             before_sources=before_edit_src)
                         preflight_errors = list(pf_rep.get("errors") or [])
-                if a3:
+                if a3 and fixers_ok:
                     for _fx in _contract.phase_applied_fixers():
                         _fx_fixes = _fx.fn(ws, a3) or []
                         if not _fx_fixes:
@@ -3119,6 +3251,9 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                         "by_file_category": repair_file_cat_counts,
                         "find0_by_path": find0_by_path,
                         "find0_limit_per_file": find0_limit,
+                        "bad_path_invalid": sorted(bad_path_invalid_paths),
+                        "bad_path_declared": sorted(bad_path_declared_paths),
+                        "bad_path_turns": sorted(bad_path_bad_turns),
                         "rejected_edit_keys": len(seen_rejected_edit_keys),
                         "distinct_replies": len(seen_reply_hashes),
                     },

@@ -992,6 +992,48 @@ def test_fix_return_accumulator_typo_leaves_non_filter_returns(tmp_path):
     compile(text, "passthrough.py", "exec")
 
 
+def test_fix_return_accumulator_typo_skips_branch_local_and_early_returns(tmp_path):
+    ws = tmp_path / "ws"
+    pkg = ws / "pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    modp = pkg / "metrics.py"
+    src = (
+        "def _merge_metric_value(current, incoming, key):\n"
+        "    if key == 'ids':\n"
+        "        merged = []\n"
+        "        for item in incoming or []:\n"
+        "            if item not in merged:\n"
+        "                merged.append(item)\n"
+        "        return merged\n"
+        "    if incoming is None:\n"
+        "        return current\n"
+        "    if current is None:\n"
+        "        return incoming\n"
+        "    return current\n"
+        "\n"
+        "def filter_with_early_return(items, fallback):\n"
+        "    out = []\n"
+        "    for item in items:\n"
+        "        if item:\n"
+        "            out.append(item)\n"
+        "    if not out:\n"
+        "        return fallback\n"
+        "    return items\n"
+    )
+    modp.write_text(src, encoding="utf-8")
+    fixed = cr.fix_return_accumulator_typo(ws, ["pkg/metrics.py"])
+    text = modp.read_text(encoding="utf-8")
+    # Branch-local `merged` must never replace intentional early returns.
+    assert "return current" in text and "return incoming" in text
+    assert "return merged" in text
+    # Top-level final return was rewritten, early conditional fallback stayed.
+    assert "return out" in text
+    assert text.count("return fallback") == 1 and "return items" not in text
+    assert fixed and fixed[0]["action"] == "fix_return_accumulator_typo"
+    compile(text, "metrics.py", "exec")
+
+
 def test_fix_identity_comprehension_flattening(tmp_path):
     ws = tmp_path / "ws"
     pkg = ws / "pkg"

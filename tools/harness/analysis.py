@@ -130,6 +130,118 @@ def _resolve_kwarg_accept(index: dict, entries: list[dict], kwarg: str,
     return False
 
 
+_PHASE_SPEC_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "that", "this", "from", "into", "when",
+    "only", "also", "must", "should", "have", "has", "are", "not", "all",
+    "any", "each", "then", "than", "keep", "make", "add", "new", "use",
+    "using", "same", "other", "every", "never", "value", "values", "returns",
+    "return", "raises", "raise", "path", "module", "function", "class",
+})
+
+
+def _phase_line_tokens(text: str) -> set[str]:
+    out: set[str] = set()
+    for raw in re.findall(r"[A-Za-z][A-Za-z0-9_]*", str(text or "")):
+        for tok in _symbol_tokens(raw):
+            if len(tok) > 1 and tok not in _PHASE_SPEC_STOPWORDS:
+                out.add(tok)
+    return out
+
+
+def _phase_tokens_match(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    if min(len(a), len(b)) < 4:
+        return False
+    n = 0
+    for x, y in zip(a, b):
+        if x != y:
+            break
+        n += 1
+    return n >= max(4, min(len(a), len(b)) - 2)
+
+
+def _phase_spec_assignments(task: dict, ph: dict | None, spec_lines: list[str],
+                            classes: set[str] | None = None
+                            ) -> list[tuple[str, str | None]]:
+    """Assign each spec line to the current phase, a deferred phase, or all.
+
+    Explicit ``Phase N:`` prefixes take precedence. For unphased specs, lines
+    are matched to phase goals/file stems by semantic token overlap so a task
+    without phase-tagged spec lines does not demand later-phase symbols in an
+    earlier phase. Ties or zero-signal lines apply to all phases.
+    """
+    active_raw = (ph or {}).get("id") if isinstance(ph, dict) else None
+    active = str(active_raw) if active_raw is not None else None
+    phases = [p for p in (task.get("phases") or [])
+              if isinstance(p, dict) and p.get("id") is not None] \
+        if isinstance(task.get("phases"), list) else []
+    if active is None:
+        return [(ln, None) for ln in spec_lines]
+    if not phases:
+        out: list[tuple[str, str | None]] = []
+        for line in spec_lines:
+            m = re.match(r"^\s*(?:[-*]\s*)?Phase\s+([A-Za-z0-9_]+)\s*:",
+                         line, re.I)
+            out.append((line, m.group(1) if m else None))
+        return out
+    profiles: dict[str, set[str]] = {}
+    phase_files: dict[str, list[str]] = {}
+    for p in phases:
+        pid = str(p.get("id"))
+        toks = _phase_line_tokens(str(p.get("goal") or ""))
+        pf = [str(f or "").replace("\\", "/") for f in (p.get("files") or [])
+              if str(f or "").strip()]
+        phase_files[pid] = pf
+        for f in pf:
+            toks |= _phase_line_tokens(f)
+        profiles[pid] = toks
+    out: list[tuple[str, str | None]] = []
+    for line in spec_lines:
+        m = re.match(r"^\s*(?:[-*]\s*)?Phase\s+([A-Za-z0-9_]+)\s*:",
+                     line, re.I)
+        if m:
+            out.append((line, m.group(1)))
+            continue
+        ltoks = _phase_line_tokens(line)
+        # Do not assign a spec line to a phase solely because it names the
+        # same class as that phase; require a goal/file/member signal beyond
+        # the class name itself (otherwise shared/task classes match every
+        # phase that touches their module).
+        for cls_name in (classes or set()):
+            if re.search(rf"\b{re.escape(cls_name)}\b", line):
+                ltoks -= set(_symbol_tokens(cls_name))
+        line_low = line.lower()
+        scores: dict[str, float] = {}
+        for pid, ptoks in profiles.items():
+            score = 0.0
+            for f in phase_files.get(pid) or []:
+                stem = Path(f).stem.lower()
+                if (f.lower() in line_low
+                        or (len(stem) >= 4
+                            and re.search(rf"\b{re.escape(stem)}\b", line_low))):
+                    score += 3.0
+                    break
+            for a in ltoks:
+                if a in ptoks:
+                    score += 1.0
+                elif any(_phase_tokens_match(a, b) for b in ptoks):
+                    score += 0.7
+            scores[pid] = score
+        best = max(scores.values()) if scores else 0.0
+        if best <= 0.0:
+            out.append((line, None))
+            continue
+        top = [pid for pid, val in scores.items() if val == best]
+        if active in top:
+            out.append((line, active))
+        elif len(top) > 1:
+            out.append((line, None))
+        else:
+            out.append((line, top[0]))
+    return out
+
+
 def required_symbol_inventory(ws: Path, task: dict | None,
                               ph: dict | None = None) -> dict:
     """Deterministic required-symbol inventory from task spec + visible tests.
@@ -143,9 +255,16 @@ def required_symbol_inventory(ws: Path, task: dict | None,
     index = _workspace_symbol_index(ws)
     classes = index["classes"]
     items: dict[str, dict] = {}
+    active_phase_raw = (ph or {}).get("id") if isinstance(ph, dict) else None
+    active_phase = str(active_phase_raw) if active_phase_raw is not None else None
+    deferred_keys: set[str] = set()
+    active_spec_keys: set[str] = set()
 
-    def add(symbol: str, kind: str, evidence: str, **extra) -> None:
+    def add(symbol: str, kind: str, evidence: str, *, from_test: bool = False,
+            **extra) -> None:
         key = f"{kind}:{symbol}"
+        if from_test and key in deferred_keys and key not in active_spec_keys:
+            return
         ent = items.get(key)
         if ent is None:
             ent = {"symbol": symbol, "kind": kind, "evidence": []}
@@ -155,24 +274,8 @@ def required_symbol_inventory(ws: Path, task: dict | None,
         if ev and ev not in ent["evidence"]:
             ent["evidence"].append(ev[:240])
 
-    spec_raw = task.get("spec") or []
-    if isinstance(spec_raw, str):
-        spec_lines = spec_raw.splitlines()
-    else:
-        spec_lines = [str(x) for x in spec_raw]
-    active_phase = (ph or {}).get("id") if isinstance(ph, dict) else None
-    if active_phase is not None:
-        def _spec_applies(line: str) -> bool:
-            m = re.match(r"^\s*(?:[-*]\s*)?Phase\s+([A-Za-z0-9_]+)\s*:",
-                         line, re.I)
-            if not m:
-                return True
-            return str(m.group(1)) == str(active_phase)
-        spec_lines = [ln for ln in spec_lines if _spec_applies(ln)]
-    spec = "\n".join(spec_lines)
-
-    # 1) Spec: explicit qualified Class.member names on known classes.
-    for line in spec_lines:
+    def _line_spec_keys(line: str) -> list[tuple[str, str, dict]]:
+        entries: list[tuple[str, str, dict]] = []
         for m in re.finditer(r"\b([A-Z][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\b",
                              line):
             cls, member = m.group(1), m.group(2)
@@ -180,14 +283,12 @@ def required_symbol_inventory(ws: Path, task: dict | None,
                 continue
             if member.startswith("__") or member == cls:
                 continue
-            add(f"{cls}.{member}", "method", f"spec: {line.strip()}",
-                **{"class": cls, "member": member})
-        # explicit top-level def name( in spec
+            entries.append((f"{cls}.{member}", "method",
+                            {"class": cls, "member": member}))
         for m in re.finditer(r"\bdef\s+([a-z_][A-Za-z0-9_]*)\s*\(", line):
             name = m.group(1)
             if not name.startswith("__"):
-                add(name, "function", f"spec: {line.strip()}", member=name)
-        # constructor kwargs next to a known class in the same line
+                entries.append((name, "function", {"member": name}))
         line_classes = [c for c in classes
                         if re.search(rf"\b{re.escape(c)}\b", line)]
         if line_classes:
@@ -196,13 +297,39 @@ def required_symbol_inventory(ws: Path, task: dict | None,
                     r"[^.;\n]*?\b([a-z_][A-Za-z0-9_]*)\s*=", line, re.I):
                 kw = m.group(1)
                 for cls in line_classes:
-                    add(f"{cls}.{kw}", "kwarg", f"spec: {line.strip()}",
-                        **{"class": cls, "kwarg": kw,
-                           "display": f"{cls}({kw}=)"})
+                    entries.append((f"{cls}.{kw}", "kwarg",
+                                    {"class": cls, "kwarg": kw,
+                                     "display": f"{cls}({kw}=)"}))
+        return entries
+
+    spec_raw = task.get("spec") or []
+    if isinstance(spec_raw, str):
+        all_spec_lines = spec_raw.splitlines()
+    else:
+        all_spec_lines = [str(x) for x in spec_raw]
+    spec_lines: list[str] = []
+    for line, line_phase in _phase_spec_assignments(
+            task, ph, all_spec_lines, set(classes.keys())):
+        entries = _line_spec_keys(line)
+        if (line_phase is not None and active_phase is not None
+                and str(line_phase) != active_phase):
+            for symbol, kind, _extra in entries:
+                deferred_keys.add(f"{kind}:{symbol}")
+            continue
+        spec_lines.append(line)
+        for symbol, kind, extra in entries:
+            add(symbol, kind, f"spec: {line.strip()}", **extra)
+            active_spec_keys.add(f"{kind}:{symbol}")
+    spec = "\n".join(spec_lines)
 
     # 2) Visible tests: calls/constructors on known task classes.
     test_paths: list[str] = []
-    for t in list(task.get("phase_tests") or []) + list(task.get("visible_test_paths") or []):
+    test_list = list(task.get("phase_tests") or [])
+    ptbp = task.get("phase_tests_by_phase")
+    if (active_phase is not None and isinstance(ptbp, dict)
+            and isinstance(ptbp.get(active_phase), list)):
+        test_list = list(ptbp.get(active_phase) or [])
+    for t in test_list + list(task.get("visible_test_paths") or []):
         rel = str(t or "").replace("\\", "/").lstrip("/")
         if rel and rel.endswith(".py") and rel not in test_paths:
             test_paths.append(rel)
@@ -229,6 +356,7 @@ def required_symbol_inventory(ws: Path, task: dict | None,
                 if kw.arg and not kw.arg.startswith("_"):
                     add(f"{cls}.{kw.arg}", "kwarg",
                         f"{rel}:{lineno} passes {cls}({kw.arg}=...)",
+                        from_test=True,
                         **{"class": cls, "kwarg": kw.arg,
                            "display": f"{cls}({kw.arg}=)"})
 
@@ -268,6 +396,7 @@ def required_symbol_inventory(ws: Path, task: dict | None,
                         if not member.startswith("__"):
                             add(f"{cls}.{member}", "method",
                                 f"{rel}:{node.lineno} calls {cls}.{member}()",
+                                from_test=True,
                                 **{"class": cls, "member": member})
                     elif (isinstance(f.value, ast.Name)
                           and f.value.id in classes):
@@ -275,6 +404,7 @@ def required_symbol_inventory(ws: Path, task: dict | None,
                         if not member.startswith("__") and member != cls:
                             add(f"{cls}.{member}", "method",
                                 f"{rel}:{node.lineno} calls {cls}.{member}()",
+                                from_test=True,
                                 **{"class": cls, "member": member})
                 # hasattr(obj, "member")
                 if isinstance(f, ast.Name) and f.id == "hasattr" and len(node.args) >= 2:
@@ -287,6 +417,7 @@ def required_symbol_inventory(ws: Path, task: dict | None,
                         if member and not member.startswith("_") and member != cls:
                             add(f"{cls}.{member}", "method",
                                 f"{rel}:{node.lineno} hasattr({cls}, {member!r})",
+                                from_test=True,
                                 **{"class": cls, "member": member})
                 # capture `with Class(...) as x`
             if isinstance(node, ast.With):
@@ -1886,6 +2017,33 @@ def fix_provenance(fix: dict, phase=None) -> dict:
     }
 
 
+def _name_bound_locally(tree: ast.AST, name: str) -> bool:
+    """True when *name* is bound as a local/module variable or parameter."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.arg) and node.arg == name:
+            return True
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) \
+                and node.id == name:
+            return True
+        if isinstance(node, ast.ExceptHandler) and node.name == name:
+            return True
+        if isinstance(node, ast.alias):
+            local = node.asname or node.name.split(".")[0]
+            if local == name:
+                return True
+    return False
+
+
+def _name_is_attribute_or_keyword(tree: ast.AST, name: str) -> bool:
+    """True when *name* is used as an attribute or keyword-argument label."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == name:
+            return True
+        if isinstance(node, ast.keyword) and node.arg == name:
+            return True
+    return False
+
+
 def fix_undefined_local_references(ws: Path, text: str) -> list[dict]:
     """Rename module-local undefined references to their intended definition.
 
@@ -1940,6 +2098,12 @@ def fix_undefined_local_references(ws: Path, text: str) -> list[dict]:
         defined = _top_level_names(tree)
         for bad in names:
             if bad in defined or bad in _RUNTIME_BUILTINS:
+                continue
+            # A locally bound name is a broken edit, not a drifted module-level
+            # symbol: do not rewrite call sites or introduce invented aliases.
+            if _name_bound_locally(tree, bad):
+                continue
+            if _name_is_attribute_or_keyword(tree, bad):
                 continue
             cand = _best_local_symbol_alias(bad, own)
             if not cand:

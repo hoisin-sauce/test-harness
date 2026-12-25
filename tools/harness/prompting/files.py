@@ -895,6 +895,49 @@ def module_manifest(ws: Path, cap: int = 400) -> str:
     return "\n".join(lines) + "\n\n"
 
 
+def declared_target_paths(ws: Path, task: dict | None = None,
+                          ph: dict | None = None, max_paths: int = 80) -> list[str]:
+    """Declared task/phase/context target paths (existing or to be created)."""
+    out: list[str] = []
+    for raw in (list((task or {}).get("required_files") or [])
+                + list((ph or {}).get("files") or [])
+                + list((task or {}).get("extra_context") or [])):
+        rel = str(raw or "").replace("\\", "/").lstrip("/")
+        if not rel or rel in out:
+            continue
+        if _wg.is_locked_for_edit(rel):
+            continue
+        if _wg.resolve_workspace_path(ws, rel, allow_tests=True) is None:
+            continue
+        out.append(rel)
+        if len(out) >= max_paths:
+            break
+    return out
+
+
+def declared_targets_manifest(ws: Path, task: dict | None = None,
+                              ph: dict | None = None) -> str:
+    """Compact block of declared edit targets, marking files to create."""
+    paths = declared_target_paths(ws, task, ph)
+    if not paths:
+        return ""
+    existing: list[str] = []
+    missing: list[str] = []
+    for rel in paths:
+        try:
+            is_file = (Path(ws) / rel).is_file()
+        except OSError:
+            is_file = False
+        (existing if is_file else missing).append(rel)
+    lines = ["DECLARED TARGET FILES (valid edit paths; copy them verbatim):"]
+    if existing:
+        lines.append("  existing: " + ", ".join(existing))
+    if missing:
+        lines.append("  NEW FILES (authorized; create with whole_file/content "
+                     'or {"find":"","replace":"<full file>"}): ' + ", ".join(missing))
+    return "\n".join(lines) + "\n\n"
+
+
 def pack(ws: Path, files: list[str], cap: int = 160000) -> str:
     cap = int(os.environ.get("HARNESS_PACK_CAP", str(cap)))
     out, total = [], 0

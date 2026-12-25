@@ -175,3 +175,53 @@ def test_batch_regression_reason_detection():
     r = ta.batch_regression_reason(ok_gate, ok_gate,
                                    prev_oracle=prev_oracle, now_oracle=now_fail)
     assert r and "new oracle failure" in r and "rel_new" in r
+
+
+def test_batch_regression_reason_keeps_fixes_that_surface_latent_failures():
+    prev = {
+        "exit": 1,
+        "tail": [
+            "E       AssertionError: assert False",
+            "tests/test_visible.py:16: AssertionError",
+            "FAILED tests/test_visible.py::test_log_contract",
+            "1 failed in 0.3s",
+        ],
+        "last": "failed",
+    }
+    now = {
+        "exit": 1,
+        "tail": [
+            "E       ValueError: sqrt target transform requires non-negative values",
+            "tests/test_visible.py:69: ValueError",
+            "FAILED tests/test_visible.py::test_log_contract",
+            "1 failed in 0.3s",
+        ],
+        "last": "failed",
+    }
+    # same test, later source line: earlier assertions passed (progress)
+    assert ta.batch_regression_reason(prev, now) is None
+    # with pytest -x a different test node now failing is progress too
+    other_test = {
+        "exit": 1,
+        "tail": [
+            "E       ValueError: latent failure surfaced",
+            "tests/test_visible.py:30: ValueError",
+            "FAILED tests/test_visible.py::test_other_case",
+            "1 failed in 0.3s",
+        ],
+        "last": "failed",
+    }
+    assert ta.batch_regression_reason(prev, other_test) is None
+    # same test and same location with a new runtime error is still a regression
+    broken = {
+        "exit": 1,
+        "tail": [
+            "E       NameError: name 'arr' is not defined",
+            "tests/test_visible.py:16: NameError",
+            "FAILED tests/test_visible.py::test_log_contract",
+            "1 failed in 0.3s",
+        ],
+        "last": "failed",
+    }
+    r = ta.batch_regression_reason(prev, broken)
+    assert r and "NameError" in r

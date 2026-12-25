@@ -1646,3 +1646,70 @@ def test_regression_flat_timed_out_record_is_unresolved():
     reason = lt._phase_unresolved_reason({"phase": 1, "timed_out": True})
     assert reason is not None
     assert "phase 1 unresolved" in reason and "timed out" in reason
+
+
+def test_seed_workspace_explicit_repo_and_task_identity_preflight(
+        tmp_path, monkeypatch):
+    repo_a = tmp_path / "repo_a"
+    repo_b = tmp_path / "repo_b"
+    (repo_a / "pkg").mkdir(parents=True)
+    (repo_b / "pkg").mkdir(parents=True)
+    (repo_a / "pkg" / "only_a.py").write_text("FROM_A = 1\n", encoding="utf-8")
+    (repo_b / "pkg" / "only_b.py").write_text("FROM_B = 1\n", encoding="utf-8")
+    (repo_b / "notes").mkdir()
+    (repo_b / "notes" / "store.py").write_text("class Store: pass\n", encoding="utf-8")
+    runs = tmp_path / "runs"
+    monkeypatch.setattr(lt, "REPO", repo_a)
+    monkeypatch.setattr(lt, "RUNS", runs)
+    monkeypatch.setattr(lt.time, "strftime", lambda fmt: "20260101-120000")
+    ws = lt.seed_workspace("t", repo=repo_b)
+    assert (ws / "pkg" / "only_b.py").is_file()
+    assert not (ws / "pkg" / "only_a.py").exists()
+    task = {"id": "t", "_repo_root": str(repo_b),
+            "required_files": ["pkg/only_b.py", "notes/missing.py"],
+            "package": "pkg"}
+    assert lt.verify_task_seed(task, ws, repo_b) == []
+    issues = lt.verify_task_seed(task, ws, repo_a)
+    assert any("does not match task repo" in x for x in issues)
+
+
+def test_attempt_seeds_task_declared_repo_not_legacy_default(
+        tmp_path, monkeypatch):
+    args, task, task_dir, out = _attempt_setup(tmp_path, monkeypatch)
+    other_repo = tmp_path / "other_repo"
+    (other_repo / "whack26" / "research").mkdir(parents=True)
+    (other_repo / "whack26" / "research" / "x.py").write_text(
+        "X = 9\n", encoding="utf-8")
+    (other_repo / "whack26" / "research" / "marker.py").write_text(
+        "MARKER_B = 1\n", encoding="utf-8")
+    task["_repo_root"] = str(other_repo)
+    phase_calls = []
+
+    def fake_phase_gate(ws, targets=None, focus=None):
+        phase_calls.append(Path(ws))
+        return {"exit": 0, "s": 0.01, "tail": ["1 passed"],
+                "last": "1 passed", "timed_out": False}
+
+    monkeypatch.setattr(lt, "run_phase_gate", fake_phase_gate)
+    monkeypatch.setattr(lt, "run_gates", lambda *a, **k: {
+        "visible": {"exit": 0, "tail": ["ok"]},
+        "hidden": {"exit": 0, "tail": []}})
+    res = lt._run_attempt(args, task, task_dir, "", None, None, None, 0, 1)
+    ws = Path(res["workspace"])
+    assert res["repo_root"] == str(other_repo)
+    assert "seed_error" not in res
+    assert (ws / "whack26" / "research" / "marker.py").read_text(
+        encoding="utf-8") == "MARKER_B = 1\n"
+    assert phase_calls and phase_calls[0] == ws
+    assert res["ok"] is True
+    assert out.exists()
+
+
+def test_direct_longscope_task_entrypoint_resolves_legacy_globals(tmp_path):
+    script = TOOLS / "longscope_task.py"
+    proc = subprocess.run(
+        [sys.executable, str(script), "--task", "__missing_task__", "--mode", "red"],
+        cwd=str(TOOLS.parent), capture_output=True, text=True, timeout=60)
+    assert proc.returncode != 0
+    combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    assert "NameError: name 'load_task'" not in combined

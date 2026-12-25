@@ -197,21 +197,32 @@ def _copy_ignore(repo: Path):
     return _task_loader.copy_ignore(repo)
 
 
-def seed_workspace(tid: str, suffix: str = "") -> Path:
-    return _task_loader.seed_workspace(tid, runs_dir=RUNS, repo=REPO, suffix=suffix)
+def seed_workspace(tid: str, suffix: str = "", *, repo: Path | None = None,
+                   runs_dir: Path | None = None) -> Path:
+    return _task_loader.seed_workspace(
+        tid, runs_dir=(runs_dir if runs_dir is not None else RUNS),
+        repo=(repo if repo is not None else REPO), suffix=suffix)
+
+
+def verify_task_seed(task: dict | None, ws: Path, repo: Path | None = None) -> list[str]:
+    return _task_loader.verify_task_seed(task, ws, repo)
 
 
 def copy_tests(src: Path, ws: Path) -> int:
     return _task_loader.copy_tests(src, ws)
 
 
-def overlay_reference(task_dir: Path, ws: Path) -> int:
-    return _task_loader.overlay_reference(task_dir, ws, py=PY)
+def overlay_reference(task_dir: Path, ws: Path, *, py: Path | str | None = None) -> int:
+    return _task_loader.overlay_reference(
+        task_dir, ws, py=(py if py is not None else PY))
 
 
-def build_reference_tree(task_dir: Path, task: dict) -> tuple[Path | None, Path | None]:
-    return _task_loader.build_reference_tree(task_dir, task, repo=REPO,
-                                             overlay_fn=overlay_reference)
+def build_reference_tree(task_dir: Path, task: dict, *, repo: Path | None = None,
+                         py: Path | str | None = None) -> tuple[Path | None, Path | None]:
+    _py = py if py is not None else PY
+    return _task_loader.build_reference_tree(
+        task_dir, task, repo=(repo if repo is not None else REPO),
+        overlay_fn=lambda td, w: overlay_reference(td, w, py=_py))
 
 
 def _load_corpus_for_run(corpus_path: str | Path) -> tuple[dict | None, str | None]:
@@ -280,4 +291,7 @@ _run_attempt = _lt_facade('_run_attempt', _rattempts._run_attempt)
 main = _lt_facade('main', _rcli.main)
 
 if __name__ == "__main__":
+    # Direct script execution imports this file as __main__; register the
+    # canonical module name so legacy facade sync resolves the same globals.
+    sys.modules.setdefault("longscope_task", sys.modules[__name__])
     raise SystemExit(main())

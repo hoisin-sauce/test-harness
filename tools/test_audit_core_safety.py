@@ -691,3 +691,52 @@ def test_attempt_negative_max_phases_normalized(tmp_path, monkeypatch):
     res = lt._run_attempt(args, task, task_dir, "", None, None, None, 0, 1)
     assert captured["max_phases"] == 0
     assert res["design_status"] == "failed"
+
+
+def test_declared_creation_targets_allow_new_top_level_package(tmp_path):
+    ws = tmp_path / "ws"
+    (ws / "pkg").mkdir(parents=True)
+    (ws / "pkg" / "mod.py").write_text("x = 1\n", encoding="utf-8")
+    assert wg.resolve_workspace_path(
+        ws, "newpkg/mod.py", require_root_exists=True) is None
+    assert wg.resolve_workspace_path(
+        ws, "newpkg/mod.py", require_root_exists=True, allow_create=True) is not None
+    new_file = {"path": "newpkg/mod.py", "find": "", "replace": "VALUE = 7\n"}
+    applied, rejected = ta.apply_edits(ws, [new_file], log=False)
+    assert applied == [] and rejected[0]["why"] == "bad path"
+    applied, rejected = ta.apply_edits(
+        ws, [new_file], log=False, allow_create_paths={"newpkg/mod.py"})
+    assert [p.replace("\\", "/") for p in applied] == ["newpkg/mod.py"]
+    assert rejected == []
+    assert (ws / "newpkg" / "mod.py").read_text(encoding="utf-8") == "VALUE = 7\n"
+    # Path traversal is still rejected even if a caller mis-declares it.
+    applied, rejected = ta.apply_edits(
+        ws, [{"path": "../evil.py", "find": "", "replace": "X = 1\n"}],
+        log=False, allow_create_paths={"../evil.py"})
+    assert applied == [] and rejected[0]["why"] == "bad path"
+    assert not (tmp_path / "evil.py").exists()
+
+
+def test_preexisting_agent_named_repo_test_is_locked_but_generated_allowed(tmp_path):
+    ws = tmp_path / "ws"
+    (ws / "pkg").mkdir(parents=True)
+    (ws / "tests").mkdir()
+    (ws / "pkg" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    loop_test = ws / "tests" / "test_agent_loop.py"
+    loop_test.write_text("def test_loop():\n    assert True\n", encoding="utf-8")
+    applied, rejected = ta.apply_edits(ws, [{
+        "path": "tests/test_agent_loop.py",
+        "find": "assert True", "replace": "assert False"}], log=False)
+    assert applied == []
+    assert rejected[0]["why"] == "evaluator test file is immutable"
+    assert "assert True" in loop_test.read_text(encoding="utf-8")
+    # A brand-new harness-style agent test file is still creatable.
+    applied, rejected = ta.apply_edits(ws, [{
+        "path": "tests/test_agent_phase1.py", "find": "",
+        "replace": "def test_ok():\n    assert True\n"}], log=False)
+    assert applied and not rejected
+    paths = ta.valid_edit_paths(ws, {"required_files": ["pkg/a.py"]},
+                                {"id": 1, "files": ["pkg/a.py"]})
+    assert "tests/test_agent_loop.py" not in paths
+    assert "tests/test_agent_phase1.py" in paths
+    assert "pkg/a.py" in paths

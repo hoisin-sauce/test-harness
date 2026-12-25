@@ -38,8 +38,9 @@ import tempfile
 from pathlib import Path
 
 import harness_paths as _hp
+from harness.config import default_harness_root
 
-ROOT = Path(r"Z:\ivy-harness\research\bench\whack-arch")
+ROOT = default_harness_root()
 PY_GATE = _hp.default_repo_root() / ".venv" / "Scripts" / "python.exe"
 
 

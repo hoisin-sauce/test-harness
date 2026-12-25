@@ -39,7 +39,7 @@ def test_discover_heldout_cases_and_public_payload_isolation():
     cases = dh.discover_cases()
     assert [c["id"] for c in cases] == [
         "H1_recent_window", "H2_discount_cents", "H3_slugify",
-        "H4_get_with_retries", "H5_window_limiter"]
+        "H4_get_with_retries", "H5_window_limiter", "H6_interval_merge"]
     for c in cases:
         assert c["spec"] and c["visible_tests"]
         assert c["gold_files"] and c["gold_contract"]["exports"]
@@ -175,15 +175,15 @@ def test_leakage_audit_and_invariant_prompt_do_not_expose_heldout_data(tmp_path)
 
 def test_selftest_end_to_end_invariants_hold_and_catch_mutants(tmp_path):
     report = dh.run_selftest(run_root=tmp_path / "selftest")
-    assert report["summary"]["cases"] == 5
-    assert report["summary"]["passed"] == 5, report
+    assert report["summary"]["cases"] == 6
+    assert report["summary"]["passed"] == 6, report
     assert report["summary"]["failed"] == 0
-    assert report["summary"]["planner_satisfied"] == 5
-    assert report["summary"]["contract_ok"] == 5
-    assert report["summary"]["invariants_ok"] == 5
-    assert report["summary"]["execution_enforced"] == 5
-    assert report["summary"]["execution_strict"] == 5
-    assert report["summary"]["baseline_ok"] == 5
+    assert report["summary"]["planner_satisfied"] == 6
+    assert report["summary"]["contract_ok"] == 6
+    assert report["summary"]["invariants_ok"] == 6
+    assert report["summary"]["execution_enforced"] == 6
+    assert report["summary"]["execution_strict"] == 6
+    assert report["summary"]["baseline_ok"] == 6
     assert report["summary"]["mean_mutation_score"] == 1.0
     for c in report["cases"]:
         assert c["pass"] is True, c
@@ -428,7 +428,7 @@ def test_cli_discover_dry_run_and_usage(capsys):
     assert mod.main([]) == 2
     assert mod.main(["--discover"]) == 0
     out = capsys.readouterr().out
-    assert "H1_recent_window" in out and "H5_window_limiter" in out
+    assert "H1_recent_window" in out and "H6_interval_merge" in out
     assert mod.main(["--dry-run", "--only", "H2"]) == 0
     text = capsys.readouterr().out
     data = json.loads(text)

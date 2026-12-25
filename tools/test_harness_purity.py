@@ -75,6 +75,20 @@ _GENERIC_NAMES = {
 }
 
 
+def _module_files(mod: str) -> list[str]:
+    """Resolve an absolute module name to tool-relative source paths."""
+    rel = mod.replace(".", "/")
+    py = f"{rel}.py"
+    if (TOOLS / py).is_file():
+        return [py]
+    pkg = TOOLS / rel
+    if pkg.is_dir():
+        return [p.relative_to(TOOLS).as_posix()
+                for p in sorted(pkg.rglob("*.py"))
+                if "__pycache__" not in p.parts]
+    return []
+
+
 def _harness_files() -> list[Path]:
     seen: set[str] = set()
     stack = list(ENTRYPOINTS)
@@ -90,16 +104,22 @@ def _harness_files() -> list[Path]:
             tree = ast.parse(p.read_text(encoding="utf-8", errors="replace"))
         except SyntaxError:
             continue
+        found: list[str] = []
         for node in ast.walk(tree):
             mods: list[str] = []
             if isinstance(node, ast.Import):
-                mods = [a.name.split(".")[0] + ".py" for a in node.names]
+                mods = [a.name for a in node.names]
             elif (isinstance(node, ast.ImportFrom) and node.level == 0
                   and node.module):
-                mods = [node.module.split(".")[0] + ".py"]
+                mods = [node.module]
             for mod in mods:
-                if (TOOLS / mod).is_file() and mod not in seen:
-                    stack.append(mod)
+                # Also resolve parent packages (e.g. from harness.config).
+                parts = mod.split(".")
+                for i in range(1, len(parts) + 1):
+                    found.extend(_module_files(".".join(parts[:i])))
+        for mod in found:
+            if mod not in seen:
+                stack.append(mod)
     return [TOOLS / name for name in sorted(seen)]
 
 

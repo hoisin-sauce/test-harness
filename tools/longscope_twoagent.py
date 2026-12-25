@@ -41,16 +41,20 @@ import harness_paths as _hp
 import repo_index as _repo_index
 import workspace_guard as _wg
 from prompt_context import planned_changes_block
+from harness.config import HarnessConfig, default_harness_root
 
-ROOT = Path(r"Z:\ivy-harness\research\bench\whack-arch")
+ROOT = default_harness_root()
 ROCM = ROOT / "buildchain" / "rocm-venv" / "Lib" / "site-packages" / "_rocm_sdk_devel"
 MDIR = ROOT / "models" / "qwen4-35b-a3b-iq2xxs" / "UD-IQ2_XXS"
+_CFG_SERVER = HarnessConfig.from_env().server
 EXEC_MODEL = Path(os.environ.get("HARNESS_MODEL")
+                  or _CFG_SERVER.model
                   or (MDIR / "Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf"))
 EXEC_PLE = Path(os.environ.get("HARNESS_PLE")
+                or _CFG_SERVER.ple
                 or (MDIR / "Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf"))
-EXEC_EXE = Path(os.environ.get("HARNESS_EXE") or (ROOT / "buildchain" / "build-hip-kvc-opt" / "bin" / "llama-server.exe"))
-EXEC_PORT = int(os.environ.get("HARNESS_EXEC_PORT", "8091"))
+EXEC_EXE = Path(os.environ.get("HARNESS_EXE") or _CFG_SERVER.exe or (ROOT / "buildchain" / "build-hip-kvc-opt" / "bin" / "llama-server.exe"))
+EXEC_PORT = _CFG_SERVER.exec_port
 
 
 def exec_model_paths() -> tuple[Path, Path]:
@@ -63,7 +67,7 @@ def exec_model_paths() -> tuple[Path, Path]:
     model = Path(os.environ.get("HARNESS_MODEL") or EXEC_MODEL)
     ple = Path(os.environ.get("HARNESS_PLE") or EXEC_PLE)
     return model, ple
-PLAN_PORT = int(os.environ.get("HARNESS_PLAN_PORT", "8092"))
+PLAN_PORT = HarnessConfig.from_env().server.plan_port
 # 131,072 total context shared by the 8 unified-KV slots.  One slot is held per
 # active attempt/worker (pinned via id_slot) and an idle slot serves planner
 # calls.  A static 131K cap keeps the 256K capacity-bookkeeping decode penalty
@@ -126,62 +130,35 @@ def kv_unified_enabled() -> bool:
 
 def prefetch_mode() -> str:
     """Return the repair prefetch mode: off, fork or next_phase."""
-    raw = os.environ.get("HARNESS_REPAIR_PREFETCH", "").strip().lower()
-    if raw in ("0", "off", "false", "no", "none"):
-        return "off"
-    if raw in ("", "1", "true", "yes", "fork"):
-        # A/B alias: HARNESS_NEXT_PHASE_PREFETCH=1 selects next-phase mode only
-        # when the primary flag is unset/default.
-        if (raw == "" and os.environ.get("HARNESS_NEXT_PHASE_PREFETCH", "0")
-                .strip().lower() in ("1", "true", "yes", "on")):
-            return "next_phase"
-        return "fork"
-    if raw in ("full", "prefix", "legacy"):
-        # Prefetch/parallel candidates are fork-only: legacy full mode maps to fork.
-        return "fork"
-    if raw in ("next", "next_phase", "next-phase"):
-        return "next_phase"
-    return "fork"
+    return HarnessConfig.from_env().execution.repair_prefetch
 
 
 def self_review_enabled() -> bool:
-    return os.environ.get("HARNESS_SELF_REVIEW", "0").strip().lower() in (
-        "1", "true", "yes", "on")
+    return HarnessConfig.from_env().execution.self_review
 
 
 def error_origin_turn_enabled() -> bool:
-    return os.environ.get("HARNESS_ERROR_ORIGIN_TURN", "0").strip().lower() in (
-        "1", "true", "yes", "on")
+    return HarnessConfig.from_env().execution.error_origin_turn
 
 
 def error_origin_max_per_phase() -> int:
-    raw = os.environ.get("HARNESS_ERROR_ORIGIN_MAX", "2").strip()
-    try:
-        return max(0, int(raw))
-    except ValueError:
-        return 2
+    return HarnessConfig.from_env().execution.error_origin_max
 
 
 def typecheck_mode() -> str:
-    raw = os.environ.get("HARNESS_TYPECHECK", "fast").strip().lower()
-    return raw if raw in ("fast", "mypy", "off") else "fast"
+    return HarnessConfig.from_env().execution.typecheck
 
 
 def require_typed_enabled() -> bool:
-    return os.environ.get("HARNESS_REQUIRE_TYPED", "0").strip().lower() in (
-        "1", "true", "yes", "on")
+    return HarnessConfig.from_env().execution.require_typed
 
 
 def repair_max_attempts() -> int:
-    try:
-        return max(1, int(os.environ.get("HARNESS_REPAIR_ATTEMPTS", "4")))
-    except (TypeError, ValueError):
-        return 4
+    return HarnessConfig.from_env().execution.repair_attempts
 
 
 def fail_fast_phase_enabled() -> bool:
-    return os.environ.get("HARNESS_FAIL_FAST_PHASE", "0").strip().lower() in (
-        "1", "true", "yes", "on")
+    return HarnessConfig.from_env().execution.fail_fast_phase
 
 
 _DEADLINE_LOCAL = threading.local()
@@ -191,14 +168,7 @@ def deadline_ts() -> float | None:
     local = getattr(_DEADLINE_LOCAL, "ts", None)
     if local is not None:
         return float(local)
-    raw = os.environ.get("HARNESS_DEADLINE_TS", "").strip()
-    if not raw:
-        return None
-    try:
-        v = float(raw)
-    except (TypeError, ValueError):
-        return None
-    return v if v > 0 else None
+    return HarnessConfig.from_env().execution.deadline_ts
 
 
 def deadline_passed(now: float | None = None) -> bool:
@@ -4692,17 +4662,21 @@ def apply_gate_deterministic_fixes(ws: Path, g: dict | None, *,
     fixed = (list(fix_duplicate_top_assignments(
                      ws, fix_text, on_before_write=on_before_write) or [])
              + list(fix_bad_import_names(ws, fix_text) or [])
-             + list(_contract.fix_visible_contract(
-                 ws, fix_text, task=task, on_before_write=on_before_write) or [])
-             + list(_contract.fix_reused_cursor_fetch(
-                 ws, fix_text, on_before_write=on_before_write) or [])
-             + list(_contract.fix_self_attribute_and_row_key_typos(
-                 ws, fix_text, on_before_write=on_before_write) or [])
-             + list(_contract.fix_unknown_self_mapping_attribute(
-                 ws, fix_text, _scope_paths,
+             + list(_contract.run_named_fixers(
+                 ws,
+                 ["fix_visible_contract", "fix_reused_cursor_fetch",
+                  "fix_self_attribute_and_row_key_typos"],
+                 context={"fix_text": fix_text, "text": fix_text,
+                          "task": task},
                  on_before_write=on_before_write) or [])
-             + list(_contract.fix_nonpositive_id_validation(
-                 ws, None, on_before_write=on_before_write) or [])
+             + list(_contract.run_named_fixers(
+                 ws, ["fix_unknown_self_mapping_attribute"],
+                 context={"evidence_text": fix_text, "paths": _scope_paths},
+                 on_before_write=on_before_write) or [])
+             + list(_contract.run_named_fixers(
+                 ws, ["fix_nonpositive_id_validation"],
+                 context={"paths": None},
+                 on_before_write=on_before_write) or [])
              + list(task_plugin_gate_fixes(
                  task, ws, fix_text, phase=phase,
                  on_before_write=on_before_write) or [])

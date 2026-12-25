@@ -49,8 +49,9 @@ import run_journal as _journal
 import workspace_guard as _wg
 from integrity import Integrity
 from prompt_context import read_planned_changes
+from harness.config import HarnessConfig, default_harness_root
 
-ROOT = Path(r"Z:\ivy-harness\research\bench\whack-arch")
+ROOT = default_harness_root()
 VISIBLE_TESTS: set[str] = set()
 HIDDEN_TESTS: set[str] = set()
 DEFAULT_REPO = _hp.default_repo_root()

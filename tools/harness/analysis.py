@@ -38,6 +38,7 @@ import workspace_guard as _wg
 from prompt_context import planned_changes_block
 from harness.config import HarnessConfig, default_harness_root
 from harness.editing import _dup_defs, _dup_top_assignments
+from harness.phase.scope import phase_visible_test_paths
 
 ROOT = default_harness_root()
 
@@ -324,12 +325,7 @@ def required_symbol_inventory(ws: Path, task: dict | None,
 
     # 2) Visible tests: calls/constructors on known task classes.
     test_paths: list[str] = []
-    test_list = list(task.get("phase_tests") or [])
-    ptbp = task.get("phase_tests_by_phase")
-    if (active_phase is not None and isinstance(ptbp, dict)
-            and isinstance(ptbp.get(active_phase), list)):
-        test_list = list(ptbp.get(active_phase) or [])
-    for t in test_list + list(task.get("visible_test_paths") or []):
+    for t in phase_visible_test_paths(task, ph):
         rel = str(t or "").replace("\\", "/").lstrip("/")
         if rel and rel.endswith(".py") and rel not in test_paths:
             test_paths.append(rel)
@@ -2417,7 +2413,7 @@ def phase_contract_text(ws: Path, task: dict | None, ph: dict | None,
     ph = ph or {}
     files = [str(f).replace("\\", "/") for f in (ph.get("files") or [])]
     tests = []
-    for t in list(task.get("phase_tests") or []) + list(task.get("visible_test_paths") or []):
+    for t in phase_visible_test_paths(task, ph):
         t = str(t).replace("\\", "/")
         if t not in tests:
             tests.append(t)

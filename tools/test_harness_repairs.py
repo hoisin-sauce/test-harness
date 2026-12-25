@@ -1745,3 +1745,265 @@ def test_wrong_target_symbol_rejection_identifies_owner_file(tmp_path):
         "replace": "def extra(self):\n    return 2"}], log=False)
     assert applied == [] and rejected
     assert ta.classify_rejection(rejected[0]["why"]) == "missing_symbol"
+
+
+def test_run_planner_aligns_mismatched_plan_to_task_phases(
+        tmp_path, monkeypatch):
+    class _BadPlan(_PostScript):
+        def __call__(self, port, prompt, n_predict, timeout=3600,
+                     draft_n=None, slot=None, cancel=None):
+            if "Split the task into 3-5 ordered phases" in prompt:
+                self.calls.append({"port": port, "prompt": prompt,
+                                   "n_predict": n_predict, "slot": slot})
+                return self._ok({
+                    "phases": [
+                        {"id": 7, "goal": "wrong", "files": ["whack26/other.py"],
+                         "depends_on": []},
+                        {"id": 8, "goal": "wrong", "files": ["whack26/other.py"],
+                         "depends_on": []},
+                        {"id": 9, "goal": "wrong", "files": ["whack26/other.py"],
+                         "depends_on": []},
+                    ],
+                    "invariants": ["x"],
+                })
+            return super().__call__(port, prompt, n_predict, timeout, draft_n,
+                                    slot, cancel)
+
+    script = _BadPlan(mode="fixed")
+    _setup_run_env(monkeypatch, tmp_path, script, prefetch="0",
+                   repair_attempts=1)
+    monkeypatch.setenv("HARNESS_PARALLEL_REPAIR", "0")
+    monkeypatch.setenv("HARNESS_ACT_CONTINUE", "0")
+    ws, task = _run_ws(tmp_path)
+    rt = _FakeRuntime(npar=2, save_dir=tmp_path / "slots")
+    gate, _ = _value_gate()
+    try:
+        out = ta.run(ws, task, tmp_path / "run", max_phases=1,
+                     gate=gate, runtime=rt)
+    finally:
+        ta._agent_log.reset()
+        ta._events.configure(None, None)
+    assert out["phases"][0]["gate"]["exit"] == 0
+    assert out["plan_normalized"] is True
+    assert out["plan_normalization"] == "aligned_to_task_phases"
+    assert [p["id"] for p in out["plan"]["phases"]] == [1, 2, 3]
+    assert out["plan"]["phases"][0]["goal"] == "set value"
+    assert out["plan"]["phases"][0]["files"] == ["whack26/value.py"]
+    plan_prompts = [c["prompt"] for c in script.calls
+                    if "Split the task into 3-5 ordered phases" in c["prompt"]]
+    assert "EXACTLY 3 phases" in plan_prompts[0]
+    assert "[1, 2, 3]" in plan_prompts[0]
+
+
+def test_run_repair_forbids_find_on_path_after_earlier_attempt_find0(
+        tmp_path, monkeypatch):
+    class _Script(_PostScript):
+        def __init__(self):
+            super().__init__(mode="fixed")
+            self.primary = 0
+            self.retry = 0
+
+        def __call__(self, port, prompt, n_predict, timeout=3600,
+                     draft_n=None, slot=None, cancel=None):
+            if "THE PHASE TESTS FAILED:" in prompt:
+                self.calls.append({"port": port, "prompt": prompt,
+                                   "n_predict": n_predict, "slot": slot})
+                if "Your previous reply was rejected because:" in prompt:
+                    self.retry += 1
+                    if self.retry == 1:
+                        return self._ok({"edits": []})
+                    return self._ok({"edits": [{
+                        "path": "whack26/value.py", "whole_file": True,
+                        "content": "VALUE = 3\n"}]})
+                self.primary += 1
+                if self.primary == 1:
+                    return self._ok({"edits": [{
+                        "path": "whack26/value.py",
+                        "find": "NOPE", "replace": "VALUE = 9"}]})
+                return self._ok({"edits": [{
+                    "path": "whack26/value.py",
+                    "find": "VALUE = 1", "replace": "VALUE = 2"}]})
+            return super().__call__(port, prompt, n_predict, timeout, draft_n,
+                                    slot, cancel)
+
+    script = _Script()
+    _setup_run_env(monkeypatch, tmp_path, script, prefetch="0",
+                   repair_attempts=2)
+    monkeypatch.setenv("HARNESS_PARALLEL_REPAIR", "0")
+    monkeypatch.setenv("HARNESS_ACT_CONTINUE", "0")
+    ws, task = _run_ws(tmp_path)
+    rt = _FakeRuntime(npar=2, save_dir=tmp_path / "slots")
+    gate, _ = _value_gate()
+    try:
+        out = ta.run(ws, task, tmp_path / "run", max_phases=1,
+                     gate=gate, runtime=rt)
+    finally:
+        ta._agent_log.reset()
+        ta._events.configure(None, None)
+    rec = out["phases"][0]
+    assert rec["gate"]["exit"] == 0, rec
+    assert script.primary == 2 and script.retry == 2
+    attempt2 = rec["repair_attempt_records"][1]
+    assert any("find/replace disabled" in str(r.get("why"))
+               for r in attempt2.get("rejected") or [])
+    assert not rec.get("repair_aborted")
+    assert (ws / "whack26" / "value.py").read_text(
+        encoding="utf-8").strip() == "VALUE = 3"
+
+
+def test_run_repair_rolls_back_only_retry_edits_on_regression(
+        tmp_path, monkeypatch):
+    class _Script(_PostScript):
+        def __init__(self):
+            super().__init__(mode="fixed")
+            self.primary = 0
+            self.retry = 0
+
+        def __call__(self, port, prompt, n_predict, timeout=3600,
+                     draft_n=None, slot=None, cancel=None):
+            if "THE PHASE TESTS FAILED:" in prompt:
+                self.calls.append({"port": port, "prompt": prompt,
+                                   "n_predict": n_predict, "slot": slot})
+                if "Your previous reply was rejected because:" in prompt:
+                    self.retry += 1
+                    if self.retry == 1:
+                        return self._ok({"edits": [{
+                            "path": "whack26/other.py",
+                            "find": "OTHER = 0", "replace": "OTHER = 99"}]})
+                    return self._ok({"edits": []})
+                self.primary += 1
+                if self.primary == 1:
+                    return self._ok({"edits": [
+                        {"path": "whack26/value.py",
+                         "find": "VALUE = 1", "replace": "VALUE = 2"},
+                        {"path": "whack26/other.py",
+                         "find": "NOPE", "replace": "OTHER = 1"}]})
+                return self._ok({"edits": [{
+                    "path": "whack26/value.py",
+                    "find": "VALUE = 2", "replace": "VALUE = 3"}]})
+            return super().__call__(port, prompt, n_predict, timeout, draft_n,
+                                    slot, cancel)
+
+    script = _Script()
+    _setup_run_env(monkeypatch, tmp_path, script, prefetch="0",
+                   repair_attempts=2)
+    monkeypatch.setenv("HARNESS_PARALLEL_REPAIR", "0")
+    monkeypatch.setenv("HARNESS_ACT_CONTINUE", "0")
+    ws, task = _run_ws(tmp_path)
+    other = ws / "whack26" / "other.py"
+    other.write_text("OTHER = 0\n", encoding="utf-8")
+    task["phases"][0]["files"] = ["whack26/value.py", "whack26/other.py"]
+
+    def gate(w):
+        vsrc = (Path(w) / "whack26" / "value.py").read_text(encoding="utf-8")
+        m = re.search(r"VALUE\s*=\s*(\d+)", vsrc)
+        val = int(m.group(1)) if m else -1
+        osrc = (Path(w) / "whack26" / "other.py").read_text(encoding="utf-8")
+        if "OTHER = 99" in osrc:
+            return {"exit": 1, "s": 0.01,
+                    "tail": ["E NameError: name 'broken' is not defined",
+                             "FAILED tests/test_value.py::test_value - NameError",
+                             "1 failed in 0.01s"],
+                    "last": "failed"}
+        if val >= 3:
+            return {"exit": 0, "s": 0.01, "tail": ["1 passed"],
+                    "last": "1 passed"}
+        return {"exit": 1, "s": 0.01,
+                "tail": ["E assert VALUE == 3",
+                         f"FAILED tests/test_value.py::test_value - VALUE={val}",
+                         "1 failed in 0.01s"],
+                "last": "failed"}
+
+    rt = _FakeRuntime(npar=2, save_dir=tmp_path / "slots")
+    try:
+        out = ta.run(ws, task, tmp_path / "run", max_phases=1,
+                     gate=gate, runtime=rt)
+    finally:
+        ta._agent_log.reset()
+        ta._events.configure(None, None)
+    rec = out["phases"][0]
+    assert rec["gate"]["exit"] == 0, rec
+    attempt1 = rec["repair_attempt_records"][0]
+    sub = attempt1.get("sub_batch_reverted")
+    assert sub, attempt1
+    assert "introduced new failure" in sub["reason"]
+    assert sub["retry_edits"] == ["whack26/other.py"]
+    assert attempt1["applied"] == ["whack26/value.py"]
+    assert any(r.get("sub_batch") for r in rec["auto_reverts"])
+    assert (ws / "whack26" / "value.py").read_text(
+        encoding="utf-8").strip() == "VALUE = 3"
+    assert other.read_text(encoding="utf-8").strip() == "OTHER = 0"
+
+
+def test_apply_gate_deterministic_fixes_missing_exports_require_opt_in(
+        tmp_path):
+    ws = tmp_path / "ws"
+    pkg = ws / "pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "retry.py").write_text("FOO = 1\n", encoding="utf-8")
+    metrics = pkg / "metrics.py"
+    metrics.write_text("def other():\n    return 1\n", encoding="utf-8")
+    g = {"exit": 1, "tail": [
+        "AttributeError: module 'pkg.metrics' has no attribute 'FOO'"]}
+    assert ta.apply_gate_deterministic_fixes(ws, g, phase=1, task={}) == []
+    assert "FOO" not in metrics.read_text(encoding="utf-8")
+    fixed = ta.apply_gate_deterministic_fixes(
+        ws, g, phase=1,
+        task={"allow_deterministic_fixers": True,
+              "required_files": ["pkg/metrics.py"]})
+    assert any(f.get("name") == "FOO" for f in fixed), fixed
+    assert "FOO" in metrics.read_text(encoding="utf-8")
+
+
+def test_executor_oracle_contract_fixers_require_opt_in(
+        tmp_path, monkeypatch):
+    import contract_repair as cr
+    import oracle as _oracle_mod
+
+    calls = {"visible": 0, "counter": 0}
+
+    def fake_visible(*a, **k):
+        calls["visible"] += 1
+        return []
+
+    def fake_counter(*a, **k):
+        calls["counter"] += 1
+        return []
+
+    monkeypatch.setattr(cr, "fix_visible_contract", fake_visible)
+    monkeypatch.setattr(cr, "fix_counter_recording", fake_counter)
+    failing = {"verdict": {
+        "ok": False, "passed": [], "invariant_failures": [
+            {"id": "R1", "evidence": "contract missing"}],
+        "pending_deltas": [], "delta_failures": []}}
+    monkeypatch.setattr(_oracle_mod, "evaluate", lambda *a, **k: failing)
+    rel_file = tmp_path / "relations.py"
+    rel_file.write_text("def relation_missing():\n    pass\n",
+                        encoding="utf-8")
+
+    for allow in (False, True):
+        sub = tmp_path / f"allow_{allow}"
+        sub.mkdir()
+        script = _PostScript(mode="fixed")
+        _setup_run_env(monkeypatch, sub, script, prefetch="0",
+                       repair_attempts=1)
+        monkeypatch.setenv("HARNESS_PARALLEL_REPAIR", "0")
+        ws, task = _run_ws(sub)
+        if allow:
+            task["allow_deterministic_fixers"] = True
+        before = dict(calls)
+        rt = _FakeRuntime(npar=2, save_dir=sub / "slots")
+        gate, _ = _value_gate()
+        try:
+            ta.run(ws, task, sub / "run", max_phases=1, gate=gate,
+                   oracle={"file": str(rel_file), "gate": None,
+                           "classification": None}, runtime=rt)
+        finally:
+            ta._agent_log.reset()
+            ta._events.configure(None, None)
+        if allow:
+            assert calls["visible"] > before["visible"]
+            assert calls["counter"] > before["counter"]
+        else:
+            assert calls == before

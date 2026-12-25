@@ -525,9 +525,11 @@ Deferred / follow-up work:
 - Phase 8 invariant-generator port: intentionally deferred per user request
   ("do not port the invariant generator yet as part of stage 8"). It remains
   in `tools/invariant*.py` unchanged.
-- Optional future ratchets: module-size targets (`phase/executor.py` is the
-  largest remaining stage module at ~3.5k lines), further broad-exception
-  reduction (baseline ratchet is enforced).
+- Module-size ratchet is now enforced in `quality_ratchet.py` (1,000-line cap
+  for new/under-cap modules and no-growth baselines for frozen legacy
+  oversized modules; see the 2026-12-25 addendum below). Further extraction to
+  lower those frozen baselines remains staged follow-up work; broad-exception
+  reduction is already enforced by the baseline ratchet.
 
 ## Implementation log addendum (2026-12-25, Phase 4a/4d)
 
@@ -814,3 +816,40 @@ Verification (2026-12-25, code commit `33dd6e2` before doc-only update):
   "import sys; sys.path.insert(0,'tools'); from harness.quality_ratchet import check_ratchet; r=check_ratchet(); print(r['ok'], r['total'], r['violations'])"
 # True 215 []
 ```
+
+## Implementation log addendum (2026-12-25, recovery fixes + module-size ratchet)
+
+- Added module-size enforcement to `tools/harness/quality_ratchet.py`:
+  `MODULE_LINE_CAP = 1000` applies to new/under-cap harness and facade modules;
+  `MODULE_LINE_BASELINE` freezes legacy oversized modules at their recorded
+  physical line counts so they cannot grow (only intentionally shrink). Any
+  fix that would grow a frozen module must extract helpers into a new focused
+  module. `check_ratchet()` now reports `line_counts`, `line_violations`,
+  `line_cap`, and `line_baseline` alongside broad-exception counts.
+- Recovery hardening implemented and regression-tested:
+  - task phase gates collect full failed node sets (`pytest -q -rf
+    --no-header`, thread-local context) while direct `run_phase_gate` keeps
+    legacy `-q -x`; `batch_regression_reason` compares explicit failed sets;
+  - granular repair rollback restores only retry edits and re-gates before
+    full attempt rollback, recording sub-batch rollback;
+  - find/replace is disabled on paths with find0 from earlier repair attempts
+    (`forbid_find_paths`), while immediate corrected retries remain allowed;
+  - full-context repair retries plus targeted failure-location excerpts,
+    directive/method excerpts for truncated/stalled repairs, and actionable
+    rejection hints;
+  - planner prompt states supplied phase count/ids and normalized plans are
+    aligned to supplied task phases;
+  - broad gate/contract fixers require `deterministic_fixers_enabled` via
+    registry `gate_scope="opt_in"` / `gate_fixers(opt_in=True)`; offline
+    failure replay enables deterministic fixers explicitly;
+  - `seed_workspace` atomically reserves run directories and cleans partial
+    copies; missing task repo in attempts returns a structured setup failure;
+  - task-bundle lint escalates unowned new required targets to errors while
+    keeping existing repo files as warnings;
+  - `run_phase_gate` narrows its broad exception catch; path grammar default
+    and declared-target priority/cap are aligned.
+- Frozen legacy oversized modules (documented refactor debt; staged follow-up
+  should lower baselines): `harness/phase/executor.py`,
+  `harness/analysis.py`, `harness/editing.py`, `harness/gui/widgets.py`,
+  `harness/gui/config.py`, `harness/design/stage.py`,
+  `harness/prompting/files.py`, `longscope_twoagent.py`, `oracle.py`.

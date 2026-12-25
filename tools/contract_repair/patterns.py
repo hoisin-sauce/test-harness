@@ -28,7 +28,7 @@ def fix_nonpositive_id_validation(ws: Path, paths: list[str] | None = None,
     """
     SKIP = {"__pycache__", ".venv", ".harness", ".git", ".pytest_cache",
             "tests", ".hypothesis", "cache", "node_modules"}
-    if paths:
+    if paths is not None:
         rels = [str(x).replace("\\", "/").lstrip("/") for x in paths
                 if str(x).replace("\\", "/").lstrip("/").endswith(".py")]
         targets = []

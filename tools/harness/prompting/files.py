@@ -130,35 +130,52 @@ def live_files(ws: Path, paths, *, max_chars_each: int = 12000,
 
 
 def method_excerpts_for_directives(ws: Path, ph: dict | None, dirs_txt: str,
-                                   max_methods: int = 6) -> str:
-    """Current source of methods named in the phase directives.
+                                   max_methods: int = 6, *, task: dict | None = None,
+                                   hint: str = "") -> str:
+    """Current source of methods/functions named in the phase directives or hint.
 
-    Used on stalled repairs instead of the full file so the model sees the
-    relevant functions but cannot simply copy an entire unrelated body.
+    Works for both class methods and top-level functions, and is used whenever
+    live source had to be truncated (or on stalled repairs) so the model sees
+    the relevant definitions even when the full file was too large.
     """
-    names = set(re.findall(r"\b([a-z_][a-z0-9_]{2,})\b", dirs_txt or ""))
+    names = set(re.findall(r"\b([a-z_][a-z0-9_]{2,})\b",
+                           (dirs_txt or "") + " " + (hint or "")))
     out: list[str] = []
     seen: set[str] = set()
-    for raw in (ph or {}).get("files") or []:
-        rel = str(raw or "").replace("\\", "/")
+    rels: list[str] = []
+    for raw in (list((ph or {}).get("files") or [])
+                + list((task or {}).get("required_files") or [])):
+        rel = str(raw or "").replace("\\", "/").lstrip("/")
+        if rel and rel.endswith(".py") and rel not in rels:
+            rels.append(rel)
+    for rel in rels:
         p = _wg.resolve_workspace_path(ws, rel, allow_tests=False, must_exist=True)
-        if p is None or not rel.endswith(".py"):
+        if p is None:
             continue
         try:
             src = p.read_text(encoding="utf-8", errors="replace")
             tree = ast.parse(src)
         except (OSError, SyntaxError):
             continue
-        for cls in tree.body:
-            if not isinstance(cls, ast.ClassDef):
+        for node in tree.body:
+            if (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and node.name in names and node.name not in seen):
+                seg = ast.get_source_segment(src, node) or ""
+                if seg:
+                    seen.add(node.name)
+                    out.append(f"\n\n===== CURRENT {rel} {node.name} "
+                               "(authoritative; use this text for find) =====\n" + seg)
+                if len(out) >= max_methods:
+                    return "".join(out)
+            if not isinstance(node, ast.ClassDef):
                 continue
-            for fn in cls.body:
+            for fn in node.body:
                 if (isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
                         and fn.name in names and fn.name not in seen):
                     seg = ast.get_source_segment(src, fn) or ""
                     if seg:
                         seen.add(fn.name)
-                        out.append(f"\n\n===== CURRENT {rel} {cls.name}.{fn.name} "
+                        out.append(f"\n\n===== CURRENT {rel} {node.name}.{fn.name} "
                                    "(authoritative; use this text for find) =====\n" + seg)
                     if len(out) >= max_methods:
                         return "".join(out)

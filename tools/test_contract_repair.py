@@ -1538,3 +1538,16 @@ def test_fix_index_helper_record_sync_derives_tuple_field(tmp_path):
         for mod in list(sys.modules):
             if mod == "pkg" or mod.startswith("pkg."):
                 sys.modules.pop(mod, None)
+
+
+def test_gate_fixers_require_opt_in_for_broad_contract_fixers():
+    assert "gate_fixers" in cr.__all__
+    default_ids = {s.id for s in cr.gate_fixers()}
+    opt_in_ids = {s.id for s in cr.gate_fixers(opt_in=True)}
+    broad = {"fix_visible_contract", "fix_counter_recording",
+             "fix_sqlite_cache_contract", "fix_nonpositive_id_validation",
+             "fix_self_attribute_and_row_key_typos"}
+    assert default_ids.isdisjoint(broad)
+    assert broad <= opt_in_ids
+    assert all(s.metadata.get("gate_scope") == "opt_in"
+               for s in cr.FIXERS if s.id in opt_in_ids)

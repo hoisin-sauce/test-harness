@@ -411,3 +411,80 @@ def test_import_name_and_oracle_contract_generalized_matching(tmp_path):
     assert kinds == {"red": "primary", "blue": "secondary"}
     assert tags == {"red": {"fast"}, "blue": {"fast"}}
     assert prefix == ""
+
+
+def test_prompt_path_grammar_default_and_valid_edit_paths_priority(
+        tmp_path, monkeypatch):
+    import inspect
+    import longscope_twoagent as ta
+    from harness import editing
+
+    monkeypatch.delenv("HARNESS_PATH_GRAMMAR", raising=False)
+    assert HarnessConfig.from_env().prompt.path_grammar == "always"
+    assert ta.path_grammar_mode() == "always"
+    assert inspect.signature(editing.valid_edit_paths).parameters[
+        "max_paths"].default == 400
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    for i in range(8):
+        (ws / f"f{i}.py").write_text("x = 1\n", encoding="utf-8")
+    task = {"required_files": ["z_declared.py"]}
+    ph = {"files": ["a_declared.py"]}
+    paths = ta.valid_edit_paths(ws, task, ph, max_paths=4)
+    assert paths[:2] == ["a_declared.py", "z_declared.py"]
+    assert len(paths) == 4
+
+
+def test_task_bundle_linter_escalates_unowned_new_required_target(tmp_path):
+    from harness.runner import task_lint
+
+    repo = tmp_path / "repo"
+    (repo / "pkg").mkdir(parents=True)
+    (repo / "pkg" / "existing.py").write_text("x = 1\n", encoding="utf-8")
+    (repo / "pkg" / "owned.py").write_text("y = 2\n", encoding="utf-8")
+    task_dir = tmp_path / "task"
+    (task_dir / "visible").mkdir(parents=True)
+    (task_dir / "visible" / "test_v.py").write_text(
+        "def test_v():\n    assert True\n", encoding="utf-8")
+    (task_dir / "task.json").write_text(json.dumps({
+        "id": "task", "title": "t", "repo": str(repo), "package": "pkg",
+        "spec": ["Phase 1: do the task."],
+        "required_files": ["pkg/existing.py", "pkg/new_target.py"],
+        "phases": [{"id": 1, "goal": "do", "files": ["pkg/owned.py"]}],
+        "visible": True, "hidden": False,
+    }), encoding="utf-8")
+    res = task_lint.lint_task_bundle(task_dir)
+    assert res["ok"] is False
+    joined = "\n".join(res["errors"])
+    assert "required new file pkg/new_target.py is not owned" in joined
+    assert any("required file pkg/existing.py is not directly owned" in w
+               for w in res["warnings"])
+
+
+def test_module_size_ratchet_caps_new_modules_and_freezes_legacy(tmp_path):
+    from harness import quality_ratchet as qr
+
+    root = tmp_path
+    h = root / "tools" / "harness"
+    h.mkdir(parents=True)
+    (h / "small.py").write_text("x = 1\n", encoding="utf-8")
+    (h / "big.py").write_text("x = 1\n" * 6, encoding="utf-8")
+    (h / "legacy.py").write_text("x = 1\n" * 5, encoding="utf-8")
+    rep = qr.check_module_size(
+        root, cap=5, baseline={"tools/harness/legacy.py": 5})
+    assert rep["ok"] is False
+    assert any("big.py" in v and "module cap 5" in v for v in rep["violations"])
+    assert not any("legacy.py" in v or "small.py" in v
+                   for v in rep["violations"])
+    (h / "legacy.py").write_text("x = 1\n" * 6, encoding="utf-8")
+    rep2 = qr.check_module_size(
+        root, cap=5, baseline={"tools/harness/legacy.py": 5})
+    assert any("legacy.py" in v and "frozen legacy baseline" in v
+               for v in rep2["violations"])
+
+    real = qr.check_ratchet()
+    assert real["ok"] is True, (real["violations"], real["line_violations"])
+    assert real["line_cap"] == 1000
+    assert (real["line_baseline"]["tools/harness/phase/executor.py"]
+            >= real["line_counts"]["tools/harness/phase/executor.py"])

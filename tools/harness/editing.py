@@ -733,8 +733,12 @@ def _gbnf_literal(text: str) -> str:
 
 
 def valid_edit_paths(ws: Path, task: dict | None = None, ph: dict | None = None,
-                     max_paths: int = 160) -> list[str]:
-    """Paths the model is allowed to name in an edit/revert directive."""
+                     max_paths: int = 400) -> list[str]:
+    """Paths the model is allowed to name in an edit/revert directive.
+
+    Declared phase/task targets are emitted first so large repos or many
+    pre-existing files can never push an authoritative target out of the cap.
+    """
     paths: list[str] = []
     tracked_generated: set[str] = set()
     try:
@@ -758,6 +762,8 @@ def valid_edit_paths(ws: Path, task: dict | None = None, ph: dict | None = None,
                 + list((task or {}).get("required_files") or [])
                 + list((task or {}).get("extra_context") or [])):
         add(raw)
+    if len(paths) >= max_paths:
+        return paths
     skip = {"__pycache__", ".pytest_cache", ".harness", ".git", ".venv",
             ".hypothesis", "cache"}
     try:
@@ -772,7 +778,7 @@ def valid_edit_paths(ws: Path, task: dict | None = None, ph: dict | None = None,
                 break
     except OSError:
         pass
-    return paths[:max_paths]
+    return paths
 
 
 def build_path_grammar(ws: Path, task: dict | None = None, ph: dict | None = None,

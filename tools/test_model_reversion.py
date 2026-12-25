@@ -225,3 +225,22 @@ def test_batch_regression_reason_keeps_fixes_that_surface_latent_failures():
     }
     r = ta.batch_regression_reason(prev, broken)
     assert r and "NameError" in r
+
+
+def test_batch_regression_reason_compares_explicit_failed_test_sets():
+    prev = {"exit": 1, "failed_tests": ["tests/test_v.py::test_a"],
+            "tail": ["1 failed in 0.1s"], "last": "failed"}
+    new_extra = {"exit": 1,
+                 "failed_tests": ["tests/test_v.py::test_a",
+                                  "tests/test_v.py::test_b"],
+                 "tail": ["2 failed in 0.1s"], "last": "failed"}
+    r = ta.batch_regression_reason(prev, new_extra)
+    assert r and "new failing test" in r and "test_b" in r
+    fixed_one = {"exit": 1,
+                 "failed_tests": ["tests/test_v.py::test_b"],
+                 "tail": ["1 failed in 0.1s"], "last": "failed"}
+    assert ta.batch_regression_reason(new_extra, fixed_one) is None
+    swapped = {"exit": 1, "failed_tests": ["tests/test_v.py::test_b"],
+               "tail": ["1 failed in 0.1s"], "last": "failed"}
+    r = ta.batch_regression_reason(prev, swapped)
+    assert r and "new failing test" in r and "test_b" in r

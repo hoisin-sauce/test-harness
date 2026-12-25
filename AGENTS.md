@@ -19,10 +19,12 @@ Repository root: `Z:\ivy-harness\research\bench\whack-arch`
 3. **Add regression tests for every bug/failure.** Tests must fail before and
    pass after; don't weaken/delete/skip assertions, security checks, hidden-test
    isolation, or provenance to get green.
-4. **Don't add broad exception handlers (`except Exception`/bare).**
-   `tools/harness/quality_ratchet.py` enforces per-module baselines; new harness
-   modules start at zero. Catch specific exceptions; update a baseline only when
-   intentionally lowering it.
+4. **Don't add broad exception handlers (`except Exception`/bare) or grow
+   oversized modules.** `tools/harness/quality_ratchet.py` enforces per-module
+   exception baselines and module size (new/under-cap modules <= 1,000 physical
+   lines; frozen legacy over-cap modules may not grow). Catch specific
+   exceptions and extract new helpers into small modules; update a baseline
+   only when intentionally lowering it.
 5. **Follow the package architecture.** New code goes into `tools/harness/<area>/`
    or `tools/contract_repair/`; top-level modules are compatibility facades.
    Avoid new monoliths/functions >~200 lines, keep config in

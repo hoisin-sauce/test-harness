@@ -32,13 +32,13 @@ from .patterns import (
     fix_prefix_rewrite_uses_old_prefix,
 )
 from .registry import (
-    FIXERS, FixerSpec, fixer_names, get_fixer, iter_fixers, phase_applied_fixers,
-    run_named_fixers,
+    FIXERS, FixerSpec, fixer_names, gate_fixers, get_fixer, iter_fixers,
+    phase_applied_fixers, run_named_fixers,
 )
 
 __all__ = [
-    "FIXERS", "FixerSpec", "fixer_names", "get_fixer", "iter_fixers",
-    "phase_applied_fixers", "run_named_fixers",
+    "FIXERS", "FixerSpec", "fixer_names", "gate_fixers", "get_fixer",
+    "iter_fixers", "phase_applied_fixers", "run_named_fixers",
     "fix_visible_contract", "fix_counter_recording",
     "fix_reused_cursor_fetch", "fix_sqlite_cache_contract",
     "fix_self_attribute_and_row_key_typos",

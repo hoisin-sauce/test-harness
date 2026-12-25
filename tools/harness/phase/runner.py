@@ -14,6 +14,7 @@ from pathlib import Path
 from harness.config import HarnessConfig
 from harness.context import PhaseContext, RunContext, RunState
 from harness.phase import executor as _phase_executor
+from harness.phase.scope import align_plan_to_task_phases
 from harness.prompting.files import declared_targets_manifest
 
 _OWN_NAMES = {
@@ -341,11 +342,21 @@ def run(ws: Path, task: dict, log: Path, max_phases: int | None = None,
             # the planner writes the phase list, so it needs the module inventory too
             plan_ctx = module_manifest(ws)
             plan_ctx = declared_targets_manifest(ws, task) + plan_ctx
-            plan_msg = (f"TASK:\n{spec}\n\n{task_phases_text(task)}\n\n{planned}{plan_ctx}"
-                        f"FILES (task-required; include all, plus other existing modules from the manifest when needed):\n{files_list}")
-
             plan_task_phases = task.get("phases") if isinstance(task.get("phases"), list) else []
             required_plan_phases = len(plan_task_phases) if plan_task_phases else 3
+            if plan_task_phases:
+                phase_ids = [p.get("id") for p in plan_task_phases
+                             if isinstance(p, dict)]
+                phase_req = (
+                    f"Return a \"phases\" array with EXACTLY {required_plan_phases} "
+                    f"phases using the supplied TASK PHASE ids {phase_ids} in the "
+                    "same order, preserving each phase goal, files and depends_on.\n\n")
+            else:
+                phase_req = (
+                    "Return a \"phases\" array with 3-5 ordered phases; each phase "
+                    "must have id, goal, files and depends_on.\n\n")
+            plan_msg = (phase_req + f"TASK:\n{spec}\n\n{task_phases_text(task)}\n\n{planned}{plan_ctx}"
+                        f"FILES (task-required; include all, plus other existing modules from the manifest when needed):\n{files_list}")
 
             def _plan_validation_error(p) -> str | None:
                 if not isinstance(p, dict):
@@ -417,6 +428,12 @@ def run(ws: Path, task: dict, log: Path, max_phases: int | None = None,
             plan_valid = plan_ok(planned)
             out["plan_error"] = _plan_validation_error(planned) if not plan_valid else None
             planned = planned if (isinstance(planned, dict) and plan_valid) else {}
+            if planned and plan_task_phases:
+                planned, _plan_aligned = align_plan_to_task_phases(
+                    planned, plan_task_phases)
+                out["plan_normalized"] = bool(_plan_aligned)
+                if _plan_aligned:
+                    out["plan_normalization"] = "aligned_to_task_phases"
             out["plan"] = planned
             out["calls"].append({"stage": "plan-phases", "role": "planner",
                                  "prompt_n": tp.get("prompt_n"), "predicted_n": tp.get("predicted_n"),

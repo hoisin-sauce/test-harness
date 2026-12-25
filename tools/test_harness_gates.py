@@ -971,3 +971,73 @@ def test_final_repair_rollback_updates_authoritative_gates(
     disk = json.loads(out.read_text(encoding="utf-8"))
     assert disk["gates"]["visible"]["tail"] == ["rolled back gate state"]
     assert disk["outcome"] == "failed"
+
+
+def test_run_task_phase_gate_collects_full_failed_tests_and_is_thread_local(
+        tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    (ws / "tests").mkdir(parents=True)
+    (ws / "tests" / "test_x.py").write_text(
+        "def test_a():\n    assert False\n\n"
+        "def test_b():\n    assert False\n", encoding="utf-8")
+    calls = []
+
+    def fake_run(cmd, cwd, timeout, log):
+        calls.append(list(cmd))
+        return 1, [
+            "FAILED tests/test_x.py::test_a - AssertionError",
+            "FAILED tests/test_x.py::test_b - AssertionError",
+            "2 failed in 0.1s",
+        ], 0.1
+
+    monkeypatch.setattr(lt, "_run_to_file", fake_run)
+    from harness.runner import gates as _rg
+    task = {"id": "t", "phase_tests": ["tests/test_x.py"],
+            "_active_phase": 1}
+    res = lt.run_task_phase_gate(ws, task)
+    cmd = calls[-1]
+    assert "-rf" in cmd and "-x" not in cmd
+    assert res["exit"] == 1
+    assert res["failed_tests"] == [
+        "tests/test_x.py::test_a", "tests/test_x.py::test_b"]
+    # direct gate keeps the legacy -x command and no failed_tests field
+    direct = lt.run_phase_gate(ws, ["tests/test_x.py"])
+    assert calls[-1] == [
+        str(lt.PY), "-m", "pytest", "-q", "-x", "--no-header",
+        "tests/test_x.py"]
+    assert "failed_tests" not in direct
+    # context manager is thread-local and restores prior state
+    assert not _rg._phase_gate_full_results()
+    seen = {}
+    with lt.phase_gate_full_results():
+        assert _rg._phase_gate_full_results()
+        th = threading.Thread(
+            target=lambda: seen.setdefault(
+                "other", _rg._phase_gate_full_results()))
+        th.start()
+        th.join()
+    assert seen["other"] is False
+    assert not _rg._phase_gate_full_results()
+
+
+def test_run_phase_gate_narrows_unexpected_exceptions(tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    (ws / "tests").mkdir(parents=True)
+    (ws / "tests" / "test_x.py").write_text(
+        "def test_x():\n    assert True\n", encoding="utf-8")
+
+    def boom(cmd, cwd, timeout, log):
+        raise OSError("spawn failed")
+
+    monkeypatch.setattr(lt, "_run_to_file", boom)
+    res = lt.run_phase_gate(ws, ["tests/test_x.py"])
+    assert res["state"] == "error" and res["exit"] == 1
+    assert any("phase gate execution error" in ln for ln in res["tail"])
+    lt._GATE_CACHE.clear()
+
+    def bug(cmd, cwd, timeout, log):
+        raise AssertionError("unexpected programming bug")
+
+    monkeypatch.setattr(lt, "_run_to_file", bug)
+    with pytest.raises(AssertionError):
+        lt.run_phase_gate(ws, ["tests/test_x.py"])

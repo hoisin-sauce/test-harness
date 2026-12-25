@@ -128,6 +128,19 @@ REPAIR_STRATEGY_TEXTS = {
 }
 
 
+def format_rejection(rej) -> str:
+    """Render one rejection dict with its actionable hint when available."""
+    if not isinstance(rej, dict):
+        return str(rej or "")
+    path = str(rej.get("path") or "").replace("\\", "/").lstrip("/")
+    why = str(rej.get("why") or "")
+    hint = str(rej.get("hint") or "").strip()
+    base = f"{path}: {why}" if path else why
+    if hint:
+        base += f" (fix: {hint})"
+    return base
+
+
 def strategy_text(strategy: str) -> str:
     return REPAIR_STRATEGY_TEXTS.get(str(strategy or "normal"),
                                      REPAIR_STRATEGY_TEXTS["normal"])
@@ -525,6 +538,8 @@ _classify_rejection_impl = classify_rejection
 classify_rejection = CallProxy('classify_rejection', _classify_rejection_impl)
 _strategy_text_impl = strategy_text
 strategy_text = CallProxy('strategy_text', _strategy_text_impl)
+_format_rejection_impl = format_rejection
+format_rejection = CallProxy('format_rejection', _format_rejection_impl)
 _stub_failure_related_impl = stub_failure_related
 stub_failure_related = CallProxy('stub_failure_related', _stub_failure_related_impl)
 _repair_prompt_prefix_impl = repair_prompt_prefix

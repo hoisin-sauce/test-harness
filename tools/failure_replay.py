@@ -97,6 +97,11 @@ def replay_workspace(ws: Path, targets: list[str], *,
     import longscope_task as lt
     import longscope_twoagent as ta
 
+    # Offline replay exists to exercise the deterministic repair pipeline, so
+    # broad contract fixers are explicitly permitted for the replay task.
+    task = dict(task) if isinstance(task, dict) else {}
+    task.setdefault("allow_deterministic_fixers", True)
+
     old_py = getattr(lt, "PY", None)
     if python:
         lt.PY = Path(python)

@@ -1,8 +1,13 @@
-"""Maintainability ratchet for broad exception handlers.
+"""Maintainability ratchets for broad exceptions and module size.
 
 Phase 7 of HARNESS_REFACTOR_PLAN.md: broad except (Exception/BaseException/bare)
 handlers are tracked per module; refactors may reduce them but must not add new
 ones beyond the recorded baseline. New harness modules start at zero.
+
+Module size: new or already-under-cap modules must stay <= MODULE_LINE_CAP
+physical lines. Legacy modules recorded in MODULE_LINE_BASELINE were already
+over the cap; they may shrink but must never grow. Growth requires extracting
+helpers/orchestration into new small modules rather than expanding a monolith.
 """
 from __future__ import annotations
 
@@ -11,6 +16,24 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ROOT / "tools"
+
+MODULE_LINE_CAP = 1000
+
+# Frozen legacy oversized modules (physical lines, recorded 2026-12-25 after
+# the harness recovery fixes). Only lower these counts via refactoring.
+MODULE_LINE_BASELINE: dict[str, int] = {
+    "tools/contract_repair/containers.py": 1079,
+    "tools/contract_repair/names.py": 1232,
+    "tools/harness/analysis.py": 2486,
+    "tools/harness/design/stage.py": 1805,
+    "tools/harness/editing.py": 1452,
+    "tools/harness/gui/config.py": 1025,
+    "tools/harness/gui/widgets.py": 3598,
+    "tools/harness/phase/executor.py": 3397,
+    "tools/harness/prompting/files.py": 1038,
+    "tools/longscope_twoagent.py": 2807,
+    "tools/oracle.py": 1027,
+}
 
 # Baseline recorded 2026-12-25 after phase 7 task-plugin cleanup.
 # Update only when intentionally lowering a number.
@@ -35,7 +58,7 @@ BROAD_EXCEPT_BASELINE: dict[str, int] = {
     "tools/harness/repair/stubs.py": 1,
     "tools/harness/runner/attempts.py": 9,
     "tools/harness/runner/cli.py": 2,
-    "tools/harness/runner/gates.py": 11,
+    "tools/harness/runner/gates.py": 10,
     "tools/harness/runner/process.py": 10,
     "tools/harness/runner/task_lint.py": 1,
     "tools/harness/runner/task_loader.py": 2,
@@ -88,12 +111,86 @@ def scan(root: Path | None = None) -> dict[str, int]:
     return out
 
 
+def _module_paths(root: Path) -> list[Path]:
+    tools = root / "tools"
+    paths = list((tools / "harness").rglob("*.py")) if (tools / "harness").is_dir() else []
+    if (tools / "contract_repair").is_dir():
+        paths += list((tools / "contract_repair").rglob("*.py"))
+    for name in ("longscope_twoagent.py", "longscope_task.py", "outcome.py",
+                 "oracle.py", "integrity.py", "workspace_guard.py",
+                 "design.py", "design_contract.py", "harness_gui.py",
+                 "gui_config.py"):
+        p = tools / name
+        if p.is_file():
+            paths.append(p)
+    return [p for p in sorted(set(paths)) if "__pycache__" not in p.parts]
+
+
+def _rel_path(root: Path, p: Path) -> str:
+    if root in p.parents or p.is_relative_to(root):
+        return p.relative_to(root).as_posix()
+    return p.as_posix()
+
+
+def module_line_count(path: Path) -> int:
+    try:
+        return len(path.read_text(encoding="utf-8-sig",
+                                  errors="replace").splitlines())
+    except OSError:
+        return 0
+
+
+def scan_module_lines(root: Path | None = None) -> dict[str, int]:
+    root = ROOT if root is None else Path(root)
+    return {_rel_path(root, p): module_line_count(p)
+            for p in _module_paths(root)}
+
+
+def check_module_size(
+    root: Path | None = None, *,
+    cap: int = MODULE_LINE_CAP,
+    baseline: dict[str, int] | None = None,
+) -> dict:
+    baseline_map = (MODULE_LINE_BASELINE if baseline is None else baseline)
+    line_counts = scan_module_lines(root)
+    violations: list[str] = []
+    for rel, lines in sorted(line_counts.items()):
+        frozen = baseline_map.get(rel)
+        if frozen is not None:
+            if lines > int(frozen):
+                violations.append(
+                    f"{rel}: {lines} lines > frozen legacy baseline {frozen} "
+                    f"(extract helpers into a new module <= {cap} lines)")
+            continue
+        if lines > cap:
+            violations.append(
+                f"{rel}: {lines} lines > module cap {cap} "
+                "(split into smaller focused modules)")
+    return {
+        "ok": not violations,
+        "line_counts": line_counts,
+        "line_cap": cap,
+        "line_baseline": dict(baseline_map),
+        "violations": violations,
+    }
+
+
 def check_ratchet(root: Path | None = None) -> dict:
+    root = ROOT if root is None else Path(root)
     counts = scan(root)
     violations = []
     for rel, count in sorted(counts.items()):
         allowed = BROAD_EXCEPT_BASELINE.get(rel, 0)
         if count > allowed:
             violations.append(f"{rel}: {count} broad excepts > baseline {allowed}")
-    return {"ok": not violations, "counts": counts,
-            "total": sum(counts.values()), "violations": violations}
+    size_report = check_module_size(root)
+    return {
+        "ok": not violations and size_report["ok"],
+        "counts": counts,
+        "total": sum(counts.values()),
+        "violations": violations,
+        "line_counts": size_report["line_counts"],
+        "line_cap": size_report["line_cap"],
+        "line_baseline": size_report["line_baseline"],
+        "line_violations": size_report["violations"],
+    }

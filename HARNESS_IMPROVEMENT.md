@@ -123,7 +123,11 @@ rule set.
   into the legacy compatibility facade and `attempts.py` passes the task
   `_repo_root` explicitly to `seed_workspace`; `verify_task_seed` fails setup
   early when the seeded tree does not match the declared repo/package/required
-  files. Direct `tools/longscope_task.py` execution registers the canonical
+  files. `seed_workspace` atomically reserves its run directory (exclusive
+  `mkdir` collision loop) and removes any partial copy on failure; a missing
+  task repo in an attempt returns a structured setup failure
+  (`setup_failed`, `setup_error`, failed outcome) instead of an exception.
+  Direct `tools/longscope_task.py` execution registers the canonical
   `longscope_task` module name before `main()` so facade global sync works.
 - **Declared creation paths:** `resolve_workspace_path(..., allow_create=True)`
   and `apply_edits(..., allow_create_paths=...)` authorize creation of
@@ -136,18 +140,58 @@ rule set.
   unconditional top-level returns after an unconditional accumulator init;
   phase-applied fixers respect `deterministic_fixers_enabled`; local-import and
   undefined-reference fixers skip locally bound/attribute/keyword names.
+  Broad contract/gate fixers (`fix_visible_contract`, `fix_counter_recording`,
+  `fix_sqlite_cache_contract`, `fix_missing_module_exports`, SQLite member
+  synthesis, and other `gate_scope="opt_in"` registry entries) require explicit
+  task/env opt-in through `contract_repair.gate_fixers(opt_in=True)`; safe
+  evidence-local repairs (`duplicate_top_assignments`, bad-import-name,
+  missing-local-import, undefined-local-reference) remain default. Executor
+  oracle repair paths gate their broad contract/export fixes behind
+  `fixers_ok` while keeping safe import/undefined fixes; offline
+  `failure_replay` explicitly enables deterministic fixers for its replay task.
   `required_symbol_inventory` scopes unphased spec lines by phase-goal/file
   evidence so later-phase requirements are deferred.
 - **Repair loop honesty:** wrong-file symbol edits are classified as
   `wrong_target` with the owning file named; locked-test edit attempts get a
   dedicated strategy; bad-path aborts count failed turns (distinct invalid
-  paths tracked separately) and exempt declared targets; planner phase-count
-  validation accepts the supplied task phase count; long directives are not
+  paths tracked separately) and exempt declared targets; long directives are not
   truncated at 300 chars; survey shape and truncated-JSON replies are detected
-  and surfaced with smaller-batch continuation guidance.
-- **Regression detection:** `batch_regression_reason` treats a failure that
-  moves to a deeper assertion line in the same test or to a different failing
-  test under `pytest -x` as progress rather than rolling back the fix, and
+  and surfaced with smaller-batch continuation guidance. Initial rejected-edit
+  retries and repair retries include the full task/common context, directives,
+  contract, API hints, declared targets, targeted `FAILING LOCATION` excerpts
+  and authoritative live source (with method excerpts when files are truncated
+  or repair stalls) instead of slicing specification/hint/failure text.
+  `apply_edits` rejections carry an actionable `hint`, formatted into prompts.
+  Once a path had a find0 rejection in an earlier repair attempt, find/replace
+  edits for that path are disabled on subsequent attempts (`forbid_find_paths`);
+  the immediate corrected retry within the same attempt remains allowed.
+  If a combined primary+retry repair batch regresses, rollback first restores
+  only the retry checkpoint and re-gates; if the primary edits are still
+  non-regressing they are kept and the sub-batch rollback is recorded
+  (`sub_batch_reverted`/`auto_reverts` with `sub_batch=True`), otherwise the
+  full attempt checkpoint is restored.
+- **Regression detection:** task phase gates collect full failed-test node sets
+  (`pytest -q -rf --no-header`, no `-x`) through a thread-local context manager
+  used by `run_task_phase_gate`, storing `failed_tests`; direct `run_phase_gate`
+  keeps the legacy `-q -x` command and cache key. `batch_regression_reason`
+  compares explicit failed-node sets when both gates provide them (new failing
+  node = regression, fixed node without new failures = progress) and falls back
+  to the existing `pytest -x` tail heuristics for legacy gates. Phase gate
+  execution catches only specific expected exception classes instead of every
+  `Exception`. The planner user prompt states the required exact phase count/ids
+  when TASK PHASES are supplied, and returned plans are normalized/validated
+  against the supplied task phases (`plan_normalized`/`plan_normalization`);
   stale `STALLED` strategy text is cleared when the failure signature changes.
+- **Path/prompt consistency:** `HarnessConfig.PromptConfig.path_grammar`
+  defaults to `"always"` (matching runtime `path_grammar_mode`); declared phase
+  and required targets are prioritized first in `valid_edit_paths` with a 400
+  path default cap so manifest coverage is not crowded out by repository files.
 - Task bundle linting checks repo/phase target closure, local visible imports,
-  package/export targets, compile validity, and spec phase references.
+  package/export targets, compile validity, and spec phase references. Required
+  new files absent from the repo that are not owned by any phase file list are
+  errors; existing repo files not directly owned by a phase remain warnings.
+- **Module-size enforcement:** `quality_ratchet.check_module_size` enforces a
+  1,000 physical-line cap on new/under-cap harness/facade modules and freezes
+  legacy oversized modules at recorded baselines (no growth allowed; extract
+  helpers into new small modules instead). Staged refactoring of the frozen
+  legacy modules should lower baselines over time.

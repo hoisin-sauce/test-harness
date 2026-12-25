@@ -17,11 +17,42 @@ import threading
 import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from pathlib import Path
 
 from harness.compat import CallProxy
 
 LEGACY_MODULE = "longscope_task"
+_GATE_OPTIONS_LOCAL = threading.local()
+
+
+@contextmanager
+def phase_gate_full_results(enabled: bool = True):
+    """Collect the full failed-test node set while this thread runs a gate."""
+    prev = bool(getattr(_GATE_OPTIONS_LOCAL, "full_results", False))
+    _GATE_OPTIONS_LOCAL.full_results = bool(enabled)
+    try:
+        yield
+    finally:
+        _GATE_OPTIONS_LOCAL.full_results = prev
+
+
+def _phase_gate_full_results() -> bool:
+    return bool(getattr(_GATE_OPTIONS_LOCAL, "full_results", False))
+
+
+def _parse_failed_node_ids(lines) -> list[str]:
+    out: list[str] = []
+    for raw in lines or []:
+        s = str(raw).strip()
+        m = re.match(
+            r"^(?:FAILED|ERROR)\s+([A-Za-z0-9_./\\-]+\.py(?:::[^\s]+)?)", s)
+        if not m:
+            continue
+        node = m.group(1).replace("\\", "/")
+        if node not in out:
+            out.append(node)
+    return out
 
 
 def _sync_lt_globals() -> None:
@@ -449,9 +480,12 @@ def run_phase_gate(ws: Path, targets: list[str] | None = None,
         focus = [focus]
     focus_list = [str(f).strip() for f in (focus or []) if str(f).strip()]
     focus_ids = [f for f in focus_list if _focus_node_valid(ws, f)]
+    full_mode = _phase_gate_full_results()
+    full_suffix = "|full" if full_mode else ""
     if focus_ids:
         selected = focus_ids
-        key = (str(ws), ",".join(targets_list) + "|focus:" + ",".join(focus_ids))
+        key = (str(ws), ",".join(targets_list) + "|focus:"
+               + ",".join(focus_ids) + full_suffix)
     else:
         selected = []
         for p in (targets_list or ["tests/"]):
@@ -464,14 +498,16 @@ def run_phase_gate(ws: Path, targets: list[str] | None = None,
                 selected.append(p)
         if not selected:
             selected = ["tests/"]
-        key = (str(ws), ",".join(targets_list))
+        key = (str(ws), ",".join(targets_list) + full_suffix)
     fp = _GATE_CACHE_VERSION + ":" + _ws_fingerprint(ws)
     with _GATE_CACHE_LOCK:
         hit = _GATE_CACHE.get(key)
     if hit and hit[0] == fp:
         return {**hit[1], "cached": True}
     timeout = _env_timeout("HARNESS_GATE_TIMEOUT_S", 600)
-    args = [str(PY), "-m", "pytest", "-q", "-x", "--no-header"] + selected
+    args = [str(PY), "-m", "pytest", "-q"]
+    args += ["-rf"] if full_mode else ["-x"]
+    args += ["--no-header"] + selected
     ignores = _generated_test_paths(ws)
     directories = [p for p in selected
                    if (ws / p).is_dir() or p.replace("\\", "/").rstrip("/")
@@ -482,7 +518,7 @@ def run_phase_gate(ws: Path, targets: list[str] | None = None,
     try:
         rc, lines, dt = _run_to_file(args, ws, timeout, ws / ".gate-phase.log")
         run_error = False
-    except Exception as exc:
+    except (OSError, subprocess.SubprocessError, ValueError, RuntimeError) as exc:
         rc, lines, dt = 1, [f"phase gate execution error: {type(exc).__name__}: {exc}"], 0.0
         run_error = True
     # keep the assertion and the traceback location so the executor can act on them
@@ -497,6 +533,8 @@ def run_phase_gate(ws: Path, targets: list[str] | None = None,
         tail = (keep[-24:] if keep else lines[-6:])
     out = {"exit": rc, "s": round(dt, 2), "tail": tail,
            "last": lines[-1] if lines else "", "timed_out": timed_out}
+    if full_mode:
+        out["failed_tests"] = _parse_failed_node_ids(lines)
     if rc != 0 and not run_error:
         out["failed_test_src"] = failing_test_source(ws, lines, allow_repo_tests=True)
     if run_error:
@@ -612,8 +650,9 @@ def run_task_phase_gate(ws: Path, task: dict | None) -> dict:
     active_phase = get_active_phase()
     if active_phase is None:
         active_phase = task.get("_active_phase")
-    res = run_phase_gate(ws, _phase_gate_targets(ws, task, active_phase))
-    hidden = run_phase_hidden_gate(ws, task, active_phase)
+    with phase_gate_full_results():
+        res = run_phase_gate(ws, _phase_gate_targets(ws, task, active_phase))
+        hidden = run_phase_hidden_gate(ws, task, active_phase)
     if isinstance(hidden, dict) and hidden.get("exit", 0) != 0:
         merged = dict(res)
         merged["exit"] = 1

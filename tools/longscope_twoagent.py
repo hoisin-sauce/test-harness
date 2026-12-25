@@ -43,6 +43,7 @@ import workspace_guard as _wg
 from prompt_context import planned_changes_block
 from harness.config import HarnessConfig, default_harness_root
 from harness import analysis as _analysis
+from harness.prompting.failures import failing_location_context
 
 ROOT = default_harness_root()
 ROCM = ROOT / "buildchain" / "rocm-venv" / "Lib" / "site-packages" / "_rocm_sdk_devel"
@@ -720,37 +721,40 @@ def apply_gate_deterministic_fixes(ws: Path, g: dict | None, *,
         fix_text += "\n" + str(g.get("failed_test_src"))
     _scope_paths: list[str] = []
     if isinstance(task, dict):
+        for _rf in task.get("required_files") or []:
+            _rel = str(_rf or "").replace("\\", "/").lstrip("/")
+            if _rel and _rel not in _scope_paths:
+                _scope_paths.append(_rel)
         phases = task.get("phases") or []
         if phase == "final":
-            _scope_paths = list(task.get("required_files") or [])
             for ph_i in phases:
                 if isinstance(ph_i, dict):
-                    _scope_paths += list(ph_i.get("files") or [])
+                    for _pf in ph_i.get("files") or []:
+                        _rel = str(_pf or "").replace("\\", "/").lstrip("/")
+                        if _rel and _rel not in _scope_paths:
+                            _scope_paths.append(_rel)
         else:
             for ph_i in phases:
                 if isinstance(ph_i, dict) and str(ph_i.get("id")) == str(phase):
-                    _scope_paths += list(ph_i.get("files") or [])
+                    for _pf in ph_i.get("files") or []:
+                        _rel = str(_pf or "").replace("\\", "/").lstrip("/")
+                        if _rel and _rel not in _scope_paths:
+                            _scope_paths.append(_rel)
+    fixers_ok = _analysis.deterministic_fixers_enabled(task)
+    # Always-safe evidence-local repairs (existing compatibility contract).
     fixed = (list(fix_duplicate_top_assignments(
                      ws, fix_text, on_before_write=on_before_write) or [])
              + list(fix_bad_import_names(ws, fix_text) or [])
-             + list(_contract.run_named_fixers(
-                 ws,
-                 ["fix_visible_contract", "fix_reused_cursor_fetch",
-                  "fix_self_attribute_and_row_key_typos"],
-                 context={"fix_text": fix_text, "text": fix_text,
-                          "task": task},
-                 on_before_write=on_before_write) or [])
-             + list(_contract.run_named_fixers(
-                 ws, ["fix_unknown_self_mapping_attribute"],
-                 context={"evidence_text": fix_text, "paths": _scope_paths},
-                 on_before_write=on_before_write) or [])
-             + list(_contract.run_named_fixers(
-                 ws, ["fix_nonpositive_id_validation"],
-                 context={"paths": None},
-                 on_before_write=on_before_write) or [])
              + list(fix_missing_local_imports(ws, fix_text) or [])
-             + list(fix_undefined_local_references(ws, fix_text) or [])
-             + list(fix_missing_module_exports(ws, fix_text) or []))
+             + list(fix_undefined_local_references(ws, fix_text) or []))
+    if fixers_ok:
+        fixed += list(_contract.run_named_fixers(
+            ws, [s.id for s in _contract.gate_fixers(opt_in=True)],
+            context={"fix_text": fix_text, "text": fix_text,
+                     "evidence_text": fix_text, "task": task,
+                     "paths": _scope_paths},
+            on_before_write=on_before_write) or [])
+        fixed += list(fix_missing_module_exports(ws, fix_text) or [])
     if fixed:
         title = (f"Phase {phase} deterministic fix"
                  if phase is not None else "Deterministic fix")
@@ -1226,10 +1230,28 @@ def gate_failure_signatures(g: dict | None) -> set[str]:
     return sigs
 
 
+def _gate_explicit_failed_tests(g: dict | None) -> set[str] | None:
+    """Explicit failed node ids stored by a full-results gate, else None."""
+    if not isinstance(g, dict):
+        return None
+    raw = g.get("failed_tests")
+    if not isinstance(raw, list):
+        return None
+    out: set[str] = set()
+    for item in raw:
+        s = str(item or "").strip().replace("\\", "/")
+        if s:
+            out.add(s)
+    return out
+
+
 def _gate_failed_tests(g: dict | None) -> set[str]:
     """FAILED test node ids reported by a gate tail (``file::test``)."""
     if not isinstance(g, dict):
         return set()
+    explicit = _gate_explicit_failed_tests(g)
+    if explicit is not None:
+        return explicit
     text = "\n".join(str(x) for x in (g.get("tail") or [])) + "\n" + str(g.get("last") or "")
     out: set[str] = set()
     for m in re.finditer(
@@ -1321,10 +1343,23 @@ def batch_regression_reason(prev_gate: dict | None, now_gate: dict | None,
             return "edit caused the gate to time out"
         prev_failed = _gate_failed_tests(prev_gate)
         now_failed = _gate_failed_tests(now_gate)
+        prev_explicit = _gate_explicit_failed_tests(prev_gate)
+        now_explicit = _gate_explicit_failed_tests(now_gate)
+        if prev_explicit is not None and now_explicit is not None:
+            new_nodes = now_explicit - prev_explicit
+            if new_nodes:
+                return ("introduced new failing test(s): "
+                        + ", ".join(sorted(new_nodes)[:4]))
+            if prev_explicit - now_explicit:
+                return None
         # With ``pytest -x`` only the first failing test is reported: if the
         # previous first failure was fixed and a different test now fails,
         # that is progress (a latent failure surfaced), not a regression.
-        if prev_failed and now_failed and prev_failed.isdisjoint(now_failed):
+        # When both gates provided full failed-node sets, a different node is
+        # instead an explicit new failure handled above.
+        if ((prev_explicit is None or now_explicit is None)
+                and prev_failed and now_failed
+                and prev_failed.isdisjoint(now_failed)):
             return None
         # Same test still reports failure but at a deeper source line: the
         # earlier failing assertion passed, so keep the edit.
@@ -1348,6 +1383,37 @@ def batch_regression_reason(prev_gate: dict | None, now_gate: dict | None,
 
 
 
+
+
+def _edit_rejection_hint(r: dict) -> str:
+    """Actionable recovery guidance appended to an apply_edits rejection."""
+    why = str(r.get("why") or "").strip().lower()
+    if "evaluator test file is immutable" in why:
+        return ("tests and test infrastructure are locked; edit production code "
+                "under the repository package instead")
+    if why.startswith("bad path") or "unsafe file path" in why:
+        return ("copy a valid repository path verbatim from the manifest or "
+                "DECLARED TARGET FILES; create missing declared files with "
+                "whole_file/content or find:\"\" + replace")
+    if why.startswith("empty find on existing file"):
+        return ('use {"whole_file": true, "content": "<full file>"} for a full '
+                "rewrite or provide a non-empty exact find/replace")
+    if why.startswith("file missing"):
+        return ('create the missing file with {"whole_file": true, "content": '
+                '"<full file>"} or {"find": "", "replace": "<full file>"}')
+    if ("find occurs" in why or "find/replace disabled" in why
+            or "find/replace anchors failed" in why):
+        return ("copy the exact find text verbatim from the CURRENT block, or use "
+                "a symbol/line_start/line_end/whole_file edit")
+    if "not found" in why or "matches 0 definition" in why:
+        return ("edit the file that owns the symbol; add missing methods with "
+                '{"class":"<ExistingClass>","new_method":"def ..."}; do not '
+                "create duplicate symbols in another file")
+    if "template echo" in why:
+        return "replace placeholder paths/text with real repository paths and code"
+    if "no-op" in why:
+        return "make an actual change or omit the identical edit"
+    return ""
 
 
 def apply_edits(ws: Path, edits: list[dict], *, stop_on_reject: bool = False,
@@ -1847,11 +1913,17 @@ def apply_edits(ws: Path, edits: list[dict], *, stop_on_reject: bool = False,
         _journal_change(ws, rel_applied, actor=actor,
                         reason=reason or "apply_edits",
                         old_src=(s if exists else None))
+    for r in rejected:
+        if isinstance(r, dict) and not r.get("hint"):
+            _h = _edit_rejection_hint(r)
+            if _h:
+                r["hint"] = _h
     if log:
         for r in rejected:
             _agent_log.log_action(
                 "validator", "Edit rejected",
-                text=f"{r.get('path')}: {r.get('why')}", data=r)
+                text=f"{r.get('path')}: {r.get('why')}",
+                data=r)
     return applied, rejected
 
 
@@ -1934,10 +2006,15 @@ def repair_once(ws: Path, task: dict, log: Path, hint: str, gate=None, n_act: in
             _hf = hint_files(ws, hint, cap=4, max_chars=2500)
             if _hf:
                 live = (live + "\n\n" + _hf) if live else _hf
+        _floc_final = failing_location_context(ws, hint)
+        if _floc_final:
+            live = (live + _floc_final) if live else _floc_final
         diff_txt = baseline_diff_for_task(ws, task)
         repair_versions = workspace_file_versions(ws)
+        final_common = ""
         if skeleton_enabled():
             common = build_skeleton_common(ws, task, spec=spec, planned="")
+            final_common = common
             msg = (common + "\n\n"
                    f"A hidden acceptance test failed:\n{hint}\n"
                    + (diff_txt + "\n\n" if diff_txt else "")
@@ -1954,6 +2031,8 @@ def repair_once(ws: Path, task: dict, log: Path, hint: str, gate=None, n_act: in
                 phase="final", slot=slot, grammar=final_grammar)
         else:
             prefix = pack(ws, pack_list(task))
+            final_common = (f"You are working in a Python repository. "
+                            f"The context below is the current source.\n{prefix}")
             msg = (f"You are working in a Python repository. The context below is the current source.\n"
                    f"{prefix}\n\nTASK:\n{spec}\n\n"
                    f"A hidden acceptance test failed:\n{hint}\n"
@@ -2093,16 +2172,22 @@ def repair_once(ws: Path, task: dict, log: Path, hint: str, gate=None, n_act: in
             out["error"] = r["error"]
         out["calls"].append(act_call)
         if not applied and not final_reverted:
-            why = "; ".join(str(x.get("why", "")) for x in rejected[:3]) or \
+            why = "; ".join(format_rejection(x) for x in rejected[:4]) or \
                 "no JSON edits were parsed"
+            retry_live = str(live or "")
+            if _floc_final and _floc_final not in retry_live:
+                retry_live = (retry_live + _floc_final) if retry_live else _floc_final
             retry_msg = (
-                f"FINAL REPAIR\n\nFAILURE:\n{str(hint)[:2500]}\n\n"
+                f"FINAL REPAIR\n\n{final_common}\n\n"
+                f"TASK:\n{spec}\n\n"
+                f"FAILURE:\n{hint}\n\n"
                 f"Your previous reply was rejected because: {why}\n"
                 "Do not repeat the same reply or a template example. Return ONE JSON object "
                 "with real edits for the CURRENT source below; prefer small symbol or "
                 "find/replace edits and avoid whole_file on large files; no prose, markdown, or "
                 "placeholder paths.\n\n"
-                + (str(live)[:12000] if live else "")
+                + (diff_txt + "\n\n" if diff_txt else "")
+                + retry_live
                 + "\n\n" + REPAIR_MODE_TEXT + "\n\nJSON:"
             )
             repair_versions = workspace_file_versions(ws)
@@ -2701,6 +2786,7 @@ classify_rejection = _legacy_facade('classify_rejection', _rp_prompts.classify_r
 STRATEGY_BY_CATEGORY = _rp_prompts.STRATEGY_BY_CATEGORY
 REPAIR_STRATEGY_TEXTS = _rp_prompts.REPAIR_STRATEGY_TEXTS
 strategy_text = _legacy_facade('strategy_text', _rp_prompts.strategy_text)
+format_rejection = _legacy_facade('format_rejection', _rp_prompts.format_rejection)
 stub_failure_related = _legacy_facade('stub_failure_related', _rp_prompts.stub_failure_related)
 repair_prompt_prefix = _legacy_facade('repair_prompt_prefix', _rp_prompts.repair_prompt_prefix)
 parse_self_review = _legacy_facade('parse_self_review', _rp_prompts.parse_self_review)

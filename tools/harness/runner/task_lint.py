@@ -120,16 +120,27 @@ def _lint_import_export_closure(task_dir: Path, task: dict,
     phase_files = {str(f).replace("\\", "/").lstrip("/")
                    for p in phases for f in (p.get("files") or [])
                    if isinstance(f, str) and str(f).strip()}
-    for rel in required:
-        if rel not in phase_files:
-            warnings.append(
-                f"required file {rel} is not directly owned by any phase file list")
     declared_targets = set(required) | phase_files
     package = str(task.get("package") or "").strip().replace("\\", "/").strip("/")
     repo = _resolve_task_repo(task)
     if str(task.get("repo") or "").strip() and (repo is None or not repo.is_dir()):
         errors.append(f"repo path not found: {task.get('repo')!r}")
         return
+    for rel in required:
+        if rel in phase_files:
+            continue
+        existing = False
+        if repo is not None:
+            try:
+                existing = (repo / rel).is_file()
+            except OSError:
+                existing = False
+        if existing:
+            warnings.append(
+                f"required file {rel} is not directly owned by any phase file list")
+        else:
+            errors.append(
+                f"required new file {rel} is not owned by any phase file list")
     if repo is not None:
         if package and not (repo / package).is_dir():
             if not any(rel.startswith(package + "/") for rel in declared_targets):

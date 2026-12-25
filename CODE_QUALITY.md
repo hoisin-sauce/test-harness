@@ -31,11 +31,13 @@ and the exact quality gates.
    Every observed bug/failure gets a focused regression test that fails before
    the fix and passes after. Do not delete/skip/weaken tests, security checks,
    hidden-test isolation, or assertions to make a run pass.
-4. **No new broad exception handlers in maintained harness code.**
-   Catch specific exception types. The per-module broad `except Exception` /
-   `BaseException` / bare-handler ratchet in
-   `tools/harness/quality_ratchet.py` must stay green; new harness modules start
-   at zero. Only lower baseline numbers when intentionally refactoring.
+4. **No new broad exception handlers or module growth in maintained harness
+   code.** Catch specific exception types. The maintainability ratchet in
+   `tools/harness/quality_ratchet.py` must stay green: per-module broad
+   `except Exception` / `BaseException` / bare-handler counts may only fall
+   (new harness modules start at zero), and physical module line counts are
+   enforced separately (see rule 5). Only lower baseline numbers when
+   intentionally refactoring.
 5. **Keep architecture modular and layered.**
    - New harness code belongs in the appropriate `tools/harness/` package
      (`runtime`, `prompting`, `editing`, `analysis`, `repair`, `phase`,
@@ -47,6 +49,12 @@ and the exact quality gates.
    - Avoid adding functions/modules that recreate multi-thousand-line
      orchestration blocks; target new modules <= ~1,000 lines and
      orchestration functions <= ~200 lines.
+   - Module-size enforcement is automatic in `quality_ratchet.py`: new or
+     under-cap modules may not exceed `MODULE_LINE_CAP` (1,000 physical lines),
+     and legacy modules recorded in `MODULE_LINE_BASELINE` are frozen (they may
+     shrink, never grow). If a fix would grow a frozen/over-cap module, extract
+     the new logic into a new focused module. Staged refactoring of the
+     remaining legacy monoliths should lower the frozen baselines over time.
    - Configuration reads belong in `tools/harness/config.py`; pass explicit
      state through `RunContext` / `RunState` / `PhaseContext` instead of new
      scattered globals or hardcoded machine roots.
@@ -148,8 +156,8 @@ keep them green):
 # Core purity: no scenario ids/symbols in the harness import graph, no task plugins
 & $py -m pytest tools\test_harness_purity.py -q
 
-# Broad-exception ratchet (must be ok with no violations)
-& $py -c "import sys; sys.path.insert(0,'tools'); from harness.quality_ratchet import check_ratchet; r=check_ratchet(); print(r['ok'], r['total'], r['violations']); assert r['ok']"
+# Maintainability ratchet (broad-exception counts + module size; must be ok)
+& $py -c "import sys; sys.path.insert(0,'tools'); from harness.quality_ratchet import check_ratchet; r=check_ratchet(); print(r['ok'], r['total'], r['violations'], r['line_violations'], r['line_cap']); assert r['ok']"
 
 # Task bundle schema/asset/relation/corpus linter
 & $py tools\harness\runner\task_lint.py

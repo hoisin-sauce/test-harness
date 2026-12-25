@@ -45,17 +45,28 @@ def copy_ignore(repo: Path):
 def seed_workspace(tid: str, *, runs_dir: Path, repo: Path,
                    suffix: str = "") -> Path:
     runs_dir = Path(runs_dir)
-    runs_dir.mkdir(parents=True, exist_ok=True)
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    ws = runs_dir / f"ls{tid}-{stamp}{suffix}"
-    n = 1
-    while ws.exists():
-        n += 1
-        ws = runs_dir / f"ls{tid}-{stamp}{suffix}-{n}"
     repo_path = Path(repo)
     if not repo_path.is_dir():
         raise RuntimeError(f"task repository does not exist: {repo_path}")
-    shutil.copytree(repo_path, ws, ignore=copy_ignore(repo_path))
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    base = f"ls{tid}-{stamp}{suffix}"
+    n = 1
+    while True:
+        ws = runs_dir / (base if n == 1 else f"{base}-{n}")
+        try:
+            ws.mkdir()
+            break
+        except FileExistsError:
+            n += 1
+    ok = False
+    try:
+        shutil.copytree(repo_path, ws, ignore=copy_ignore(repo_path),
+                        dirs_exist_ok=True)
+        ok = True
+    finally:
+        if not ok:
+            shutil.rmtree(ws, ignore_errors=True)
     return ws
 
 

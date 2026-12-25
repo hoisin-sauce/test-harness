@@ -35,22 +35,27 @@ FIXERS: tuple[FixerSpec, ...] = (
     _spec(api_contracts.fix_visible_contract, "api",
           ("fix_text", "task", "on_before_write"),
           "Repair registry/module wiring from visible declarative contract.",
-          fixer_id="fix_visible_contract"),
+          fixer_id="fix_visible_contract", gate_scope="opt_in"),
     _spec(retry.fix_counter_recording, "retry",
           ("evidence_text", "on_before_write"),
-          "Wire sibling counter recorder calls into retry loops."),
+          "Wire sibling counter recorder calls into retry loops.",
+          gate_scope="opt_in"),
     _spec(storage.fix_reused_cursor_fetch, "storage",
           ("text", "on_before_write"),
-          "Materialise repeated sqlite cursor fetchall() results."),
+          "Materialise repeated sqlite cursor fetchall() results.",
+          gate_scope="opt_in"),
     _spec(storage.fix_sqlite_cache_contract, "storage",
           ("task", "preflight_info", "on_before_write"),
-          "Synthesize missing sqlite cache contract members."),
+          "Synthesize missing sqlite cache contract members.",
+          gate_scope="opt_in"),
     _spec(names.fix_self_attribute_and_row_key_typos, "names",
           ("text", "on_before_write"),
-          "Repair drifted self attributes, ignored ctor params and row keys."),
+          "Repair drifted self attributes, ignored ctor params and row keys.",
+          gate_scope="opt_in"),
     _spec(names.fix_unknown_self_mapping_attribute, "names",
           ("evidence_text", "paths", "on_before_write"),
-          "Repair unknown self mapping attribute from AttributeError evidence."),
+          "Repair unknown self mapping attribute from AttributeError evidence.",
+          gate_scope="opt_in"),
     _spec(names.fix_annotated_object_attribute_typos, "names",
           ("paths", "on_before_write"),
           "Repair variable attribute typos using class annotations.",
@@ -108,7 +113,7 @@ FIXERS: tuple[FixerSpec, ...] = (
           ("paths", "on_before_write"),
           "Add id <= 0 guard to integer ID validation.",
           phase_scope="applied", attempt_key="id_validation_fixes",
-          log_label="deterministic id validation fix"),
+          log_label="deterministic id validation fix", gate_scope="opt_in"),
     _spec(patterns.fix_prefix_rewrite_uses_old_prefix, "patterns",
           ("paths", "on_before_write"),
           "Fix prefix rewrite using old prefix instead of new.",
@@ -145,6 +150,16 @@ def phase_applied_fixers() -> tuple[FixerSpec, ...]:
     by_id = {s.id: s for s in FIXERS}
     return tuple(by_id[name] for name in _PHASE_APPLIED_FIXER_IDS
                  if name in by_id)
+
+
+def gate_fixers(*, opt_in: bool = False) -> tuple[FixerSpec, ...]:
+    """Fixers eligible for failed-gate repair; opt-in ones need explicit permission."""
+    out = []
+    for spec in FIXERS:
+        scope = spec.metadata.get("gate_scope")
+        if scope == "always" or (scope == "opt_in" and opt_in):
+            out.append(spec)
+    return tuple(out)
 
 
 def iter_fixers() -> tuple[FixerSpec, ...]:

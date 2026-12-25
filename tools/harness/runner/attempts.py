@@ -200,23 +200,56 @@ def _run_attempt_impl(args, base_task: dict, task_dir: Path, planned_text: str,
     suffix = f"-a{attempt_idx + 1}" if total > 1 else ""
     task_repo_raw = str(task.get("_repo_root") or "").strip()
     seed_repo = Path(task_repo_raw) if task_repo_raw else None
-    if seed_repo is not None:
-        ws = seed_workspace(task["id"], suffix=suffix, repo=seed_repo)
-    else:
-        ws = seed_workspace(task["id"], suffix=suffix)
-    seed_issues = verify_task_seed(task, ws, seed_repo) if seed_repo is not None else []
-    result = {"task": task["id"], "mode": args.mode, "workspace": str(ws),
+    result = {"task": task["id"], "mode": args.mode, "workspace": None,
               "schema_version": _outcome.SCHEMA_VERSION,
               "harness_version": _outcome.TOOL_VERSION,
               "oracle_ok": None, "corpus_ok": None}
     if seed_repo is not None:
         result["repo_root"] = str(seed_repo)
-    if seed_issues:
-        result["seed_error"] = seed_issues
     if out_path is not None:
         result["out"] = str(out_path)
     if total > 1:
         result["attempt"] = attempt_idx + 1
+    try:
+        if seed_repo is not None:
+            ws = seed_workspace(task["id"], suffix=suffix, repo=seed_repo)
+        else:
+            ws = seed_workspace(task["id"], suffix=suffix)
+    except (OSError, RuntimeError) as exc:
+        msg = f"{type(exc).__name__}: {exc}"
+        result["workspace"] = None
+        result["setup_failed"] = True
+        result["setup_error"] = {
+            "stage": "seed_workspace",
+            "task": task.get("id"),
+            "repo": str(seed_repo) if seed_repo is not None else None,
+            "error": msg,
+        }
+        result["error"] = f"attempt setup failed (seed_workspace): {msg}"
+        result["red_expected"] = False
+        result["elapsed_s"] = round(time.time() - t_attempt_start, 1)
+        result["timings"] = {"setup_s": result["elapsed_s"],
+                             "attempt_wall_s": result["elapsed_s"]}
+        oc = _outcome.compute_outcome(result, task)
+        result["outcome"] = oc["outcome"]
+        result["outcome_detail"] = oc
+        result["verification"] = _outcome.verification_summary(result)
+        result["ok"] = _outcome.outcome_allows_ok(
+            oc["outcome"], args.mode, red_expected=False)
+        result["mode_ok"] = _outcome.mode_ok(
+            oc["outcome"], args.mode, red_expected=False)
+        if out_path is not None:
+            out_path.write_text(json.dumps(result, indent=1), encoding="utf-8")
+        _events.emit("setup_failed", task=task.get("id"),
+                     stage="seed_workspace", repo=str(seed_repo or ""),
+                     error=msg)
+        _agent_log.log_error("validator", "Attempt setup failed", text=msg)
+        _journal.reset()
+        return result
+    result["workspace"] = str(ws)
+    seed_issues = verify_task_seed(task, ws, seed_repo) if seed_repo is not None else []
+    if seed_issues:
+        result["seed_error"] = seed_issues
     planned_arg = getattr(args, "planned_changes", None)
     if planned_arg:
         result["planned_changes_file"] = str(Path(planned_arg).resolve())
@@ -635,8 +668,9 @@ def _run_attempt_impl(args, base_task: dict, task_dir: Path, planned_text: str,
             _fv = final_oracle.get("verdict") or {}
             fix_text += json.dumps(_fv, default=str)
             fix_text += _ta_fix.oracle_relation_api_hint(ws, oracle, _fv)
-        fixed_imp = (list(_ta_fix.fix_missing_local_imports(ws, fix_text) or [])
-                     + list(_ta_fix.fix_missing_module_exports(ws, fix_text) or []))
+        fixed_imp = list(_ta_fix.fix_missing_local_imports(ws, fix_text) or [])
+        if _ta_fix.deterministic_fixers_enabled(task):
+            fixed_imp += list(_ta_fix.fix_missing_module_exports(ws, fix_text) or [])
         if fixed_imp:
             _agent_log.log_action("executor", "Deterministic import/export fix (final)",
                                   text=json.dumps(fixed_imp, default=str))

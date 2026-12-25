@@ -1713,3 +1713,50 @@ def test_direct_longscope_task_entrypoint_resolves_legacy_globals(tmp_path):
     assert proc.returncode != 0
     combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
     assert "NameError: name 'load_task'" not in combined
+
+
+def test_seed_workspace_cleanup_on_copy_failure_and_atomic_reservation(
+        tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.py").write_text("A = 1\n", encoding="utf-8")
+    runs = tmp_path / "runs"
+    monkeypatch.setattr(lt, "REPO", repo)
+    monkeypatch.setattr(lt, "RUNS", runs)
+    monkeypatch.setattr(lt.time, "strftime", lambda fmt: "20260101-120000")
+    orig = lt.shutil.copytree
+    calls = []
+
+    def flaky(src, dst, *, ignore=None, dirs_exist_ok=False):
+        calls.append(Path(dst))
+        if len(calls) == 1:
+            (Path(dst) / "partial.py").write_text("x = 1\n", encoding="utf-8")
+            raise OSError("disk full")
+        return orig(src, dst, ignore=ignore, dirs_exist_ok=dirs_exist_ok)
+
+    monkeypatch.setattr(lt.shutil, "copytree", flaky)
+    with pytest.raises(OSError):
+        lt.seed_workspace("t")
+    assert list(runs.iterdir()) == []
+    ws = lt.seed_workspace("t")
+    assert ws == runs / "lst-20260101-120000"
+    assert (ws / "a.py").read_text(encoding="utf-8") == "A = 1\n"
+
+
+def test_attempt_missing_task_repo_returns_structured_setup_failure(
+        tmp_path, monkeypatch):
+    args, task, task_dir, out = _attempt_setup(tmp_path, monkeypatch)
+    missing = tmp_path / "missing_repo"
+    task["_repo_root"] = str(missing)
+    res = lt._run_attempt(args, task, task_dir, "", None, None, None, 0, 1)
+    assert res["setup_failed"] is True
+    assert res["setup_error"]["stage"] == "seed_workspace"
+    assert res["setup_error"]["repo"] == str(missing)
+    assert "does not exist" in res["setup_error"]["error"]
+    assert "workspace" in res and res["workspace"] is None
+    assert res["ok"] is False and res["outcome"] == "failed"
+    assert "setup failed" in res["error"]
+    assert out.exists()
+    disk = json.loads(out.read_text(encoding="utf-8"))
+    assert disk["setup_failed"] is True and disk["outcome"] == "failed"
+    assert not (tmp_path / "runs").exists()

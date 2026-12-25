@@ -10,10 +10,15 @@ from __future__ import annotations
 import sys
 
 from harness.context import PhaseContext, RunState
+from harness.phase.scope import phase_visible_test_paths
+from harness.prompting.failures import (failing_location_context,
+                                        phase_has_truncated_files)
 
 _OWN_NAMES = {
     "execute_phase", "_sync_legacy_globals", "PhaseContext", "RunState",
     "sys", "__name__", "__file__", "__package__",
+    "failing_location_context", "phase_has_truncated_files",
+    "phase_visible_test_paths",
 }
 
 
@@ -599,7 +604,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
         _agent_log.log_action("validator", "Documentation notes",
                               text="\n".join(doc_warns), phase=ph.get("id"))
     if rejected:
-        rej = "; ".join(f"{r.get('path')}: {r.get('why')}" for r in rejected[:4])
+        rej = "; ".join(format_rejection(r) for r in rejected[:4])
         _agent_log.log_action("validator", "Edits rejected; asking executor to correct",
                               text=rej, phase=ph.get("id"))
         t_retry = time.time()
@@ -624,10 +629,11 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                 "files with whole_file/content or find:\"\" + replace):\n"
                 + "\n".join(f"- {p}" for p in _declared_paths[:40]) + "\n")
         retry_msg = (
-            f"TASK:\n{spec}\n\nPHASE {ph.get('id')}: {ph.get('goal')}\n\n"
-            f"DIRECTIVES:\n{dirs_txt}\n\n"
-            f"YOUR PREVIOUS EDITS WERE REJECTED: {rej}\n"
-            f"REJECTED EDIT(S) TO RE-ISSUE WITH A CORRECTED ANCHOR: {rej_edits_txt}\n"
+            base + f"\nDIRECTIVES:\n{dirs_txt}\n\n{contract}\n\n"
+            + (phase_api_hints + "\n\n" if phase_api_hints else "")
+            + (header_live + "\n\n" if header_live else "")
+            + f"YOUR PREVIOUS EDITS WERE REJECTED: {rej}\n"
+            + f"REJECTED EDIT(S) TO RE-ISSUE WITH A CORRECTED ANCHOR: {rej_edits_txt}\n"
             + _declared_txt +
             "Use the live CURRENT source below. Re-issue only the same intended change "
             "with a corrected anchor; do not replace unrelated methods or symbols. Prefer "
@@ -1067,8 +1073,8 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
             preflight_info = ast_contract_preflight(
                 ws, task, ph, applied=applied, before_sources=before_edit_src)
             preflight_errors = list(preflight_info.get("errors") or [])
-    if preflight_errors and any("AST contract:" in str(e)
-                                for e in preflight_errors):
+    if fixers_ok and preflight_errors and any("AST contract:" in str(e)
+                                              for e in preflight_errors):
         _cache_contract_fixes = _contract.fix_sqlite_cache_contract(
             ws, task=task, preflight_info=preflight_info) or []
         if _cache_contract_fixes:
@@ -1605,16 +1611,16 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
         if not oracle_verdict.get("ok", True):
             _ov_text = (json.dumps(oracle_verdict, default=str)
                         + oracle_relation_api_hint(ws, oracle, oracle_verdict))
-            fixed_contract = _contract.fix_visible_contract(
-                ws, _ov_text, task=task) or []
-            fixed_counter = _contract.fix_counter_recording(
-                ws, _ov_text) or []
-            _local_imp_fix = list(fix_missing_local_imports(ws, _ov_text) or [])
-            _local_export_fix = list(fix_missing_module_exports(ws, _ov_text) or [])
-            fixed_imp2 = (_local_imp_fix
-                          + _local_export_fix
-                          + list(fixed_counter or [])
-                          + list(fixed_contract or []))
+            fixed_imp2 = list(fix_missing_local_imports(ws, _ov_text) or [])
+            if fixers_ok:
+                fixed_contract = _contract.fix_visible_contract(
+                    ws, _ov_text, task=task) or []
+                fixed_counter = _contract.fix_counter_recording(
+                    ws, _ov_text) or []
+                _local_export_fix = list(fix_missing_module_exports(ws, _ov_text) or [])
+                fixed_imp2 += (_local_export_fix
+                               + list(fixed_counter or [])
+                               + list(fixed_contract or []))
             if fixed_imp2:
                 local_harness_authored.extend(
                     fix_provenance(f, phase=ph.get("id"))
@@ -2099,6 +2105,11 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
         tx_prev_oracle = oracle_verdict
         tx_prev_preflight = list(preflight_errors or [])
         attempt_pre_ckpt = None
+        retry_pre_ckpt = None
+        primary_applied: list = []
+        retry_applied_paths: list = []
+        prior_find0 = {_wg.normalize_rel_path(p)
+                       for p, c in find0_by_path.items() if c > 0}
         model_reverted_primary = False
         model_reverted_retry = False
 
@@ -2112,10 +2123,9 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
         is_gate_fail = bool(g is not None and g.get("exit", 0) != 0)
         full_tail_text = "\n".join(g.get("tail") or []) if g is not None else ""
         if is_gate_fail:
+            _phase_vis = phase_visible_test_paths(task, ph)
             fh = first_failure_hint(
-                g, ws=ws,
-                visible_paths=list(task.get("visible_test_paths") or [])
-                + list(task.get("phase_tests") or []))
+                g, ws=ws, visible_paths=_phase_vis)
             hint = fh.get("text") or (g.get("last") or full_tail_text)
             if g.get("preflight_errors"):
                 hint = ("PREFLIGHT ERRORS:\n"
@@ -2206,8 +2216,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
         # behavior-focused strategy and put the directives next to the hint.
         fh_sig = first_failure_hint(
             g, ws=ws,
-            visible_paths=list(task.get("visible_test_paths") or [])
-            + list(task.get("phase_tests") or [])) if is_gate_fail else {}
+            visible_paths=phase_visible_test_paths(task, ph)) if is_gate_fail else {}
         oracle_sig = tuple(sorted(
             str(f.get("id")) for f in
             ((oracle_verdict or {}).get("invariant_failures") or [])
@@ -2248,6 +2257,9 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                                              prefix_live, strategy,
                                              api_hints=phase_api_hints)
         extra_live = current_files(ws, hint) or hint_files(ws, hint)
+        _floc = failing_location_context(ws, hint)
+        if _floc:
+            extra_live = ((extra_live + _floc) if extra_live else _floc)
         _ohf = oracle_missing_module_context(ws, oracle_verdict)
         if _ohf:
             # Include current source for every module named by the
@@ -2267,8 +2279,9 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
             if imp_live:
                 extra_live = ((extra_live + "\n\n" + imp_live)
                               if extra_live else imp_live)
-        if stalled_now:
-            focused = method_excerpts_for_directives(ws, ph, dirs_txt)
+        if stalled_now or phase_has_truncated_files(ws, ph, task):
+            focused = method_excerpts_for_directives(
+                ws, ph, dirs_txt, task=task, hint=hint)
             if focused:
                 extra_live = focused + extra_live
         if find0_by_path:
@@ -2485,7 +2498,8 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                             ac, rc = apply_edits(
                                 tmp, prc_edits,
                                 stop_on_reject=True, max_edits=16,
-                                log=False, expected_versions=prompt_versions)
+                                log=False, expected_versions=prompt_versions,
+                                forbid_find_paths=prior_find0)
                             try:
                                 gg = gate(tmp) if gate is not None else None
                                 ok_gate = bool(gg is None or gg.get("exit", 0) == 0)
@@ -2619,6 +2633,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
             a3, r3j = apply_edits(ws, pr_edits,
                                   stop_on_reject=False, max_edits=24,
                                   expected_versions=prompt_versions,
+                                  forbid_find_paths=prior_find0,
                                   allow_create_paths=_allow_create_paths)
             if _pre_rej:
                 r3j = list(r3j or []) + _pre_rej
@@ -2646,6 +2661,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                     text=json.dumps(_wrong_r, default=str), phase=ph.get("id"))
                 a3 = list(a3) + [f.get("path") for f in _wrong_r]
             _note_applied(a3)
+            primary_applied = list(a3)
             pt["apply_s"] = round(pt.get("apply_s", 0.0) + _add_t(
                 "totals", "apply", time.time() - attempt_t_apply), 3)
             reasons = [str(r.get("why", "")) for r in r3j]
@@ -2712,9 +2728,8 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                 _focused_live = current_files(ws, hint)
                 if not _focused_live:
                     _focused_live = live_files_for_phase(
-                        ws, ph, task, hint=hint, rejected=r3j,
-                        max_chars_each=4000, max_total=8000)
-                retry_live = live_retry or live_r or ""
+                        ws, ph, task, hint=hint, rejected=r3j)
+                retry_live = live_retry or live_r or _focused_live or ""
                 _nblocks_r = []
                 for _r in {str(x.get("path") or "").replace("\\", "/").lstrip("/")
                            for x in (r3j or []) if isinstance(x, dict)}:
@@ -2725,25 +2740,36 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                 if _nblocks_r:
                     retry_live = ("\n\n".join(_nblocks_r)
                                   + ("\n\n" + retry_live if retry_live else ""))
+                _floc_r = failing_location_context(ws, hint)
+                if _floc_r:
+                    retry_live = _floc_r + ("\n\n" + retry_live if retry_live else "")
+                if phase_has_truncated_files(ws, ph, task):
+                    _focus_r = method_excerpts_for_directives(
+                        ws, ph, dirs_txt, task=task, hint=hint)
+                    if _focus_r:
+                        retry_live = _focus_r + ("\n\n" + retry_live if retry_live else "")
                 _disabled = ", ".join(sorted(find0_by_path))
                 _path_txt = ""
                 if retry_strategy == "path_fix" or repair_cat_counts.get("bad_path"):
                     _path_txt = _valid_paths_hint() + "\n"
+                _why_corr = ("; ".join(format_rejection(r) for r in r3j[:6])
+                             if r3j else why)
+                retry_prefix = repair_prompt_prefix(
+                    base, dirs_txt, contract, retry_live, retry_strategy,
+                    api_hints=phase_api_hints)
                 retry_msg = (
-                    f"TASK:\n{str(spec)[:1200]}\n\n"
-                    f"PHASE {ph.get('id')}: {ph.get('goal')}\n\n"
-                    f"REPAIR STRATEGY:\n{strategy_text(retry_strategy)}\n\n"
-                    f"FAILURE:\n{str(hint)[:2500]}\n"
-                    f"{_path_txt}\n"
-                    f"Your previous reply was rejected because: {why}\n"
-                    "Do not repeat the same reply, rejected edit, or a template example. "
-                    "Return ONE JSON object with real edits for the CURRENT source below; "
+                    retry_prefix
+                    + f"\n\nFAILURE:\n{hint}\n\n"
+                    + (f"Your previous reply was rejected because: {_why_corr}\n")
+                    + _path_txt
+                    + "Do not repeat the same reply, rejected edit, or a template example. "
+                    + "Return ONE JSON object with real edits for the CURRENT source above; "
                     + (f"avoid find/replace for: {_disabled}; prefer symbol, "
-                       "line_start/line_end, or whole_file for small files. " if _disabled else "")
-                    + "no prose, markdown, or placeholder paths.\n"
-                    + (("\n" + retry_diff[:1500] + "\n") if retry_diff else "")
-                    + "\n" + (retry_live or _focused_live)
-                    + "\n\n" + REPAIR_MODE_TEXT + "\n\nJSON:"
+                       "line_start/line_end, or whole_file for small files. "
+                       if _disabled else "")
+                    + "No prose, markdown, or placeholder paths.\n"
+                    + (("\n" + retry_diff + "\n") if retry_diff else "")
+                    + "\n\nJSON:"
                 )
                 prompt_versions2 = workspace_file_versions(ws)
                 rr2 = _safe_model_reply(
@@ -2771,15 +2797,23 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                     pr2_edits, _pre_rej2 = _dedupe_rejected_edits(pr2_edits)
                 _capture_before_sources(pr2_edits)
                 if pr2_edits:
-                    _rr2_pre = _new_checkpoint(
+                    retry_pre_ckpt = _new_checkpoint(
                         f"phase{ph.get('id')}-repair{attempts}-retry-pre",
                         "last_edit")
                     if attempt_pre_ckpt is None:
-                        attempt_pre_ckpt = _rr2_pre
+                        attempt_pre_ckpt = retry_pre_ckpt
+                _retry_forbid = set(prior_find0)
+                for _rrej in (r3j or []):
+                    _rrel = _wg.normalize_rel_path(
+                        str((_rrej or {}).get("path") or ""))
+                    if _rrel:
+                        _retry_forbid.discard(_rrel)
                 a4, r4j = apply_edits(ws, pr2_edits,
                                       stop_on_reject=False, max_edits=24,
                                       expected_versions=prompt_versions2,
+                                      forbid_find_paths=_retry_forbid,
                                       allow_create_paths=_allow_create_paths)
+                retry_applied_paths = list(a4 or [])
                 if _pre_rej2:
                     r4j = list(r4j or []) + _pre_rej2
                 if r4j:
@@ -2917,8 +2951,8 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                             local_harness_authored.append({
                                 "kind": "helper", "path": h.get("path"),
                                 "detail": f"{h.get('class')}.{h.get('method')}"})
-                if preflight_errors and any("AST contract:" in str(e)
-                                            for e in preflight_errors):
+                if fixers_ok and preflight_errors and any(
+                        "AST contract:" in str(e) for e in preflight_errors):
                     _cm2 = _contract.fix_sqlite_cache_contract(
                         ws, task=task, preflight_info=pf_rep) or []
                     if _cm2:
@@ -3024,13 +3058,15 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                                                   default=str)
                                         + oracle_relation_api_hint(
                                             ws, oracle, oracle_verdict))
-                        _contract_fix_r = (
-                            list(_contract.fix_visible_contract(
-                                ws, _wiring_ev_r, task=task,
-                                on_before_write=_ensure_attempt_ckpt) or [])
-                            + list(_contract.fix_counter_recording(
-                                ws, _wiring_ev_r,
-                                on_before_write=_ensure_attempt_ckpt) or []))
+                        _contract_fix_r = []
+                        if fixers_ok:
+                            _contract_fix_r = (
+                                list(_contract.fix_visible_contract(
+                                    ws, _wiring_ev_r, task=task,
+                                    on_before_write=_ensure_attempt_ckpt) or [])
+                                + list(_contract.fix_counter_recording(
+                                    ws, _wiring_ev_r,
+                                    on_before_write=_ensure_attempt_ckpt) or []))
                         if _contract_fix_r:
                             attempt_record["deterministic_oracle_fixes"] = _contract_fix_r
                             local_harness_authored.extend(
@@ -3061,37 +3097,112 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                     prev_oracle=tx_prev_oracle,
                     now_oracle=oracle_verdict)
             if tx_reason:
-                res_tx = restore_workspace_checkpoint(
-                    ws, attempt_pre_ckpt,
-                    reason=f"auto_rollback:phase{ph.get('id')}:attempt{attempts}")
-                slot_erased_tx = _erase_workspace_slot(slot_for_repair)
-                _discard_stale_prefetch_after_revert()
-                ckpts["last_edit"] = attempt_pre_ckpt
-                attempt_record["auto_reverted"] = {
-                    "reason": tx_reason,
-                    "changed": res_tx.get("changed") or [],
-                    "deleted": res_tx.get("deleted") or [],
-                    "slot_erased": slot_erased_tx,
-                }
-                attempt_record["applied_before_auto_revert"] = list(a3)
-                attempt_record["applied"] = []
-                auto_revert_records.append({
-                    "attempt": attempts, "reason": tx_reason,
-                    "slot_erased": slot_erased_tx})
-                repair_rejections.append(
-                    f"auto-reverted repair batch in attempt {attempts}: {tx_reason}")
-                _events.emit("auto_rollback", phase=ph.get("id"),
-                             attempt=attempts, reason=tx_reason,
-                             slot_erased=slot_erased_tx)
-                _agent_log.log_action(
-                    "validator",
-                    f"Phase {ph.get('id')} repair attempt {attempts} auto-rolled back",
-                    text=tx_reason, phase=ph.get("id"),
-                    data=attempt_record["auto_reverted"])
-                g = tx_prev_g
-                oracle_verdict = tx_prev_oracle
-                preflight_errors = list(tx_prev_preflight or [])
-                a3 = []
+                retry_sub_rolled = False
+                can_sub_rollback = bool(
+                    retry_pre_ckpt is not None
+                    and retry_pre_ckpt != attempt_pre_ckpt
+                    and gate is not None
+                    and not stub_added_now
+                )
+                if can_sub_rollback:
+                    res_sub = restore_workspace_checkpoint(
+                        ws, retry_pre_ckpt,
+                        reason=(f"auto_rollback_retry:phase{ph.get('id')}"
+                                f":attempt{attempts}"))
+                    slot_erased_sub = _erase_workspace_slot(slot_for_repair)
+                    _discard_stale_prefetch_after_revert()
+                    ckpts["last_edit"] = retry_pre_ckpt
+                    _pf_sub = ast_contract_preflight(
+                        ws, task, ph, applied=primary_applied,
+                        before_sources=before_edit_src)
+                    sub_preflight = list(_pf_sub.get("errors") or [])
+                    try:
+                        sub_g = gate(ws)
+                    except (OSError, RuntimeError, ValueError) as exc:
+                        sub_g = {"exit": 1, "s": 0.0,
+                                 "tail": [f"gate error: {exc}"],
+                                 "last": "gate error", "timed_out": False}
+                    sub_oracle = oracle_verdict
+                    if _or is not None and oracle is not None:
+                        try:
+                            sub_oracle = _or.evaluate(
+                                ws, oracle,
+                                allow_unimplemented=not is_last_phase)["verdict"]
+                        except (OSError, RuntimeError, ValueError,
+                                TypeError, KeyError) as exc:
+                            sub_oracle = {"ok": False,
+                                          "error": str(exc)[:160]}
+                    sub_reason = batch_regression_reason(
+                        tx_prev_g, sub_g, tx_prev_preflight, sub_preflight,
+                        prev_oracle=tx_prev_oracle, now_oracle=sub_oracle)
+                    if sub_reason is None:
+                        retry_sub_rolled = True
+                        attempt_record["sub_batch_reverted"] = {
+                            "reason": tx_reason,
+                            "retry_edits": [
+                                str(x).replace("\\", "/")
+                                for x in (retry_applied_paths or [])],
+                            "changed": res_sub.get("changed") or [],
+                            "deleted": res_sub.get("deleted") or [],
+                            "slot_erased": slot_erased_sub,
+                        }
+                        attempt_record["applied_before_retry_revert"] = list(a3)
+                        attempt_record["applied"] = [
+                            str(x).replace("\\", "/")
+                            for x in primary_applied]
+                        auto_revert_records.append({
+                            "attempt": attempts, "reason": tx_reason,
+                            "sub_batch": True,
+                            "slot_erased": slot_erased_sub})
+                        repair_rejections.append(
+                            f"auto-reverted retry edits in attempt {attempts}: "
+                            f"{tx_reason}")
+                        _events.emit("auto_rollback", phase=ph.get("id"),
+                                     attempt=attempts, reason=tx_reason,
+                                     sub_batch=True,
+                                     slot_erased=slot_erased_sub)
+                        _agent_log.log_action(
+                            "validator",
+                            f"Phase {ph.get('id')} repair attempt {attempts} "
+                            "retry edits auto-rolled back",
+                            text=tx_reason, phase=ph.get("id"),
+                            data=attempt_record["sub_batch_reverted"])
+                        g = sub_g
+                        oracle_verdict = sub_oracle
+                        preflight_errors = list(sub_preflight or [])
+                        a3 = list(primary_applied)
+                if not retry_sub_rolled:
+                    res_tx = restore_workspace_checkpoint(
+                        ws, attempt_pre_ckpt,
+                        reason=f"auto_rollback:phase{ph.get('id')}:attempt{attempts}")
+                    slot_erased_tx = _erase_workspace_slot(slot_for_repair)
+                    _discard_stale_prefetch_after_revert()
+                    ckpts["last_edit"] = attempt_pre_ckpt
+                    attempt_record["auto_reverted"] = {
+                        "reason": tx_reason,
+                        "changed": res_tx.get("changed") or [],
+                        "deleted": res_tx.get("deleted") or [],
+                        "slot_erased": slot_erased_tx,
+                    }
+                    attempt_record["applied_before_auto_revert"] = list(a3)
+                    attempt_record["applied"] = []
+                    auto_revert_records.append({
+                        "attempt": attempts, "reason": tx_reason,
+                        "slot_erased": slot_erased_tx})
+                    repair_rejections.append(
+                        f"auto-reverted repair batch in attempt {attempts}: {tx_reason}")
+                    _events.emit("auto_rollback", phase=ph.get("id"),
+                                 attempt=attempts, reason=tx_reason,
+                                 slot_erased=slot_erased_tx)
+                    _agent_log.log_action(
+                        "validator",
+                        f"Phase {ph.get('id')} repair attempt {attempts} auto-rolled back",
+                        text=tx_reason, phase=ph.get("id"),
+                        data=attempt_record["auto_reverted"])
+                    g = tx_prev_g
+                    oracle_verdict = tx_prev_oracle
+                    preflight_errors = list(tx_prev_preflight or [])
+                    a3 = []
             # cached agent tests: rerun if they exist; a failure after repair
             # goes into the repair hint instead of silent regeneration/deletion
             rel_agent = f"tests/test_agent_phase{ph.get('id')}.py"

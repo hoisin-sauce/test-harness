@@ -68,8 +68,12 @@ The user message states the PHASE and then either SURVEY or DIRECTIVES.
   (last green checkpoint), {"revert":"phase_start"} (current phase start),
   {"revert":"last_edit"} / {"undo_last":true} (undo last edit batch), or
   {"revert":{"to":"last_good","path":"relative/path.py"}} to revert one file.
-- Paths: always write a real repository path from the manifest; never submit a
-  placeholder path or any path not in the manifest.
+- Paths: always write a real repository path from the manifest or the
+  DECLARED TARGET FILES block; never submit a placeholder, abbreviated, or
+  invented path. Declared NEW FILES may not exist yet: create them with
+  whole_file/content or find:"" + replace. Never edit tests/ evaluator files
+  or test infrastructure. Do not put a symbol edit in an unrelated file when
+  that class/function is defined elsewhere; edit the owning file.
 - The manifest lists every module. You may edit a module that is not in the context by
   first replying with a read request for its relative path; the file contents are
   appended and you are asked again. Do this instead of guessing the file's text.

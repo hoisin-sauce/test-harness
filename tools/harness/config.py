@@ -150,7 +150,7 @@ class ExecutionConfig:
 class PromptConfig:
     pack_cap: int = 160000
     prompt_fingerprints: bool = True
-    path_grammar: str = "auto"
+    path_grammar: str = "always"
     skeleton: bool = False
 
 
@@ -256,7 +256,7 @@ class HarnessConfig:
                 pack_cap=get_int("HARNESS_PACK_CAP", 160000, minimum=1, env=src),
                 prompt_fingerprints=get_bool(
                     "HARNESS_PROMPT_FINGERPRINTS", True, src),
-                path_grammar=s("HARNESS_PATH_GRAMMAR", "auto"),
+                path_grammar=s("HARNESS_PATH_GRAMMAR", "always"),
                 skeleton=get_bool("HARNESS_SKELETON", False, src),
             ),
             paths=PathsConfig(root=root, tasks_dir=tasks, runs_dir=runs),

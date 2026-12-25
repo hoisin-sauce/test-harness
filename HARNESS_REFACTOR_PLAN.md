@@ -1,6 +1,6 @@
 # Longscope Harness Refactor Plan
 
-Status: in progress (phases 0-3, 4a/4b/4c/4d, 6 partial implemented)
+Status: in progress (phases 0-3, 4a/4b/4c/4d/4e, 6 partial implemented)
 Date: 2026-12-25
 Root: `Z:\ivy-harness\research\bench\whack-arch`
 Scope: the longscope harness (`tools/` + `buildchain/longscope/`), with
@@ -490,9 +490,6 @@ Verification run (2026-12-25):
 
 Remaining work (next phases):
 
-- Phase 4e: extract remaining repair-orchestration support helpers
-  (`PrefetchJob`, failure-hint helpers, `insert_missing_method_stub`,
-  `strategy_text`, `parse_self_review`) under `harness/repair/`.
 - Phase 5: split `run()`/`execute_phase()` into `harness/phase/` using
   explicit `RunState`/`PhaseContext`; dependent on careful fake-model golden
   tests.
@@ -566,4 +563,41 @@ Verification run (2026-12-25, after phase 4a/4d):
 & '..\whack-26\.venv\Scripts\python.exe' -m pytest `
   tools\test_harness_refactor.py -q --no-header -p no:cacheprovider
 # 8 passed in 0.20s
+```
+
+## Implementation log addendum (2026-12-25, Phase 4e)
+
+Repair-orchestration helpers extracted into `tools/harness/repair/`:
+
+- Added `prompts.py` (`519` lines): `classify_rejection`,
+  `STRATEGY_BY_CATEGORY`, `REPAIR_STRATEGY_TEXTS`, `strategy_text`,
+  `stub_failure_related`, `repair_prompt_prefix`, `parse_self_review`,
+  `_test_source_snippet`, `oracle_relation_api_hint`, `oracle_failure_source`,
+  `first_failure_hint`, `_diff_summary`.
+- Added `prefetch.py` (`178` lines): `PrefetchJob`,
+  `_discard_prefetch_job`, `_timings_prefill_s`.
+- Added `stubs.py` (`122` lines): `insert_missing_method_stub`.
+- All moved callables use the shared `CallProxy`/`ExternalProxy` compatibility
+  layer plus `_legacy_facade` aliases in `longscope_twoagent.py`, preserving
+  monkeypatch behaviour for `ta.*` references (`_post`, `_native_chat`,
+  `executor_native_enabled`, `slot_action`, `apply_edits`, `EXECUTOR_SYS`,
+  `REPAIR_MODE_TEXT`, `json_obj`, `salvage_edits`, etc.).
+- `longscope_twoagent.py` reduced from ~7,743 to ~7,092 physical lines.
+
+Verification run (2026-12-25, after phase 4e):
+
+```powershell
+& '..\whack-26\.venv\Scripts\python.exe' tools\run_cpu_checks.py
+# 633 passed in 58.77s; CPU checks finished in 59.1s rc=0
+
+& '..\whack-26\.venv\Scripts\python.exe' -m pytest `
+  tools\test_audit_core_safety.py tools\test_audit_runtime_pipeline.py `
+  tools\test_audit_twoagent.py tools\test_contract_roundtrips.py `
+  tools\test_all_tasks_smoke.py -q --no-header -p no:cacheprovider
+# 101 passed in 4.02s
+
+& '..\whack-26\.venv\Scripts\python.exe' -m pytest `
+  tools\test_probe_scripts.py tools\test_model_failures_twoagent.py `
+  -q --no-header -p no:cacheprovider
+# 310 passed in 20.61s
 ```

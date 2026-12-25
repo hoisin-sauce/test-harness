@@ -7,8 +7,8 @@ Usage (from the whack-arch root, using the task venv Python):
     python tools/run_cpu_checks.py --with-invariants
     python tools/run_cpu_checks.py --all-cpu
 
-The default suite is the fast release gate referenced by HARNESS_REFACTOR_PLAN.md
-and HARNESS_REVIEW_AGENT_INSTRUCTIONS.md. It never starts a model server or
+The default suite is the fast release gate referenced by the harness refactor plan
+and review-agent instructions. It never starts a model server or
 touches the GPU.
 """
 from __future__ import annotations

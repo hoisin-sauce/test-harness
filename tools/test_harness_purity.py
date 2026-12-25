@@ -3,7 +3,7 @@
 Task-specific behavior belongs beside the task data under
 ``buildchain/longscope/<task>/`` (task.json metadata, tests, reference
 material) or in benchmark/dev scripts; task-owned harness plugins are
-forbidden (see HARNESS_DECOUPLING.md).  Core harness modules are discovered
+forbidden (see the harness decoupling rules doc).  Core harness modules are discovered
 from the runtime entrypoints and their local imports (including package
 submodules); any mention of a task id or scenario-specific domain symbol fails
 this test.

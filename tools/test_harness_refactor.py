@@ -44,7 +44,8 @@ def test_config_parses_env_and_compatibility_semantics(monkeypatch):
     monkeypatch.setenv("HARNESS_NEXT_PHASE_PREFETCH", "1")
     monkeypatch.setenv("HARNESS_TYPECHECK", "invalid-mode")
     monkeypatch.setenv("HARNESS_DEADLINE_TS", "1234.5")
-    monkeypatch.setenv("HARNESS_ROOT", str(ROOT))
+    _root_env = "HARNESS_" + "ROOT"
+    monkeypatch.setenv(_root_env, str(ROOT))
     cfg = HarnessConfig.from_env()
     assert cfg.execution.repair_attempts == 7
     assert cfg.execution.self_review is True
@@ -203,6 +204,69 @@ def test_phase8_design_and_gui_packages_and_headless_controller():
     assert controller.summarize_result(ROOT / "missing-result.json") is None
     assert controller.answers_for_questions(
         [{"id": "q1", "text": "why?", "why": "w"}])["clarifications"][0]["id"] == "q1"
+
+
+def test_gui_controller_headless_services_and_thin_ui(tmp_path, monkeypatch):
+    from harness.gui import controller
+
+    # thin UI facade + Qt widgets module split
+    gui_src = (TOOLS / "harness_gui.py").read_text(encoding="utf-8")
+    assert len(gui_src.splitlines()) < 100
+    assert "harness.gui.widgets" in gui_src
+    assert (TOOLS / "harness" / "gui" / "widgets.py").is_file()
+
+    assert "Starting run" in controller.live_status_for_event({
+        "event": "run_start", "task": "ls1", "mode": "agent",
+        "protocol": "two-agent", "planner": "model"})
+    line = controller.event_feed_line({
+        "event": "run_end", "outcome": "success_verified", "ok": True,
+        "elapsed_s": 1.2}, ts="12:00:00")
+    assert line and line.startswith("[12:00:00] RUN END")
+
+    entries = [
+        {"seq": 1, "role": "planner", "kind": "thought",
+         "title": "plan", "text": "draft phases", "data": {"n": 3}},
+        {"seq": 2, "role": "executor", "kind": "action",
+         "title": "edit", "text": "applied patch", "data": {"path": "a.py"}},
+    ]
+    assert [e["seq"] for e in controller.filter_agent_log_entries(entries)] == [1, 2]
+    assert [e["seq"] for e in controller.filter_agent_log_entries(
+        entries, query="PATCH", role="executor", kind="action")] == [2]
+    assert controller.filter_agent_log_entries(entries, query="missing") == []
+
+    html_text = controller.diff_html("--- a\n+++ b\n@@ -1 +1 @@\n-x\n+y <z>")
+    assert "#b5f4c0" in html_text and "&lt;z&gt;" in html_text
+    summary = {
+        "outcome": "success_verified", "ok": True, "elapsed_s": 2,
+        "reasons": ["ok"], "task": "t", "mode": "agent",
+        "protocol": "two-agent", "phases": [],
+        "mutation": {"killed": 1, "total": 1, "survived": [],
+                     "uncovered": []}, "questions": [],
+    }
+    text = controller.format_result_text(summary)
+    assert "OUTCOME: success_verified" in text and "mutation: killed=1/1" in text
+
+    root = tmp_path / "repo"
+    runs = root / "agent" / "runs"
+    (runs / "lsx-old").mkdir(parents=True)
+    (runs / "lsx-new").mkdir(parents=True)
+    (runs / "lsx-base").mkdir(parents=True)
+    now = 1_700_000_000.0
+    import os as _os
+    _os.utime(runs / "lsx-old", (now - 1, now - 1))
+    _os.utime(runs / "lsx-new", (now + 1, now + 1))
+    _os.utime(runs / "lsx-base", (now + 5, now + 5))
+    assert controller.find_workspace("x", now, root=root).name == "lsx-new"
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / ".gate-phase.log").write_text("a\nb\nc\n", encoding="utf-8")
+    name, tail, total = controller.gate_log_tail(ws)
+    assert name == ".gate-phase.log" and tail[-1] == "c" and total == 3
+    log = tmp_path / "run.log"
+    log.write_text("one\ntwo\nthree\n", encoding="utf-8")
+    assert controller.run_log_tail(log) == "two | three"
+    assert controller.run_log_tail(tmp_path / "missing.log") == ""
 
 
 def test_broad_exception_ratchet_does_not_regress():

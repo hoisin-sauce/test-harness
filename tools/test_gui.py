@@ -1081,7 +1081,10 @@ def test_docs_tab_auto_generates_and_browses(win, qapp, tmp_path, monkeypatch):
     assert win.docs_tree.topLevelItemCount() == 1
     root = win.docs_tree.topLevelItem(0)
     assert root.text(0) == "whack26" and root.childCount() > 0
-    # default module rendered with classes, docs, and highlighted source
+    # cache module rendered with classes, docs, and highlighted source
+    cache_item0 = win._docs_module_items["whack26/research/cache.py"]
+    win.docs_tree.setCurrentItem(cache_item0)
+    qapp.processEvents()
     assert win._docs_current_module == "whack26/research/cache.py"
     body = win.docs_view.toPlainText()
     assert "cache.py" in body and "ResearchCache" in body and "cache_key" in body

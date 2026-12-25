@@ -451,7 +451,9 @@ def test_tree_mouse_selection_folders_filter_and_task_switches(win, qapp, slot_e
     for task in gc.available_tasks():
         win.widgets["task"].setCurrentIndex(win.widgets["task"].findData(task))
         qapp.processEvents()
-        assert "whack26" in win._tree_rels
+        expected_pkg = gc.task_package(gc.TASKS / task)
+        assert expected_pkg in win._tree_rels or any(
+            rel.startswith(expected_pkg + "/") for rel in win._tree_rels)
         assert win.file_tree.topLevelItemCount() >= 3
         win.refresh_input_preview()
         assert "You are" in win.input_preview.toPlainText()

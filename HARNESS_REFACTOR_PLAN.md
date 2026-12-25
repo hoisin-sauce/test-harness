@@ -1,6 +1,6 @@
 # Longscope Harness Refactor Plan
 
-Status: implemented through phase 8 (GUI/design split); invariant-generator port intentionally deferred by user request
+Status: implemented through phase 8 (design + GUI widget/controller split); invariant-generator port intentionally deferred by user request
 Date: 2026-12-25
 Root: `Z:\ivy-harness\research\bench\whack-arch`
 Scope: the longscope harness (`tools/` + `buildchain/longscope/`), with
@@ -493,13 +493,9 @@ Deferred / follow-up work:
 - Phase 8 invariant-generator port: intentionally deferred per user request
   ("do not port the invariant generator yet as part of stage 8"). It remains
   in `tools/invariant*.py` unchanged.
-- Optional GUI follow-up: `harness_gui.py` still contains the Qt MainWindow
-  widget class; phase 8 split its headless config/preview/diff service layer
-  into `harness/gui/{config,controller}.py` with `gui_config.py` facade. Full
-  widget decomposition is left for the pending GUI overhaul (PySide6 not
-  installed in the CPU environment).
-- Optional future ratchets: module-size targets, further broad-exception
-  reduction (baseline ratchet is now enforced).
+- Optional future ratchets: module-size targets (`phase/executor.py` is the
+  largest remaining stage module at ~3.5k lines), further broad-exception
+  reduction (baseline ratchet is enforced).
 
 ## Implementation log addendum (2026-12-25, Phase 4a/4d)
 
@@ -693,33 +689,38 @@ Phase 8 (subsystem splits; invariant generator intentionally deferred):
 - GUI: moved headless GUI config/preview/diff functions from
   `tools/gui_config.py` into `tools/harness/gui/config.py` (~1,025 lines, 42
   functions) with legacy sync + facades; added
-  `tools/harness/gui/controller.py` headless controller layer and tests.
-  `harness_gui.py` Qt widget class retained for the pending GUI overhaul;
+  `tools/harness/gui/controller.py` headless controller/service layer and
+  tests. Moved the Qt widgets/main window implementation out of
+  `tools/harness_gui.py` into `tools/harness/gui/widgets.py` (~3,598 lines);
+  `tools/harness_gui.py` is now a thin compatibility/launcher facade (~28
+  lines) and MainWindow delegates launch/monitor/result/diff/event/log
+  services to `harness.gui.controller`. Headless controller tests added in
+  `tools/test_harness_refactor.py`; GUI test suite passes with PySide6.
   `invariant*.py` intentionally not ported yet per user instruction.
 - Added Phase 8 regression tests in `tools/test_harness_refactor.py`.
 
-Verification (2026-12-25, final state):
+Verification (2026-12-25, final state after GUI controller/widget split):
 
 ```powershell
 & '..\whack-26\.venv\Scripts\python.exe' tools\run_cpu_checks.py
-# 636 passed in 63.69s; CPU checks finished in 64.0s rc=0
+# 637 passed in 66.33s; CPU checks finished in 66.6s rc=0
 
 & '..\whack-26\.venv\Scripts\python.exe' -m pytest `
   tools\test_audit_core_safety.py tools\test_audit_runtime_pipeline.py `
   tools\test_audit_twoagent.py tools\test_contract_roundtrips.py `
   tools\test_all_tasks_smoke.py -q --no-header -p no:cacheprovider
-# 101 passed in 4.32s
+# 101 passed in 5.75s
+
+& buildchain\gui-venv\Scripts\python.exe -m pytest `
+  tools\test_gui.py tools\test_gui_flows.py tools\test_docs_gui_extra.py `
+  tools\test_audit_design_gui.py tools\test_design_oracle_gui_extra.py `
+  -q --no-header -p no:cacheprovider
+# 198 passed in 238.04s
 
 & '..\whack-26\.venv\Scripts\python.exe' -m pytest `
   tools\test_probe_scripts.py tools\test_model_failures_twoagent.py `
   -q --no-header -p no:cacheprovider
-# 310 passed in 22.82s
-
-& '..\whack-26\.venv\Scripts\python.exe' -m pytest `
-  tools\test_design.py tools\test_design_contract_codesign.py `
-  tools\test_harness_refactor.py tools\test_audit_design_gui.py `
-  -q --no-header -p no:cacheprovider
-# 96 passed in 16.40s
+# 310 passed in 21.94s
 
 & '..\whack-26\.venv\Scripts\python.exe' tools\harness\runner\task_lint.py
 # "ok": true, 11 task bundles, errors []

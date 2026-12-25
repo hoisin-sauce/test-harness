@@ -1,6 +1,6 @@
 # Longscope Harness Refactor Plan
 
-Status: in progress (phases 0-3 implemented; phase 4b/4c + phase 6 partial implemented)
+Status: in progress (phases 0-3, 4a/4b/4c/4d, 6 partial implemented)
 Date: 2026-12-25
 Root: `Z:\ivy-harness\research\bench\whack-arch`
 Scope: the longscope harness (`tools/` + `buildchain/longscope/`), with
@@ -490,9 +490,9 @@ Verification run (2026-12-25):
 
 Remaining work (next phases):
 
-- Phase 4a/4d/4e: extract prompting/context and runtime/server/transport
-  clusters from `longscope_twoagent.py` under `harness/{prompting,runtime}/`
-  (preserve monkeypatch facades for patched names).
+- Phase 4e: extract remaining repair-orchestration support helpers
+  (`PrefetchJob`, failure-hint helpers, `insert_missing_method_stub`,
+  `strategy_text`, `parse_self_review`) under `harness/repair/`.
 - Phase 5: split `run()`/`execute_phase()` into `harness/phase/` using
   explicit `RunState`/`PhaseContext`; dependent on careful fake-model golden
   tests.
@@ -502,3 +502,68 @@ Remaining work (next phases):
   `longscope_twoagent.py`, clean stale purity-test docstring, continue
   broad-exception ratchet and docs sync (`ARCHITECTURE.md`/`README.md`).
 - Phase 8: split GUI/design/invariant-generator subsystems separately.
+
+## Implementation log addendum (2026-12-25, Phase 4a/4d)
+
+Runtime and prompting/context clusters extracted from
+`tools/longscope_twoagent.py`:
+
+- Added `tools/harness/compat.py` (`132` lines): `CallProxy`,
+  `ExternalProxy`, `legacy_value`, `legacy_callable`, `is_original`. This
+  preserves module-level monkeypatch compatibility for moved functions:
+  legacy `ta.*` facades call the implementation directly (so captured
+  `orig = ta.fn` keeps working after monkeypatching), while moved internals
+  resolve current `ta.*` overrides at call time.
+- Added `tools/harness/runtime/`:
+  - `server.py` (~509 lines): env/model/server lifecycle, slot actions,
+    priming/warmup, slot info/LRU eviction, context list helper.
+  - `slots.py` (~483 lines): context create/fork/delete helpers, `_SlotLease`,
+    `SlotPool`, `SharedRuntime`.
+  - `concurrency.py` (~433 lines): `RequestCancelled`, `CancelToken`,
+    `StageGate`, `AttemptPhaseSync`, `_AttemptStageAdapter`, `RequestBroker`,
+    broker registry/register/unregister/lookup.
+  - `transport.py` (~689 lines): cancellable HTTP JSON, `/completion` chat,
+    streaming JSON scanner, post/native chat/reasoning/transcript helpers.
+- Added `tools/harness/prompting/`:
+  - `parsing.py` (~166 lines): safe reply/model-reply wrappers, JSON dicts,
+    edit-list coercion, phase sort helpers, unknowns-only check.
+  - `files.py` (~973 lines): live files, baseline diffs, API index/grep/read
+    file helpers, tool request/block formatters, hints/unknowns context,
+    module manifest/pack.
+  - `context.py` (~576 lines): agent test generation/reuse, pytest file
+    helpers, skeleton selection/context builders, common context, phase text,
+    API hints.
+  - `protocol.py` (~279 lines): chat messages/tools, native executor toggle,
+    grammar selection, executor turn call, `chat_with_reads`,
+    `explain_error_origin`.
+  - `prompts.py` (~145 lines): prompt/strategy templates and `PY_GATE`.
+- `longscope_twoagent.py` reduced from ~11,030 to ~7,743 physical lines;
+  runtime/prompting classes/constants/proxies/facades are re-exported at the
+  bottom for legacy callers. Identity sentinels (`_post is _RAW_POST`,
+  `_pytest_file is _DEFAULT_PYTEST_FILE`) are represented through
+  `compat.is_original()` while legacy aliases remain exposed.
+- Added compatibility regression test in `tools/test_harness_refactor.py`
+  (`test_runtime_prompting_extraction_proxy_monkeypatch_compat`); refactor
+  tests now `8 passed`.
+
+Verification run (2026-12-25, after phase 4a/4d):
+
+```powershell
+& '..\whack-26\.venv\Scripts\python.exe' tools\run_cpu_checks.py
+# 632 passed in 61.24s; CPU checks finished in 61.5s rc=0
+
+& '..\whack-26\.venv\Scripts\python.exe' -m pytest `
+  tools\test_audit_core_safety.py tools\test_audit_runtime_pipeline.py `
+  tools\test_audit_twoagent.py tools\test_contract_roundtrips.py `
+  tools\test_all_tasks_smoke.py -q --no-header -p no:cacheprovider
+# 101 passed in 4.88s
+
+& '..\whack-26\.venv\Scripts\python.exe' -m pytest `
+  tools\test_probe_scripts.py tools\test_model_failures_twoagent.py `
+  -q --no-header -p no:cacheprovider
+# 310 passed in 21.83s
+
+& '..\whack-26\.venv\Scripts\python.exe' -m pytest `
+  tools\test_harness_refactor.py -q --no-header -p no:cacheprovider
+# 8 passed in 0.20s
+```

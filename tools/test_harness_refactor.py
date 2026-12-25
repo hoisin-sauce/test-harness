@@ -183,3 +183,25 @@ def test_editing_extraction_preserves_legacy_facades(tmp_path):
                                        "def f(a, b):\n    pass\n")
     assert problems == []
     assert ta._strip_dot_slash("./a/b.py") == "a/b.py"
+
+
+def test_runtime_prompting_extraction_proxy_monkeypatch_compat(monkeypatch):
+    import longscope_twoagent as ta
+    from harness.prompting import parsing as pr_parsing
+    from harness.prompting import protocol as pr_protocol
+    from harness.runtime import transport as rt_transport
+
+    assert ta._post is ta._RAW_POST
+    assert ta._safe_reply({"content": "{}"}) == pr_parsing._safe_reply.__wrapped__(
+        {"content": "{}"})
+    # captured facade keeps original behavior even after ta.* is monkeypatched
+    orig_safe_reply = ta._safe_reply
+    expected_safe_reply = orig_safe_reply({"content": "{}"})
+    assert expected_safe_reply["content"] == "{}"
+    monkeypatch.setattr(ta, "_safe_reply", lambda reply: {"patched": True})
+    assert orig_safe_reply({"content": "{}"}) == expected_safe_reply
+    assert ta._safe_reply({"content": "{}"}) == {"patched": True}
+    # moved internals resolve monkeypatched ta._post (native template disabled)
+    monkeypatch.setattr(ta, "_post", lambda *a, **k: {"content": "{}", "timings": {}})
+    assert ta.executor_native_enabled() is False
+    assert rt_transport._post is pr_protocol._post  # shared proxy object

@@ -180,7 +180,9 @@ PHASE_SYS = (
     "summarize, merge, shorten or replace it. "
     "Reply with ONLY JSON: "
     '{"phases":[{"id":1,"goal":"short goal","files":["relative/path.py"],'
-    '"clauses":["R1"],"tests":["W1"],"depends_on":[]}],"invariants":["one line"]}'
+    '"clauses":["R1"],"tests":["W1"],"depends_on":[]}],"invariants":[{"id":"I1",'
+    '"statement":"...","contract_refs":["name"],"covers":["name"],'
+    '"target":"pkg.mod:name","oracle":"relation"}]}'
     + DESIGN_TOOL_HINT
 )
 
@@ -1623,14 +1625,27 @@ def run_design_stage(ws: Path, task: dict, chat_fn, supervisor: bool = True,
                 "stages": stages, "clarifications": clarifications,
                 "elapsed_s": round(time.time() - t_start, 1)}
 
+    raw_d3_inv = d3.get("invariants")
+    if isinstance(raw_d3_inv, list):
+        d3_invariants = []
+        for item in raw_d3_inv:
+            if isinstance(item, str) and item.strip().startswith("{"):
+                try:
+                    parsed = json.loads(item)
+                except Exception:
+                    parsed = None
+                if isinstance(parsed, dict) and (
+                        parsed.get("statement") or parsed.get("text")):
+                    item = parsed
+            d3_invariants.append(item)
+    else:
+        d3_invariants = contract_invariants
     design = {
         "requirements": d1.get("requirements") or [],
         "api_contract": api_contract,
         "tests": d2.get("tests") or [],
         "phases": d3.get("phases") or [],
-        "invariants": (d3.get("invariants")
-                       if isinstance(d3.get("invariants"), list)
-                       else contract_invariants),
+        "invariants": d3_invariants,
     }
     for r in design["requirements"]:
         if isinstance(r, dict):

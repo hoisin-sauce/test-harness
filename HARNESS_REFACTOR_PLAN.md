@@ -1,6 +1,6 @@
 # Longscope Harness Refactor Plan
 
-Status: proposed (not started)
+Status: in progress (phases 0-3 implemented; phase 4b/4c + phase 6 partial implemented)
 Date: 2026-12-25
 Root: `Z:\ivy-harness\research\bench\whack-arch`
 Scope: the longscope harness (`tools/` + `buildchain/longscope/`), with
@@ -391,3 +391,114 @@ vendor/llama.cpp/               # moved out of tools/
   behavior-preserving refactor only; push feature changes to separate branches.
 - **Huge workspace without VCS**: establish snapshot/git and artifact policy
   before moving files.
+
+## Implementation log (2026-12-25)
+
+Baseline and phase 0/1 groundwork:
+
+- Initialized git in the whack-arch root with `.gitignore` excluding models,
+  runtime builds, logs, venvs, and vendored `tools/llama.cpp`; baseline commit
+  `f5abe8f`.
+- Added `tools/pytest.ini` (`norecursedirs` excludes `tools/llama.cpp` and
+  cache/vendored dirs; markers registered). `pytest tools --collect-only`
+  now collects **1,763 tests with zero collection errors**.
+- Added `tools/run_cpu_checks.py`: runs the required model-free CPU check
+  suite (purity, hardening, edit guards, gates, failure replay, oracle,
+  contract repair, runner/core, CLI, and new refactor tests), with
+  `--with-invariants` and `--all-cpu` options.
+
+Phase 2 (configuration and context):
+
+- Added `tools/harness/{__init__,config,context}.py`.
+  - `HarnessConfig.from_env()` centralizes typed config for server/execution/
+    prompt/paths groups and compatibility accessors for not-yet-typed flags.
+  - Dynamic repository root discovery (`HARNESS_ROOT` override or
+    `Path(__file__).resolve().parents[2]`); removed hardcoded
+    `Z:\ivy-harness\...` roots from `longscope_twoagent.py`,
+    `longscope_task.py`, `oracle.py`.
+  - `longscope_twoagent.py` env helper functions (`prefetch_mode`,
+    `self_review_enabled`, `error_origin_*`, `typecheck_mode`,
+    `require_typed_enabled`, `repair_max_attempts`, `fail_fast_phase_enabled`,
+    `deadline_ts`) now delegate to `HarnessConfig.from_env()` with identical
+    legacy semantics.
+  - Added `RunContext`, `RunState`, `PhaseContext`, and `CancelToken` for
+    explicit state during later orchestration extraction.
+
+Phase 3 (contract_repair package):
+
+- Replaced `tools/contract_repair.py` (3,798-line monolith) with
+  `tools/contract_repair/` package:
+  `_shared.py`, `api_contracts.py`, `retry.py`, `storage.py`, `names.py`,
+  `containers.py`, `patterns.py`, `registry.py`, `__init__.py`.
+- Added `FixerSpec` registry metadata (`20` fixers, parameter names, groups,
+  descriptions) and `run_named_fixers()` generic dispatcher.
+- Refactored `apply_gate_deterministic_fixes()`'s contract fixer chain to use
+  the registry dispatcher while preserving call order/arguments.
+- Legacy `import contract_repair` API preserved; all 20 public fixer names and
+  `fix_visible_contract` alias still exported.
+
+Phase 4b/4c (leaf modules extracted from longscope_twoagent.py):
+
+- Added `tools/harness/editing.py` (~1,395 lines): edit template-echo/salvage,
+  structured edits/fuzzy replacement, doc/dup guards, unified diff,
+  path-grammar/version helpers, checkpoints/restore/revert, branch
+  snapshot/merge/validate, lenient JSON parsing. `longscope_twoagent.py`
+  keeps call-through facades and legacy constant aliases (`_DOC_LOCAL`,
+  etc.) so monkeypatching/tests remain compatible.
+- Added `tools/harness/analysis.py` (~2,312 lines): symbol inventory/analysis,
+  undefined-name/static-type checks, mypy helpers, preflight contract checks,
+  import/name/export deterministic fixers, provenance helper. Legacy wrappers
+  preserved; `record_journal_change`/`add_import_name`/
+  `oracle_source_contract` aliases kept.
+- `longscope_twoagent.py` reduced from ~14,114 to ~11,030 physical lines.
+- Updated `test_harness_purity.py` to recursively discover package imports;
+  verified it now includes `harness/{config,context,editing,analysis,
+  runner/task_loader}.py` and `contract_repair/*.py`.
+
+Phase 6 partial (task loader extraction):
+
+- Added `tools/harness/runner/task_loader.py` (~195 lines): `load_task`,
+  `copy_ignore`, `seed_workspace`, `copy_tests`, `overlay_reference`,
+  `build_reference_tree`, `load_corpus_for_run`.
+- `longscope_task.py` (now ~2,176 lines) keeps compatibility wrappers that
+  pass its mutable module globals (`TASKS`, `RUNS`, `REPO`, `PY`), preserving
+  existing monkeypatch behavior; `attach_task_plugin` is now a no-op stub
+  (decoupling cleanup pending removal of the remaining two-agent plugin
+  loader).
+
+New regression tests:
+
+- `tools/test_harness_refactor.py` (7 tests): config defaults/env/compat
+  semantics, dynamic roots/no hardcoded drive paths, run context/cancel
+  deadline, registry/legacy fixer API, editing extraction facades.
+
+Verification run (2026-12-25):
+
+```powershell
+& '..\whack-26\.venv\Scripts\python.exe' tools\run_cpu_checks.py
+# 632 passed in 59.08s; CPU checks finished in 59.4s rc=0
+
+& '..\whack-26\.venv\Scripts\python.exe' -m pytest `
+  tools\test_audit_core_safety.py tools\test_audit_runtime_pipeline.py `
+  tools\test_audit_twoagent.py tools\test_contract_roundtrips.py `
+  tools\test_all_tasks_smoke.py -q --no-header -p no:cacheprovider
+# 101 passed in 4.20s
+
+& '..\whack-26\.venv\Scripts\python.exe' -m pytest tools --collect-only -q
+# 1763 tests collected in 0.69s (no collection errors)
+```
+
+Remaining work (next phases):
+
+- Phase 4a/4d/4e: extract prompting/context and runtime/server/transport
+  clusters from `longscope_twoagent.py` under `harness/{prompting,runtime}/`
+  (preserve monkeypatch facades for patched names).
+- Phase 5: split `run()`/`execute_phase()` into `harness/phase/` using
+  explicit `RunState`/`PhaseContext`; dependent on careful fake-model golden
+  tests.
+- Phase 6 remainder: extract task runner `process`/`gates`/`attempts`/`cli`
+  modules, add task-bundle schema linter CI.
+- Phase 7: remove dead structured task-plugin loader/call sites in
+  `longscope_twoagent.py`, clean stale purity-test docstring, continue
+  broad-exception ratchet and docs sync (`ARCHITECTURE.md`/`README.md`).
+- Phase 8: split GUI/design/invariant-generator subsystems separately.

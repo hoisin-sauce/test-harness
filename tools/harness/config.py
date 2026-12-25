@@ -142,7 +142,7 @@ class ExecutionConfig:
     error_origin_max: int = 2
     typecheck: str = "fast"
     require_typed: bool = False
-    deterministic_fixers: bool = True
+    deterministic_fixers: bool = False
     deadline_ts: float | None = None
 
 
@@ -249,7 +249,7 @@ class HarnessConfig:
                 typecheck=typecheck,
                 require_typed=get_bool("HARNESS_REQUIRE_TYPED", False, src),
                 deterministic_fixers=get_bool(
-                    "HARNESS_DETERMINISTIC_FIXERS", True, src),
+                    "HARNESS_DETERMINISTIC_FIXERS", False, src),
                 deadline_ts=deadline,
             ),
             prompt=PromptConfig(

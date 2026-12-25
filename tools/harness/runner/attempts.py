@@ -20,6 +20,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from harness.compat import CallProxy
+from contract_repair import aggressive_fixers_enabled as _aggressive_fixers_enabled
 
 LEGACY_MODULE = "longscope_task"
 
@@ -669,7 +670,8 @@ def _run_attempt_impl(args, base_task: dict, task_dir: Path, planned_text: str,
             fix_text += json.dumps(_fv, default=str)
             fix_text += _ta_fix.oracle_relation_api_hint(ws, oracle, _fv)
         fixed_imp = list(_ta_fix.fix_missing_local_imports(ws, fix_text) or [])
-        if _ta_fix.deterministic_fixers_enabled(task):
+        if (_ta_fix.deterministic_fixers_enabled(task)
+                and _aggressive_fixers_enabled(task)):
             fixed_imp += list(_ta_fix.fix_missing_module_exports(ws, fix_text) or [])
         if fixed_imp:
             _agent_log.log_action("executor", "Deterministic import/export fix (final)",

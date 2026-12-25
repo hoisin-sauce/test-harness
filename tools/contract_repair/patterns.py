@@ -14,17 +14,12 @@ import workspace_guard as _wg
 
 def fix_nonpositive_id_validation(ws: Path, paths: list[str] | None = None,
                                   on_before_write=None) -> list[dict]:
-    """Add ``id <= 0`` rejection to integer-ID validation raising ValueError.
+    """Add a positive-integer guard to integer validation raising ValueError.
 
-    Targets guards of the form::
-
-        nid = entry.get("id")   # or raw["id"]
-        if not isinstance(nid, int) or isinstance(nid, bool):
-            raise ValueError(...)
-
-    If the function never checks ``nid <= 0``/``nid < 1``, appends
-    ``or nid <= 0`` to the guard condition.  Scoped to supplied paths (or all
-    non-test workspace Python files), compile-checked, journaled, idempotent.
+    Targets guards checking an identifier-like integer value with
+    ``isinstance`` and raising ValueError, when no lower-bound check exists.
+    Scoped to supplied paths (or all non-test workspace Python files),
+    compile-checked, journaled, idempotent.
     """
     SKIP = {"__pycache__", ".venv", ".harness", ".git", ".pytest_cache",
             "tests", ".hypothesis", "cache", "node_modules"}
@@ -76,18 +71,13 @@ def fix_nonpositive_id_validation(ws: Path, paths: list[str] | None = None,
                 targets_ = (list(node.targets) if isinstance(node, ast.Assign)
                             else [node.target])
                 val = node.value
-                is_id = False
-                if isinstance(val, ast.Subscript):
-                    sl = val.slice
-                    if isinstance(sl, ast.Constant) and sl.value == "id":
-                        is_id = True
-                elif isinstance(val, ast.Call):
+                is_record_value = isinstance(val, ast.Subscript)
+                if isinstance(val, ast.Call):
                     f = val.func
                     if (isinstance(f, ast.Attribute) and f.attr == "get"
-                            and val.args and isinstance(val.args[0], ast.Constant)
-                            and val.args[0].value == "id"):
-                        is_id = True
-                if not is_id:
+                            and val.args):
+                        is_record_value = True
+                if not is_record_value:
                     continue
                 for t in targets_:
                     if isinstance(t, ast.Name):
@@ -191,10 +181,10 @@ def fix_prefix_rewrite_uses_old_prefix(ws: Path, paths: list[str] | None = None,
                                        on_before_write=None) -> list[dict]:
     """Fix branch rewrites that concatenate the old prefix instead of new.
 
-    When a function derives two normalized names (old_norm, new_norm) and a
-    branch guarded by ``startswith(old_norm + '/')`` builds the replacement
-    with ``old_norm + '/' + suffix``, swap the concatenated prefix to the
-    second normalized variable.  Scoped to applied phase files; compiled.
+    When a function derives two normalized names and a branch guarded by
+    ``startswith(first_prefix + '/')`` builds the replacement with
+    ``first_prefix + '/' + suffix``, swap the concatenated prefix to the
+    second normalized variable.  Scoped to supplied files; compile-checked.
     """
     if not paths:
         return []
@@ -250,8 +240,8 @@ def fix_prefix_rewrite_uses_old_prefix(ws: Path, paths: list[str] | None = None,
                     if new_sub != sub:
                         edits.append((start + j, new_sub))
                     elif (f"{old_v} + " in sub or f"{old_v}+" in sub):
-                        # e.g. new_norm + t[len(old_norm)+1:] uses slice bound
-                        # not concatenated; only concatenation is wrong here.
+                        # Slice bounds referencing the old prefix are not
+                        # prefix concatenations; leave them unchanged.
                         pass
         if not edits:
             continue
@@ -288,11 +278,11 @@ def fix_prefix_rewrite_missing_separator(ws: Path, paths: list[str] | None = Non
                                          on_before_write=None) -> list[dict]:
     """Fix prefix rewrites that drop the separator when replacing a prefix.
 
-    When a function defines ``old_prefix = old + sep`` (sep ending in '/') and
+    When a function defines ``old_prefix = head + sep`` (sep ending in '/') and
     rewrites ``new + item[len(old_prefix):]`` without reinserting ``sep``, the
-    result collapses the slash (e.g. ``archivebacklog``).  Rewrites the
-    expression to ``new + sep + item[len(old_prefix):]`` unless ``new`` itself
-    is already a prefix variable carrying that trailing separator.
+    result collapses the separator.  Rewrites the expression to
+    ``new + sep + item[len(old_prefix):]`` unless ``new`` itself is already a
+    prefix variable carrying that trailing separator.
     """
     if not paths:
         return []

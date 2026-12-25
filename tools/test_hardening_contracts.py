@@ -780,10 +780,10 @@ def test_fix_missing_module_exports_loop_alias_and_type_stubs(tmp_path):
         "import importlib\n\n"
         "def test_policy_api():\n"
         "    r = importlib.import_module('pkg.policy_engine')\n"
-        "    for name in ('Policy', 'DEFAULT_POLICY', 'SOURCE_RETRY', "
+        "    for name in ('Policy', 'DEFAULT_POLICY', 'SOURCE_POLICY', "
         "'policy_for', 'with_policy'):\n"
         "        assert hasattr(r, name), name\n"
-        "    assert isinstance(r.SOURCE_RETRY, dict)\n\n"
+        "    assert isinstance(r.SOURCE_POLICY, dict)\n\n"
         "def test_counter_api():\n"
         "    m = importlib.import_module('pkg.counters')\n"
         "    assert isinstance(getattr(m, 'TOTAL_COUNTS', None), dict)\n"
@@ -796,19 +796,19 @@ def test_fix_missing_module_exports_loop_alias_and_type_stubs(tmp_path):
     hint = ("FIRST FAILING TEST: tests/test_api.py::test_policy_api\n"
             "def test_policy_api():\n"
             "    r = importlib.import_module('pkg.policy_engine')\n"
-            "    for name in ('Policy', 'DEFAULT_POLICY', 'SOURCE_RETRY', "
+            "    for name in ('Policy', 'DEFAULT_POLICY', 'SOURCE_POLICY', "
             "'policy_for', 'with_policy'):\n"
             "        assert hasattr(r, name), name\n")
     fixed = ta.fix_missing_module_exports(ws, hint)
     by_name = {(f["path"], f["name"]): f for f in fixed}
-    assert ("pkg/policy_engine.py", "SOURCE_RETRY") in by_name
-    assert by_name[("pkg/policy_engine.py", "SOURCE_RETRY")]["action"] == "alias"
-    assert by_name[("pkg/policy_engine.py", "SOURCE_RETRY")]["via"] == "SOURCE_POLICIES"
+    assert ("pkg/policy_engine.py", "SOURCE_POLICY") in by_name
+    assert by_name[("pkg/policy_engine.py", "SOURCE_POLICY")]["action"] == "alias"
+    assert by_name[("pkg/policy_engine.py", "SOURCE_POLICY")]["via"] == "SOURCE_POLICIES"
     assert ("pkg/counters.py", "TOTAL_COUNTS") in by_name
     assert ("pkg/counters.py", "bump_counter") in by_name
     assert ("pkg/counters.py", "snapshot_counts") in by_name
     src = (ws / "pkg" / "policy_engine.py").read_text(encoding="utf-8")
-    assert "SOURCE_RETRY = SOURCE_POLICIES" in src
+    assert "SOURCE_POLICY = SOURCE_POLICIES" in src
     compile(src, "policy_engine.py", "exec")
     msrc = metrics.read_text(encoding="utf-8")
     assert "TOTAL_COUNTS: dict = {}" in msrc
@@ -850,6 +850,22 @@ def test_fix_undefined_local_references_renames_drifted_symbols(tmp_path):
     assert ta.ast_contract_preflight(ws, None, applied=["pkg/handler.py"])["ok"] is True
     # idempotent
     assert ta.apply_preflight_import_fixes(ws, pf["errors"], phase=1) == []
+
+
+def test_fix_undefined_local_references_ignores_unrelated_shared_prefix(tmp_path):
+    ws = tmp_path / "ws"
+    (ws / "pkg").mkdir(parents=True)
+    (ws / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+    target = ws / "pkg" / "handler.py"
+    target.write_text(
+        "SOURCE_REGISTRY = {}\n\n"
+        "def lookup():\n    return SOURCE_URL.get('x')\n",
+        encoding="utf-8")
+    pf = ta.ast_contract_preflight(ws, None, applied=["pkg/handler.py"])
+    assert any("SOURCE_URL" in e for e in pf["errors"])
+    fixed = ta.apply_preflight_import_fixes(ws, pf["errors"], phase=1)
+    assert not [f for f in fixed if f.get("kind") == "local_reference"]
+    assert "SOURCE_URL.get" in target.read_text(encoding="utf-8")
 
 
 def test_fix_undefined_local_references_skips_ambiguous_candidates(tmp_path):

@@ -97,10 +97,12 @@ def replay_workspace(ws: Path, targets: list[str], *,
     import longscope_task as lt
     import longscope_twoagent as ta
 
-    # Offline replay exists to exercise the deterministic repair pipeline, so
-    # broad contract fixers are explicitly permitted for the replay task.
+    # Offline replay exercises the deterministic repair pipeline; callers can
+    # set allow_aggressive_fixers=False in fixture/task metadata to verify
+    # default production opt-in behavior as well.
     task = dict(task) if isinstance(task, dict) else {}
     task.setdefault("allow_deterministic_fixers", True)
+    task.setdefault("allow_aggressive_fixers", True)
 
     old_py = getattr(lt, "PY", None)
     if python:

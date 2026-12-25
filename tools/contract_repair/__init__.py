@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from .api_contracts import fix_visible_contract
 from .retry import fix_counter_recording
-from .storage import fix_reused_cursor_fetch, fix_sqlite_cache_contract
+from .storage import fix_reused_cursor_fetch
 from .names import (
     fix_annotated_object_attribute_typos,
     fix_function_local_undefined_references,
@@ -32,15 +32,16 @@ from .patterns import (
     fix_prefix_rewrite_uses_old_prefix,
 )
 from .registry import (
-    FIXERS, FixerSpec, fixer_names, gate_fixers, get_fixer, iter_fixers,
-    phase_applied_fixers, run_named_fixers,
+    FIXERS, FixerSpec, aggressive_fixers_enabled, fixer_names, gate_fixers,
+    get_fixer, iter_fixers, phase_applied_fixers, run_named_fixers,
 )
 
 __all__ = [
-    "FIXERS", "FixerSpec", "fixer_names", "gate_fixers", "get_fixer",
-    "iter_fixers", "phase_applied_fixers", "run_named_fixers",
+    "FIXERS", "FixerSpec", "aggressive_fixers_enabled", "fixer_names",
+    "gate_fixers", "get_fixer", "iter_fixers", "phase_applied_fixers",
+    "run_named_fixers",
     "fix_visible_contract", "fix_counter_recording",
-    "fix_reused_cursor_fetch", "fix_sqlite_cache_contract",
+    "fix_reused_cursor_fetch",
     "fix_self_attribute_and_row_key_typos",
     "fix_unknown_self_mapping_attribute",
     "fix_annotated_object_attribute_typos",

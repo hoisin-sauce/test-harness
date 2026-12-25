@@ -475,8 +475,7 @@ def fix_missing_local_imports(ws: Path, text: str) -> list[dict]:
             if len(mods) == 1:
                 mod = mods[0]
                 kind = "sibling"
-            elif (nm in getattr(sys, "stdlib_module_names", set())
-                  and nm.islower() and len(nm) >= 3):
+            elif nm in getattr(sys, "stdlib_module_names", set()):
                 mod = nm
                 kind = "stdlib"
             if not mod:
@@ -503,8 +502,8 @@ def fix_missing_local_imports(ws: Path, text: str) -> list[dict]:
                                  if mod_defined and x not in mod_defined]
                     repaired = None
                     for b in bad_names:
-                        if ((b.startswith(nm) or nm.startswith(b))
-                                and difflib.SequenceMatcher(None, b, nm).ratio() >= 0.75):
+                        if (_analysis._canonical_symbol_name(b)
+                                == _analysis._canonical_symbol_name(nm)):
                             repaired = b
                             break
                     if repaired is not None:
@@ -741,6 +740,7 @@ def apply_gate_deterministic_fixes(ws: Path, g: dict | None, *,
                         if _rel and _rel not in _scope_paths:
                             _scope_paths.append(_rel)
     fixers_ok = _analysis.deterministic_fixers_enabled(task)
+    fixers_agg = fixers_ok and _contract.aggressive_fixers_enabled(task)
     # Always-safe evidence-local repairs (existing compatibility contract).
     fixed = (list(fix_duplicate_top_assignments(
                      ws, fix_text, on_before_write=on_before_write) or [])
@@ -749,12 +749,13 @@ def apply_gate_deterministic_fixes(ws: Path, g: dict | None, *,
              + list(fix_undefined_local_references(ws, fix_text) or []))
     if fixers_ok:
         fixed += list(_contract.run_named_fixers(
-            ws, [s.id for s in _contract.gate_fixers(opt_in=True)],
+            ws, [s.id for s in _contract.gate_fixers(opt_in=fixers_agg)],
             context={"fix_text": fix_text, "text": fix_text,
                      "evidence_text": fix_text, "task": task,
                      "paths": _scope_paths},
             on_before_write=on_before_write) or [])
-        fixed += list(fix_missing_module_exports(ws, fix_text) or [])
+        if fixers_agg:
+            fixed += list(fix_missing_module_exports(ws, fix_text) or [])
     if fixed:
         title = (f"Phase {phase} deterministic fix"
                  if phase is not None else "Deterministic fix")
@@ -2530,7 +2531,6 @@ def _changed_line_numbers(*args, **kwargs):
 
 def _mypy_python(*args, **kwargs):
     return _analysis._mypy_python(*args, **kwargs)
-
 def _mypy_type_errors(*args, **kwargs):
     return _analysis._mypy_type_errors(*args, **kwargs)
 
@@ -2539,7 +2539,6 @@ def _function_annotations_missing(*args, **kwargs):
 
 def _defs_by_key(*args, **kwargs):
     return _analysis._defs_by_key(*args, **kwargs)
-
 def _untyped_new_or_changed_defs(*args, **kwargs):
     return _analysis._untyped_new_or_changed_defs(*args, **kwargs)
 

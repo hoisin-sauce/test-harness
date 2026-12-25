@@ -45,10 +45,8 @@ ROOT = default_harness_root()
 def typecheck_mode() -> str:
     return HarnessConfig.from_env().execution.typecheck
 
-
 def require_typed_enabled() -> bool:
     return HarnessConfig.from_env().execution.require_typed
-
 
 def _workspace_symbol_index(ws: Path) -> dict:
     """AST index of classes/functions/methods across repository .py files."""
@@ -88,7 +86,6 @@ def _workspace_symbol_index(ws: Path) -> dict:
                 funcs.setdefault(node.name, []).append({
                     "path": rel, "node": node, "line": node.lineno})
     return {"classes": classes, "funcs": funcs}
-
 
 def _class_accepts_kwarg(entries: list[dict], kwarg: str) -> bool:
     """Whether a class constructor explicitly accepts ``kwarg=`` (or **kwargs)."""
@@ -1034,13 +1031,12 @@ def _mypy_python() -> str:
         return override
     if sys.version_info[:2] == (3, 12):
         return sys.executable
-    bundled_mypy = MYPY_LIBS / "mypy"
+    fallback = os.environ.get("HARNESS_FALLBACK_PY312", "").strip()
+    cands = [_hp.default_repo_root() / ".venv" / "Scripts" / "python.exe"]
+    if fallback:
+        cands.append(Path(fallback).expanduser())
     if any(bundled_mypy.glob("*.cp312-*.pyd")):
-        for cand in (
-            _hp.default_repo_root() / ".venv" / "Scripts" / "python.exe",
-            Path(os.environ.get("HARNESS_FALLBACK_PY312", "")).expanduser(),
-            Path(r"C:\Users\Clancy\AppData\Local\Programs\Python\Python312\python.exe"),
-        ):
+        for cand in cands:
             if cand.is_file():
                 return str(cand)
     return sys.executable
@@ -1183,7 +1179,7 @@ def _untyped_new_or_changed_defs(old_src: str | None, new_src: str) -> list[str]
 
 
 def _infer_default_literal(ws: Path, task: dict | None, param: str) -> str | None:
-    """Infer a default literal for `param` from visible test call sites."""
+    """Infer a unique literal for `param` from visible-test keyword calls."""
     if not param:
         return None
     paths: list[str] = []
@@ -1196,19 +1192,30 @@ def _infer_default_literal(ws: Path, task: dict | None, param: str) -> str | Non
         rel = t.relative_to(ws).as_posix()
         if rel not in paths:
             paths.append(rel)
-    pat = re.compile(rf"""\b{re.escape(param)}\s*=\s*('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?|True|False)""")
+    found: dict[tuple, str] = {}
     for rel in paths:
         p = _wg.resolve_workspace_path(ws, rel, allow_tests=True, must_exist=True)
         if p is None:
             continue
         try:
-            txt = p.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+            tree = ast.parse(p.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, SyntaxError):
             continue
-        m = pat.search(txt)
-        if m:
-            return m.group(1)
-    return None
+        for call in ast.walk(tree):
+            if not isinstance(call, ast.Call):
+                continue
+            for kw in call.keywords:
+                if kw.arg != param or not isinstance(kw.value, ast.Constant):
+                    continue
+                val = kw.value.value
+                if isinstance(val, bool) or isinstance(val, (int, float)):
+                    literal = repr(val)
+                elif isinstance(val, str):
+                    literal = json.dumps(val)
+                else:
+                    continue
+                found.setdefault((type(val).__name__, repr(val)), literal)
+    return next(iter(found.values())) if len(found) == 1 else None
 
 
 def deterministic_fixers_enabled(task: dict | None) -> bool:
@@ -1458,13 +1465,9 @@ def _closest_import_name(bad: str, valid: set[str]) -> str | None:
             if _symbol_tokens(n) and _symbol_tokens(n)[-1] == suffix)
         if len(matching) == 1:
             return matching[0]
-        # Ambiguous role suffix (e.g. several classes ending in a common role):
-        # prefer a conventional abstract/base declaration when unique.
-        base_markers = {"base", "abstract", "default", "generic"}
-        marked = [n for n in matching
-                  if base_markers & set(_symbol_tokens(n))]
-        if len(marked) == 1:
-            return marked[0]
+        if len(matching) > 1:
+            # Ambiguous role suffix: leave the choice to the model.
+            return None
     scored = sorted(
         ((difflib.SequenceMatcher(None, bad, n).ratio(), n)
          for n in valid if n and not n.startswith("_")),
@@ -1482,37 +1485,37 @@ def _symbol_tokens(name: str) -> list[str]:
     return [p.lower() for p in re.split(r"[^A-Za-z0-9]+", parts) if p]
 
 
+def _canonical_symbol_name(name: str) -> str:
+    """Case/underscore/plural/duplicate-token normalized identifier spelling."""
+    parts = [p for p in re.split(r"[^a-z0-9]+", str(name or "").lower()) if p]
+    out: list[str] = []
+    for part in parts:
+        if part.endswith("ies") and len(part) > 4:
+            part = part[:-3] + "y"
+        elif (part.endswith("s") and not part.endswith("ss")
+              and len(part) > 4):
+            part = part[:-1]
+        if part not in out:
+            out.append(part)
+    return "".join(out)
+
+
 def _symbol_match_score(bad: str, cand: str) -> float:
     """Score how plausibly *cand* is the intended spelling of *bad*."""
     if not bad or not cand or bad == cand:
         return 0.0
+    if _canonical_symbol_name(bad) == _canonical_symbol_name(cand):
+        return 3.0
+    if bad.lower() == cand.lower():
+        return 2.5
     bt = _symbol_tokens(bad)
     ct = _symbol_tokens(cand)
-    if not bt or not ct:
-        return 0.0
-    shared = 0.0
-    for b in bt:
-        if len(b) < 3:
-            continue
-        for c in ct:
-            if len(c) < 3:
-                continue
-            if b == c:
-                shared += 1.0
-            elif (b.startswith(c) or c.startswith(b)) and min(len(b), len(c)) >= 4:
-                shared += 0.6
     seq = difflib.SequenceMatcher(None, bad.lower(), cand.lower()).ratio()
-    if shared <= 0.0 and seq < 0.78:
-        return 0.0
-    lead = bool(bt and ct and bt[0] == ct[0] and len(bt[0]) >= 3)
-    if not lead and seq < 0.78 and shared < 2.0:
-        return 0.0
-    score = shared + seq
-    # Sharing the leading semantic token is a strong signal for renaming drift
-    # such as ALPHA_POLICY -> ALPHA_RETRY or helper_impl -> helper.
-    if lead:
-        score += 1.5
-    return score
+    if bt and ct and set(bt) == set(ct) and seq >= 0.70:
+        return 1.5 + seq
+    if seq >= 0.86:
+        return seq
+    return 0.0
 
 
 def _best_local_symbol_alias(bad: str, candidates: set[str],
@@ -1949,8 +1952,7 @@ def _oracle_source_contract(ws: Path, oracle: dict | None
                 break
         if not ok or len(pairs) < 2:
             continue
-        # Prefer the mapping whose keys correspond to actual workspace modules
-        # (SOURCE_KIND) over relation-id metadata tables (EXPECTED_KIND).
+        # Prefer the mapping whose keys correspond to actual workspace modules.
         score = 0
         for key in pairs:
             if key and any(True for c in ws.glob(f"**/{key}.py")
@@ -2044,12 +2046,10 @@ def fix_undefined_local_references(ws: Path, text: str) -> list[dict]:
     """Rename module-local undefined references to their intended definition.
 
     Model edits often define a module-level symbol and then reference a drifted
-    spelling of it (``ALPHA_RETRY`` defined but ``ALPHA_POLICY`` used, or
-    ``helper`` defined but ``helper_impl`` called).  When preflight
-    reports an undefined global name in the same file and exactly one local
-    module-level symbol is an unambiguous semantic match, rename the references
-    via tokenize and accept only if the file still compiles and the undefined
-    name disappears.
+    spelling of it.  When preflight reports an undefined global name in the
+    same file and exactly one local module-level symbol is a canonical or close
+    spelling match, rename the references via tokenize and accept only if the
+    file still compiles and the undefined name disappears.
     """
     if not text:
         return []

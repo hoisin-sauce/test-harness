@@ -1799,6 +1799,15 @@ def test_fix_undefined_default_constant_infers_literal_from_tests(tmp_path):
     (ws / rel2).write_text("class D:\n    def __init__(self, x=OTHER):\n        pass\n",
                            encoding="utf-8")
     assert ta.fix_undefined_default_constants(ws, [rel2], {}) == []
+    # conflicting keyword literals across call sites -> ambiguous, leave alone
+    (ws / "tests" / "test_b.py").write_text(
+        'def test_y():\n    c = C(schema="v9")\n', encoding="utf-8")
+    rel3 = "whack26/e.py"
+    (ws / rel3).write_text(
+        "class E:\n    def __init__(self, schema: str = DEFAULT_SCHEMA):\n"
+        "        pass\n", encoding="utf-8")
+    task3 = {"phase_tests": ["tests/test_a.py", "tests/test_b.py"]}
+    assert ta.fix_undefined_default_constants(ws, [rel3], task3) == []
 
 
 def test_oracle_failure_source_extracts_failed_relation(tmp_path):

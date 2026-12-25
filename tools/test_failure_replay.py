@@ -21,10 +21,8 @@ def test_failure_replay_corpus_turns_red_gate_green_offline():
     primary = next(r for r in results if r["name"] == "naming_drift_visible_api")
     pre = {(f["name"], f["to"]) for f in primary["preflight_fixes"]}
     assert ("ALPHA_POLICY", "ALPHA_POLICIES") in pre
-    assert ("helper", "helper_policy") in pre
     fixed = {(f["name"], f["action"], f.get("kind"))
              for f in primary["deterministic_fixes"]}
-    assert ("ALPHA_RETRY", "alias", "local_alias") in fixed
     assert ("EVENT_COUNTS", "synth_dict", "stub_dict") in fixed
     # callable contract is synthesized as a function, never aliased to the
     # dict constant whose name shares the same tokens
@@ -65,6 +63,17 @@ def test_failure_replay_hidden_semantics_detects_stub_semantic_gap():
     assert res["hidden_gate_exit"] == 1
     assert res["ok"] is False
     assert res["synthetic_contract_stubs"]
+
+
+def test_failure_replay_opt_out_skips_aggressive_contract_stubs():
+    fx = fr.load_fixture(fr.DEFAULT_CORPUS / "naming_drift_visible_api.json")
+    fx = json.loads(json.dumps(fx))
+    fx["task"]["allow_aggressive_fixers"] = False
+    res = fr.replay_fixture(fx, python=sys.executable)
+    assert res["preflight_ok"] is True
+    assert res["deterministic_fixes"] == []
+    assert res["synthetic_contract_stubs"] == []
+    assert res["final_gate_exit"] != 0
 
 
 def test_failure_replay_journal_checkpoint_integration(tmp_path, monkeypatch):
@@ -131,4 +140,6 @@ def test_failure_replay_workspace_mode_copies_and_preserves_source(tmp_path):
     assert res["ok"] is True and res["final_gate_exit"] == 0
     # replay works on a copy; the original failed workspace is untouched
     assert (src / "pkg" / "engine.py").read_text(encoding="utf-8") == before
-    assert "ALPHA_RETRY = ALPHA_POLICIES" in (out / "pkg" / "engine.py").read_text(encoding="utf-8")
+    fixed_text = (out / "pkg" / "engine.py").read_text(encoding="utf-8")
+    assert "ALPHA_POLICY." not in fixed_text
+    assert "ALPHA_POLICIES.get(source" in fixed_text

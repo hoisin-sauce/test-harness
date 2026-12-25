@@ -1951,6 +1951,7 @@ def test_apply_gate_deterministic_fixes_missing_exports_require_opt_in(
     fixed = ta.apply_gate_deterministic_fixes(
         ws, g, phase=1,
         task={"allow_deterministic_fixers": True,
+              "allow_aggressive_fixers": True,
               "required_files": ["pkg/metrics.py"]})
     assert any(f.get("name") == "FOO" for f in fixed), fixed
     assert "FOO" in metrics.read_text(encoding="utf-8")
@@ -1992,6 +1993,7 @@ def test_executor_oracle_contract_fixers_require_opt_in(
         ws, task = _run_ws(sub)
         if allow:
             task["allow_deterministic_fixers"] = True
+            task["allow_aggressive_fixers"] = True
         before = dict(calls)
         rt = _FakeRuntime(npar=2, save_dir=sub / "slots")
         gate, _ = _value_gate()

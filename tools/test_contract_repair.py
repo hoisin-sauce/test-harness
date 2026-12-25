@@ -172,101 +172,6 @@ def test_fix_counter_recording_wires_retry_loop_lazily(tmp_path):
                 sys.modules.pop(mod, None)
 
 
-def test_fix_sqlite_cache_contract_kwarg_namespace_and_prefix_method(tmp_path):
-    ws = tmp_path / "ws"
-    pkg = ws / "pkg"
-    tests = ws / "tests"
-    pkg.mkdir(parents=True)
-    tests.mkdir()
-    (pkg / "__init__.py").write_text("", encoding="utf-8")
-    store = pkg / "bucket.py"
-    store.write_text(
-        '"""SQLite-backed store."""\n'
-        "from __future__ import annotations\n"
-        "import sqlite3\n\n"
-        "class BucketStore:\n"
-        "    def __init__(self, path):\n"
-        "        self._conn = sqlite3.connect(str(path))\n"
-        "        self._conn.execute(\n"
-        '            "CREATE TABLE IF NOT EXISTS items ("\n'
-        '            "cache_key TEXT PRIMARY KEY, source TEXT, body TEXT)")\n'
-        "        self._conn.commit()\n\n"
-        "    def get(self, key):\n"
-        '        return self._conn.execute(\n'
-        '            "SELECT body FROM items WHERE cache_key = ?", (key,)\n'
-        "        ).fetchone()\n\n"
-        "    def put(self, key, *, source='x', body=''):\n"
-        '        self._conn.execute(\n'
-        '            "INSERT OR REPLACE INTO items (cache_key, source, body) "\n'
-        '            "VALUES (?, ?, ?)", (key, source, body))\n'
-        "        self._conn.commit()\n",
-        encoding="utf-8")
-    (tests / "test_bucket.py").write_text(
-        "from pkg.bucket import BucketStore\n\n"
-        "def test_bucket_api(tmp_path):\n"
-        '    a = BucketStore(tmp_path / "a.db", scope="s1")\n'
-        '    b = BucketStore(tmp_path / "a.db", scope="s2")\n'
-        '    a.put("k", source="alpha", body="one")\n'
-        '    assert a.get("k") == ("one",)\n'
-        '    assert b.get("k") is None\n'
-        '    a.put("k2", source="beta", body="two")\n'
-        '    a.purge("alpha")\n'
-        '    assert a.get("k") is None and a.get("k2") is not None\n'
-        '    a.purge()\n'
-        '    assert a.get("k2") is None\n',
-        encoding="utf-8")
-    pf = {
-        "missing_symbols": [{
-            "symbol": "BucketStore.purge", "kind": "method",
-            "class": "BucketStore", "member": "purge",
-            "evidence": ["spec: Add BucketStore.purge(prefix=None) deletes matching rows."],
-        }],
-        "missing_kwargs": [{
-            "symbol": "BucketStore.scope", "kind": "kwarg",
-            "class": "BucketStore", "kwarg": "scope",
-            "display": "BucketStore(scope=)",
-            "evidence": ["spec: BucketStore takes scope= to isolate rows."],
-        }],
-    }
-    task = {"phase_tests": ["tests/test_bucket.py"]}
-    fixed = cr.fix_sqlite_cache_contract(ws, task=task, preflight_info=pf)
-    assert fixed and fixed[0]["action"] == "sqlite_cache_contract"
-    assert fixed[0]["changes"][0]["kwargs"][0] == {"kwarg": "scope", "default": "s1"}
-    assert fixed[0]["changes"][0]["methods"] == ["purge"]
-    text = store.read_text(encoding="utf-8")
-    assert 'scope: str = "s1"' in text
-    assert "self.scope = scope" in text
-    assert 'key = f"{self.scope}:{key}"' in text
-    assert "def purge(self, prefix=None):" in text
-    assert "WHERE source LIKE ?" in text
-    compile(text, "bucket.py", "exec")
-    assert cr.fix_sqlite_cache_contract(ws, task=task, preflight_info=pf) == []
-    sys.path.insert(0, str(ws))
-    try:
-        for mod in list(sys.modules):
-            if mod == "pkg" or mod.startswith("pkg."):
-                sys.modules.pop(mod, None)
-        import importlib
-        mod = importlib.import_module("pkg.bucket")
-        db = tmp_path / "db.sqlite"
-        a = mod.BucketStore(db, scope="s1")
-        b = mod.BucketStore(db, scope="s2")
-        a.put("k", source="alpha", body="one")
-        a.put("k2", source="beta", body="two")
-        assert a.get("k") == ("one",)
-        assert b.get("k") is None
-        assert a.purge("alpha") == 1
-        assert a.get("k") is None and a.get("k2") is not None
-        assert a.purge("alpha") == 0
-        a.purge()
-        assert a.get("k2") is None
-    finally:
-        sys.path.remove(str(ws))
-        for mod in list(sys.modules):
-            if mod == "pkg" or mod.startswith("pkg."):
-                sys.modules.pop(mod, None)
-
-
 def test_fix_reused_cursor_fetch_materialises_rows_once(tmp_path):
     ws = tmp_path / "ws"
     pkg = ws / "pkg"
@@ -310,24 +215,20 @@ def test_fix_reused_cursor_fetch_materialises_rows_once(tmp_path):
                 sys.modules.pop(mod, None)
 
 
-def test_fix_self_attr_and_row_key_typos_scoped_to_failure_file(tmp_path):
+def test_fix_self_attr_typos_scoped_to_failure_file_without_row_key_rewrites(tmp_path):
     ws = tmp_path / "ws"
     pkg = ws / "pkg"
     pkg.mkdir(parents=True)
     (pkg / "__init__.py").write_text("", encoding="utf-8")
     touched = pkg / "touched.py"
     touched.write_text(
-        '"""SQLite helper."""\n'
-        "DDL = '''CREATE TABLE items (id INTEGER PRIMARY KEY, "
-        "ttl_seconds INTEGER, body TEXT);'''\n\n\n"
         "class Thing:\n"
-        "    def __init__(self, value, now):\n"
+        "    def __init__(self, value):\n"
         "        self.value = value\n"
-        "        self.now = _utc_now\n"
         "        self.count = 0\n\n"
         "    def read(self, row):\n"
-        "        self._count += 1\n"
-        '        return self._value, row["ttl"]\n',
+        "        self.counnt += 1\n"
+        "        return self.valu, row['ttl']\n",
         encoding="utf-8")
     other = pkg / "other.py"
     other.write_text(
@@ -337,17 +238,16 @@ def test_fix_self_attr_and_row_key_typos_scoped_to_failure_file(tmp_path):
         encoding="utf-8")
     other_before = other.read_text(encoding="utf-8")
     fixed = cr.fix_self_attribute_and_row_key_typos(
-        ws, "pkg/touched.py:11: AttributeError: no attribute")
+        ws, "pkg/touched.py:8: AttributeError: no attribute")
     assert fixed and [f["path"] for f in fixed] == ["pkg/touched.py"]
     text = touched.read_text(encoding="utf-8")
-    assert "self.now = now" in text
     assert "self.count += 1" in text
-    assert "return self.value, row[\"ttl_seconds\"]" in text
-    assert "_count" not in text and "_value" not in text
+    assert "return self.value, row['ttl']" in text
+    assert "row['ttl_seconds']" not in text
     compile(text, "touched.py", "exec")
     assert other.read_text(encoding="utf-8") == other_before
     assert cr.fix_self_attribute_and_row_key_typos(
-        ws, "pkg/touched.py:11: AttributeError: no attribute") == []
+        ws, "pkg/touched.py:8: AttributeError: no attribute") == []
     # no referenced file in evidence => no broad workspace rewrite
     assert cr.fix_self_attribute_and_row_key_typos(ws, "") == []
     assert cr.fix_reused_cursor_fetch(ws, "") == []
@@ -366,13 +266,13 @@ def test_fix_self_attribute_typo_matches_closest_link_attribute(tmp_path):
         "        self._inlinks = {}\n"
         "    def prune(self, note_id):\n"
         "        if note_id in self._inlinks:\n"
-        "            del self._incoming[note_id]\n",
+        "            del self._inlink[note_id]\n",
         encoding="utf-8")
     fixed = cr.fix_self_attribute_and_row_key_typos(
         ws, "pkg/store.py:6: AttributeError: no attribute")
     assert fixed and fixed[0]["action"] == "fix_self_attr_row_typos"
     text = modp.read_text(encoding="utf-8")
-    assert "self._incoming" not in text
+    assert "self._inlink]" not in text and "self._inlink[" not in text
     assert "del self._inlinks[note_id]" in text
     compile(text, "store.py", "exec")
     assert cr.fix_self_attribute_and_row_key_typos(
@@ -622,7 +522,7 @@ def test_fix_annotated_object_attribute_typo(tmp_path):
                 sys.modules.pop(mod, None)
 
 
-def test_fix_function_local_undefined_references_uses_message_and_membership(
+def test_fix_function_local_undefined_references_uses_structural_context(
         tmp_path):
     import sys
     ws = tmp_path / "ws"
@@ -652,9 +552,11 @@ def test_fix_function_local_undefined_references_uses_message_and_membership(
     fixed = cr.fix_function_local_undefined_references(ws, evidence)
     assert fixed and fixed[0]["action"] == "fix_function_local_undefined_references"
     mapping = {c["name"]: c["to"] for c in fixed[0]["changes"]}
-    assert mapping == {"name": "item_id", "raw": "normalized"}
+    assert mapping == {"raw": "normalized"}
+    # Message wording alone must not invent a mapping for an unrelated name.
+    assert "name" not in mapping
     text = modp.read_text(encoding="utf-8")
-    assert "{item_id}" in text and "if normalized in item.labels:" in text
+    assert "if normalized in item.labels:" in text
     compile(text, "labels.py", "exec")
     assert cr.fix_function_local_undefined_references(ws, evidence) == []
     assert cr.fix_function_local_undefined_references(ws, "") == []
@@ -1140,7 +1042,7 @@ def test_fix_index_helper_record_sync_updates_records(tmp_path):
                 sys.modules.pop(mod, None)
 
 
-def test_fix_unknown_self_mapping_attribute_uses_frequency(tmp_path):
+def test_fix_unknown_self_mapping_attribute_requires_close_spelling(tmp_path):
     ws = tmp_path / "ws"
     pkg = ws / "pkg"
     pkg.mkdir(parents=True)
@@ -1158,20 +1060,26 @@ def test_fix_unknown_self_mapping_attribute_uses_frequency(tmp_path):
         "    def __len__(self):\n"
         "        return len(self._notes)\n"
         "    def delete(self, key):\n"
-        "        if key not in self._store:\n"
+        "        if key not in self._note:\n"
         "            return False\n"
-        "        del self._store[key]\n"
+        "        del self._note[key]\n"
         "        return True\n",
         encoding="utf-8")
-    ev = "pkg/store.py:11: AttributeError: 'Store' object has no attribute '_store'"
+    ev = "pkg/store.py:12: AttributeError: 'Store' object has no attribute '_note'"
     fixed = cr.fix_unknown_self_mapping_attribute(
         ws, ev, ["pkg/store.py"])
-    assert fixed and fixed[0]["from"] == "_store" and fixed[0]["to"] == "_notes"
+    assert fixed and fixed[0]["from"] == "_note" and fixed[0]["to"] == "_notes"
     text = modp.read_text(encoding="utf-8")
-    assert "self._notes[key]" in text and "self._store" not in text
+    assert "self._notes[key]" in text
+    assert "self._note[" not in text and "self._note:" not in text
     compile(text, "store.py", "exec")
     assert cr.fix_unknown_self_mapping_attribute(
         ws, ev, ["pkg/store.py"]) == []
+    # Frequency alone must never map an unrelated private attribute.
+    ev_bad = "pkg/store.py:12: AttributeError: 'Store' object has no attribute '_store'"
+    assert cr.fix_unknown_self_mapping_attribute(
+        ws, ev_bad, ["pkg/store.py"]) == []
+    assert "self._store" not in text
 
 
 def test_fix_nonpositive_id_validation_adds_guard(tmp_path):
@@ -1387,89 +1295,6 @@ def test_fix_counter_recording_generalizes_provider_and_delay_names(tmp_path):
     assert cr.fix_counter_recording(ws, "expected 2 telemetry metrics") == []
 
 
-def test_fix_sqlite_cache_contract_infers_column_from_table_constraints(tmp_path):
-    import sys
-    ws = tmp_path / "ws"
-    pkg = ws / "pkg"
-    tests = ws / "tests"
-    pkg.mkdir(parents=True)
-    tests.mkdir()
-    (pkg / "__init__.py").write_text("", encoding="utf-8")
-    store = pkg / "archive.py"
-    store.write_text(
-        '"""SQLite-backed archive."""\n'
-        "from __future__ import annotations\n"
-        "import sqlite3\n\n"
-        "class ArchiveStore:\n"
-        "    def __init__(self, path):\n"
-        "        self._conn = sqlite3.connect(str(path))\n"
-        "        self._conn.execute(\n"
-        '            "CREATE TABLE IF NOT EXISTS records ("\n'
-        '            "slot TEXT, category TEXT, payload TEXT, PRIMARY KEY (slot))")\n'
-        "        self._conn.commit()\n\n"
-        "    def get(self, key):\n"
-        "        return self._conn.execute(\n"
-        '            "SELECT payload FROM records WHERE slot = ?", (key,)\n'
-        "        ).fetchone()\n\n"
-        "    def put(self, key, *, category='x', payload=''):\n"
-        "        self._conn.execute(\n"
-        '            "INSERT OR REPLACE INTO records (slot, category, payload) "\n'
-        '            "VALUES (?, ?, ?)", (key, category, payload))\n'
-        "        self._conn.commit()\n",
-        encoding="utf-8")
-    (tests / "test_archive.py").write_text(
-        "from pkg.archive import ArchiveStore\n\n"
-        "def test_archive_api(tmp_path):\n"
-        '    a = ArchiveStore(tmp_path / "a.db", namespace="s1")\n'
-        '    a.put("k", category="alpha", payload="one")\n'
-        '    assert a.get("k") == ("one",)\n'
-        '    a.evict("alpha")\n'
-        '    assert a.get("k") is None\n',
-        encoding="utf-8")
-    pf = {
-        "missing_symbols": [{
-            "symbol": "ArchiveStore.evict", "kind": "method",
-            "class": "ArchiveStore", "member": "evict",
-            "evidence": ["spec: Add ArchiveStore.evict(prefix=None) deletes matching rows."],
-        }],
-        "missing_kwargs": [{
-            "symbol": "ArchiveStore.namespace", "kind": "kwarg",
-            "class": "ArchiveStore", "kwarg": "namespace",
-            "display": "ArchiveStore(namespace=)",
-            "evidence": ["spec: ArchiveStore takes namespace= to isolate rows."],
-        }],
-    }
-    task = {"phase_tests": ["tests/test_archive.py"]}
-    fixed = cr.fix_sqlite_cache_contract(ws, task=task, preflight_info=pf)
-    assert fixed and fixed[0]["action"] == "sqlite_cache_contract"
-    text = store.read_text(encoding="utf-8")
-    assert "WHERE category LIKE ?" in text
-    assert "cache_key" not in text
-    assert 'namespace: str = "s1"' in text
-    compile(text, "archive.py", "exec")
-    sys.path.insert(0, str(ws))
-    try:
-        for mod in list(sys.modules):
-            if mod == "pkg" or mod.startswith("pkg."):
-                sys.modules.pop(mod, None)
-        import importlib
-        mod = importlib.import_module("pkg.archive")
-        db = tmp_path / "archive.db"
-        st = mod.ArchiveStore(db, namespace="s1")
-        st.put("k", category="alpha", payload="one")
-        assert st.get("k") == ("one",)
-        assert st.evict("alpha") == 1
-        assert st.get("k") is None
-        st.put("k2", category="beta", payload="two")
-        st.evict()
-        assert st.get("k2") is None
-    finally:
-        sys.path.remove(str(ws))
-        for mod in list(sys.modules):
-            if mod == "pkg" or mod.startswith("pkg."):
-                sys.modules.pop(mod, None)
-
-
 def test_fix_index_helper_record_sync_derives_tuple_field(tmp_path):
     import sys
     ws = tmp_path / "ws"
@@ -1540,13 +1365,29 @@ def test_fix_index_helper_record_sync_derives_tuple_field(tmp_path):
                 sys.modules.pop(mod, None)
 
 
+def test_aggressive_fixers_require_explicit_opt_in(monkeypatch):
+    assert cr.aggressive_fixers_enabled({}) is False
+    assert cr.aggressive_fixers_enabled(
+        {"allow_deterministic_fixers": True}) is False
+    assert cr.aggressive_fixers_enabled(
+        {"allow_aggressive_fixers": True}) is True
+    monkeypatch.setenv("HARNESS_AGGRESSIVE_FIXERS", "1")
+    assert cr.aggressive_fixers_enabled({}) is True
+    monkeypatch.delenv("HARNESS_AGGRESSIVE_FIXERS", raising=False)
+    assert cr.aggressive_fixers_enabled({}) is False
+
+
 def test_gate_fixers_require_opt_in_for_broad_contract_fixers():
     assert "gate_fixers" in cr.__all__
     default_ids = {s.id for s in cr.gate_fixers()}
     opt_in_ids = {s.id for s in cr.gate_fixers(opt_in=True)}
     broad = {"fix_visible_contract", "fix_counter_recording",
-             "fix_sqlite_cache_contract", "fix_nonpositive_id_validation",
-             "fix_self_attribute_and_row_key_typos"}
+             "fix_nonpositive_id_validation",
+             "fix_self_attribute_and_row_key_typos",
+             "fix_object_container_delegation",
+             "fix_index_helper_record_sync",
+             "fix_prefix_rewrite_uses_old_prefix",
+             "fix_prefix_rewrite_missing_separator"}
     assert default_ids.isdisjoint(broad)
     assert broad <= opt_in_ids
     assert all(s.metadata.get("gate_scope") == "opt_in"

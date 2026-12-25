@@ -1063,26 +1063,11 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
             preflight_info = ast_contract_preflight(
                 ws, task, ph, applied=applied, before_sources=before_edit_src)
             preflight_errors = list(preflight_info.get("errors") or [])
-    if fixers_ok and preflight_errors and any("AST contract:" in str(e)
-                                              for e in preflight_errors):
-        _cache_contract_fixes = _contract.fix_sqlite_cache_contract(
-            ws, task=task, preflight_info=preflight_info) or []
-        if _cache_contract_fixes:
-            local_harness_authored.extend(
-                fix_provenance(f, phase=ph.get("id"))
-                for f in _cache_contract_fixes)
-            _events.emit("deterministic_fix", phase=ph.get("id"),
-                         fixes=_cache_contract_fixes)
-            _agent_log.log_action(
-                "executor", f"Phase {ph.get('id')} deterministic contract member fix",
-                text=json.dumps(_cache_contract_fixes, default=str),
-                phase=ph.get("id"))
-            preflight_info = ast_contract_preflight(
-                ws, task, ph, applied=applied,
-                before_sources=before_edit_src)
-            preflight_errors = list(preflight_info.get("errors") or [])
     if applied and fixers_ok:
-        for _fx in _contract.phase_applied_fixers():
+        _phase_fx = (_contract.phase_applied_fixers(aggressive=True)
+                     if _contract.aggressive_fixers_enabled(task)
+                     else _contract.phase_applied_fixers())
+        for _fx in _phase_fx:
             _fx_fixes = _fx.fn(ws, applied) or []
             if not _fx_fixes:
                 continue
@@ -1615,7 +1600,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
             _ov_text = (json.dumps(oracle_verdict, default=str)
                         + oracle_relation_api_hint(ws, oracle, oracle_verdict))
             fixed_imp2 = list(fix_missing_local_imports(ws, _ov_text) or [])
-            if fixers_ok:
+            if fixers_ok and _contract.aggressive_fixers_enabled(task):
                 fixed_contract = _contract.fix_visible_contract(
                     ws, _ov_text, task=task) or []
                 fixed_counter = _contract.fix_counter_recording(
@@ -2895,28 +2880,11 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                             local_harness_authored.append({
                                 "kind": "helper", "path": h.get("path"),
                                 "detail": f"{h.get('class')}.{h.get('method')}"})
-                if fixers_ok and preflight_errors and any(
-                        "AST contract:" in str(e) for e in preflight_errors):
-                    _cm2 = _contract.fix_sqlite_cache_contract(
-                        ws, task=task, preflight_info=pf_rep) or []
-                    if _cm2:
-                        attempt_record["sqlite_cache_contract_fixes"] = _cm2
-                        local_harness_authored.extend(
-                            fix_provenance(f, phase=ph.get("id"))
-                            for f in _cm2)
-                        _events.emit("deterministic_fix",
-                                     phase=ph.get("id"), fixes=_cm2)
-                        _agent_log.log_action(
-                            "executor",
-                            f"Phase {ph.get('id')} deterministic contract member fix",
-                            text=json.dumps(_cm2, default=str),
-                            phase=ph.get("id"))
-                        pf_rep = ast_contract_preflight(
-                            ws, task, ph, applied=a3,
-                            before_sources=before_edit_src)
-                        preflight_errors = list(pf_rep.get("errors") or [])
                 if a3 and fixers_ok:
-                    for _fx in _contract.phase_applied_fixers():
+                    _phase_fx = (_contract.phase_applied_fixers(aggressive=True)
+                                 if _contract.aggressive_fixers_enabled(task)
+                                 else _contract.phase_applied_fixers())
+                    for _fx in _phase_fx:
                         _fx_fixes = _fx.fn(ws, a3) or []
                         if not _fx_fixes:
                             continue
@@ -3017,7 +2985,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                                         + oracle_relation_api_hint(
                                             ws, oracle, oracle_verdict))
                         _contract_fix_r = []
-                        if fixers_ok:
+                        if fixers_ok and _contract.aggressive_fixers_enabled(task):
                             _contract_fix_r = (
                                 list(_contract.fix_visible_contract(
                                     ws, _wiring_ev_r, task=task,

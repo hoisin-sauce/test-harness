@@ -34,6 +34,7 @@ def test_config_defaults_and_dynamic_root(monkeypatch):
     assert cfg.execution.repair_prefetch == "fork"
     assert cfg.execution.self_review is False
     assert cfg.execution.typecheck == "fast"
+    assert cfg.execution.deterministic_fixers is False
     assert cfg.execution.deadline_ts is None
 
 
@@ -128,11 +129,11 @@ def test_contract_repair_package_registry_and_legacy_api():
     from contract_repair import registry
 
     names = set(cr.fixer_names())
-    assert len(cr.FIXERS) == 20
-    assert len(names) == 20
+    assert len(cr.FIXERS) == 19
+    assert len(names) == 19
     assert {
         "fix_visible_contract", "fix_counter_recording",
-        "fix_reused_cursor_fetch", "fix_sqlite_cache_contract",
+        "fix_reused_cursor_fetch",
         "fix_self_attribute_and_row_key_typos",
         "fix_unknown_self_mapping_attribute",
         "fix_annotated_object_attribute_typos",
@@ -150,6 +151,7 @@ def test_contract_repair_package_registry_and_legacy_api():
         "fix_prefix_rewrite_uses_old_prefix",
         "fix_prefix_rewrite_missing_separator",
     } <= names
+    assert "fix_sqlite_cache_contract" not in names
     for spec in cr.iter_fixers():
         assert isinstance(spec, registry.FixerSpec)
         assert callable(spec.fn)
@@ -165,18 +167,21 @@ def test_contract_repair_package_registry_and_legacy_api():
         "fix_container_membership_branch_key",
         "fix_identity_comprehension_flattening",
         "fix_return_accumulator_typo",
-        "fix_object_container_delegation",
-        "fix_nonpositive_id_validation",
-        "fix_index_helper_record_sync",
-        "fix_loop_guard_iterable_bug",
         "fix_method_keyword_argument_names",
-        "fix_prefix_rewrite_missing_separator",
-        "fix_prefix_rewrite_uses_old_prefix",
         "fix_missing_method_call_names",
         "fix_annotated_object_attribute_typos",
     ]
     assert all(s.metadata.get("attempt_key") and s.metadata.get("log_label")
                for s in applied)
+    aggressive = cr.phase_applied_fixers(aggressive=True)
+    assert {s.id for s in aggressive} - {s.id for s in applied} == {
+        "fix_object_container_delegation",
+        "fix_nonpositive_id_validation",
+        "fix_index_helper_record_sync",
+        "fix_loop_guard_iterable_bug",
+        "fix_prefix_rewrite_missing_separator",
+        "fix_prefix_rewrite_uses_old_prefix",
+    }
     assert cr.run_named_fixers(ROOT, ["missing_fixer"], context={}) == []
 
 
@@ -386,7 +391,7 @@ def test_import_name_and_oracle_contract_generalized_matching(tmp_path):
     assert analysis._closest_import_name(
         "send_message", {"send_payload", "read_value"}) == "send_payload"
     assert analysis._closest_import_name(
-        "RoadVehicle", {"BaseVehicle", "CachedVehicle"}) == "BaseVehicle"
+        "RoadVehicle", {"BaseVehicle", "CachedVehicle"}) is None
     assert analysis._closest_import_name(
         "LookupFault", {"ResourceFault"}) == "ResourceFault"
     assert analysis._closest_import_name(

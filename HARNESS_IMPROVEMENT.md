@@ -141,14 +141,18 @@ rule set.
   phase-applied fixers respect `deterministic_fixers_enabled`; local-import and
   undefined-reference fixers skip locally bound/attribute/keyword names.
   Broad contract/gate fixers (`fix_visible_contract`, `fix_counter_recording`,
-  `fix_sqlite_cache_contract`, `fix_missing_module_exports`, SQLite member
-  synthesis, and other `gate_scope="opt_in"` registry entries) require explicit
-  task/env opt-in through `contract_repair.gate_fixers(opt_in=True)`; safe
-  evidence-local repairs (`duplicate_top_assignments`, bad-import-name,
-  missing-local-import, undefined-local-reference) remain default. Executor
-  oracle repair paths gate their broad contract/export fixes behind
-  `fixers_ok` while keeping safe import/undefined fixes; offline
-  `failure_replay` explicitly enables deterministic fixers for its replay task.
+  `fix_missing_module_exports`, and other `gate_scope="opt_in"` registry
+  entries plus fixture-shaped phase fixers) require explicit aggressive opt-in
+  (`task["allow_aggressive_fixers"]` or `HARNESS_AGGRESSIVE_FIXERS=1`) beyond
+  the base deterministic-fixer flag through
+  `contract_repair.aggressive_fixers_enabled(task)`; safe evidence-local
+  repairs (`duplicate_top_assignments`, bad-import-name, missing-local-import,
+  undefined-local-reference) remain default. The SQLite cache-contract
+  synthesizer was removed entirely rather than gated. Executor oracle repair
+  paths gate their broad contract/export fixes behind aggressive opt-in while
+  keeping safe import/undefined fixes; offline `failure_replay` explicitly
+  enables deterministic + aggressive fixers by default for its replay task and
+  honors fixture opt-out (`allow_aggressive_fixers: false`).
   `required_symbol_inventory` scopes unphased spec lines by phase-goal/file
   evidence so later-phase requirements are deferred.
 - **Repair loop honesty:** wrong-file symbol edits are classified as

@@ -73,7 +73,8 @@ EXPLICIT_SCENARIO_TOKENS = [
 _GENERIC_NAMES = {
     "main", "run", "setup", "teardown", "fixture", "Path", "Store", "Note",
     "Account", "Budget", "Category", "Transaction", "Error", "Exception",
-    "ValueError", "TypeError", "None", "True", "False",
+    "ValueError", "TypeError", "None", "True", "False", "Policy",
+    "unrelated",
 }
 
 
@@ -190,6 +191,31 @@ def _scenario_tokens() -> set[str]:
                                 and nm not in _GENERIC_NAMES
                                 and not nm.startswith("_")):
                             tokens.add(nm)
+    fixture_dir = TOOLS / "failure_fixtures"
+    if fixture_dir.is_dir():
+        for fp in sorted(fixture_dir.glob("*.json")):
+            try:
+                fx = json.loads(fp.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, ValueError):
+                continue
+            for rel, content in (fx.get("files") or {}).items():
+                if not str(rel).endswith(".py"):
+                    continue
+                text = str(content)
+                try:
+                    ft = ast.parse(text)
+                except SyntaxError:
+                    continue
+                for node in ast.walk(ft):
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                         ast.ClassDef)):
+                        nm = node.name
+                        if (len(nm) >= 5 and nm not in _GENERIC_NAMES
+                                and not nm.startswith("_")):
+                            tokens.add(nm)
+                for nm in re.findall(r"\b[A-Z][A-Z0-9_]{4,}\b", text):
+                    if nm not in _GENERIC_NAMES:
+                        tokens.add(nm)
     return {t for t in tokens if len(t) >= 3}
 
 

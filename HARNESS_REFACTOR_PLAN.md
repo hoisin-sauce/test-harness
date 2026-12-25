@@ -862,7 +862,14 @@ Verification (2026-12-25, code commit `33dd6e2` before doc-only update):
   - find0 policy split: policy-disabled rejections never consume the find0
     limit or abort; real anchor misses beyond the limit keep attempts alive and
     keep symbol/whole-file/line-range guidance (including stalled repairs);
-  - safe undefined-name/import repairs run before fatal preflight rollback,
-    repair rollback supports targeted per-file restore with re-gating, applied
-    paths are recomputed from existing files after rollback, and repeated
-    edit-validation failures constrain repair batches to two edits.
+  - fixture-shaped/broad fixers are aggressive opt-in and absent from the
+    default phase-applied chain; SQLite cache-contract synthesis removed;
+  - `_closest_import_name` / `_symbol_match_score` use canonical spelling and
+    bounded similarity without role-word or leading-token bonuses;
+    `fix_unknown_self_mapping_attribute` is class-scoped and spelling-driven;
+    self-attribute repair no longer rewrites constructor args/SQL row keys;
+    function-local undefined repair no longer guesses from exception wording;
+  - `_infer_default_literal` reads AST keyword calls and requires one unique
+    literal; mypy interpreter fallback no longer hardcodes a user path;
+  - config/env defaults for deterministic fixers agree (off by default), and
+    purity tokens include failure-fixture symbols.

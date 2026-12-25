@@ -7,11 +7,21 @@ can bind a shared repair context.
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from . import api_contracts, containers, names, patterns, retry, storage
+
+
+def aggressive_fixers_enabled(task: dict | None = None) -> bool:
+    """Fixture-shaped/broad fixers require explicit aggressive opt-in."""
+    task = task or {}
+    if task.get("allow_aggressive_fixers"):
+        return True
+    raw = os.environ.get("HARNESS_AGGRESSIVE_FIXERS", "").strip().lower()
+    return raw in ("1", "true", "yes", "on")
 
 
 @dataclass(frozen=True)
@@ -35,27 +45,24 @@ FIXERS: tuple[FixerSpec, ...] = (
     _spec(api_contracts.fix_visible_contract, "api",
           ("fix_text", "task", "on_before_write"),
           "Repair registry/module wiring from visible declarative contract.",
-          fixer_id="fix_visible_contract", gate_scope="opt_in"),
+          fixer_id="fix_visible_contract", gate_scope="opt_in",
+          risk="aggressive"),
     _spec(retry.fix_counter_recording, "retry",
           ("evidence_text", "on_before_write"),
           "Wire sibling counter recorder calls into retry loops.",
-          gate_scope="opt_in"),
+          gate_scope="opt_in", risk="aggressive"),
     _spec(storage.fix_reused_cursor_fetch, "storage",
           ("text", "on_before_write"),
-          "Materialise repeated sqlite cursor fetchall() results.",
-          gate_scope="opt_in"),
-    _spec(storage.fix_sqlite_cache_contract, "storage",
-          ("task", "preflight_info", "on_before_write"),
-          "Synthesize missing sqlite cache contract members.",
-          gate_scope="opt_in"),
+          "Materialise repeated cursor fetchall() results.",
+          gate_scope="opt_in", risk="aggressive"),
     _spec(names.fix_self_attribute_and_row_key_typos, "names",
           ("text", "on_before_write"),
-          "Repair drifted self attributes, ignored ctor params and row keys.",
-          gate_scope="opt_in"),
+          "Repair drifted self attributes and constructor assignments.",
+          gate_scope="opt_in", risk="aggressive"),
     _spec(names.fix_unknown_self_mapping_attribute, "names",
           ("evidence_text", "paths", "on_before_write"),
           "Repair unknown self mapping attribute from AttributeError evidence.",
-          gate_scope="opt_in"),
+          gate_scope="opt_in", risk="aggressive"),
     _spec(names.fix_annotated_object_attribute_typos, "names",
           ("paths", "on_before_write"),
           "Repair variable attribute typos using class annotations.",
@@ -88,7 +95,8 @@ FIXERS: tuple[FixerSpec, ...] = (
           ("paths", "on_before_write"),
           "Delegate mapping operations to a private dict field.",
           phase_scope="applied", attempt_key="container_delegation_fixes",
-          log_label="deterministic container delegation fix"),
+          log_label="deterministic container delegation fix",
+          gate_scope="opt_in", risk="aggressive"),
     _spec(containers.fix_return_accumulator_typo, "containers",
           ("paths", "on_before_write"),
           "Return accumulated list instead of input parameter.",
@@ -103,27 +111,32 @@ FIXERS: tuple[FixerSpec, ...] = (
           ("paths", "on_before_write"),
           "Fix loop guard checking whole iterable instead of element.",
           phase_scope="applied", attempt_key="loop_guard_fixes",
-          log_label="deterministic loop guard fix"),
+          log_label="deterministic loop guard fix",
+          gate_scope="opt_in", risk="aggressive"),
     _spec(containers.fix_index_helper_record_sync, "containers",
           ("paths", "on_before_write"),
           "Synchronize canonical records when helper updates secondary index.",
           phase_scope="applied", attempt_key="index_sync_fixes",
-          log_label="deterministic index sync fix"),
+          log_label="deterministic index sync fix",
+          gate_scope="opt_in", risk="aggressive"),
     _spec(patterns.fix_nonpositive_id_validation, "patterns",
           ("paths", "on_before_write"),
-          "Add id <= 0 guard to integer ID validation.",
+          "Add positivity guard to integer ID validation.",
           phase_scope="applied", attempt_key="id_validation_fixes",
-          log_label="deterministic id validation fix", gate_scope="opt_in"),
+          log_label="deterministic id validation fix",
+          gate_scope="opt_in", risk="aggressive"),
     _spec(patterns.fix_prefix_rewrite_uses_old_prefix, "patterns",
           ("paths", "on_before_write"),
           "Fix prefix rewrite using old prefix instead of new.",
           phase_scope="applied", attempt_key="prefix_variable_fixes",
-          log_label="deterministic prefix variable fix"),
+          log_label="deterministic prefix variable fix",
+          gate_scope="opt_in", risk="aggressive"),
     _spec(patterns.fix_prefix_rewrite_missing_separator, "patterns",
           ("paths", "on_before_write"),
           "Restore separator dropped in prefix rewrite.",
           phase_scope="applied", attempt_key="prefix_separator_fixes",
-          log_label="deterministic prefix separator fix"),
+          log_label="deterministic prefix separator fix",
+          gate_scope="opt_in", risk="aggressive"),
 )
 
 # Ordering used by phase preflight after model edits; declared in one place so
@@ -145,11 +158,22 @@ _PHASE_APPLIED_FIXER_IDS = (
 )
 
 
-def phase_applied_fixers() -> tuple[FixerSpec, ...]:
-    """Fixers that run over the applied path list in phase preflight order."""
+def phase_applied_fixers(*, aggressive: bool = False) -> tuple[FixerSpec, ...]:
+    """Fixers that run over the applied path list in phase preflight order.
+
+    Fixture-shaped/broad fixers are included only when aggressive opt-in is
+    explicitly enabled.
+    """
     by_id = {s.id: s for s in FIXERS}
-    return tuple(by_id[name] for name in _PHASE_APPLIED_FIXER_IDS
-                 if name in by_id)
+    out = []
+    for name in _PHASE_APPLIED_FIXER_IDS:
+        spec = by_id.get(name)
+        if spec is None:
+            continue
+        if not aggressive and spec.metadata.get("risk") == "aggressive":
+            continue
+        out.append(spec)
+    return tuple(out)
 
 
 def gate_fixers(*, opt_in: bool = False) -> tuple[FixerSpec, ...]:

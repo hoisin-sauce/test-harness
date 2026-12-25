@@ -393,8 +393,9 @@ def test_fix_bad_import_names_renames_and_drops_unused(tmp_path):
     wiki_txt = wiki.read_text(encoding="utf-8")
     assert "from .registry import register_source\n" in web_txt
     assert "register_adapter" not in web_txt
-    assert "class WikipediaAdapter(BaseHttpAdapter):" in wiki_txt
-    assert "ResearchAdapter" not in wiki_txt
+    # Ambiguous role-matching bases must not be guessed by name convention.
+    assert "class WikipediaAdapter(ResearchAdapter):" in wiki_txt
+    assert "class WikipediaAdapter(BaseHttpAdapter):" not in wiki_txt
     assert "ResearchError" not in wiki_txt and "raise_if_exists" not in wiki_txt
     assert "    FetchResult,\n    ResearchRecord,\n" in wiki_txt
     assert "cached_status_is_success" in wiki_txt

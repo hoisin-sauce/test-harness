@@ -53,8 +53,8 @@ If you need repository source first, reply with ONE JSON tool request: {"read":[
 EXECUTOR_SYS = """You are the EXECUTOR with the full repository context.
 The user message states the PHASE and then either SURVEY or DIRECTIVES.
 - The context below includes the task's visible tests (files under tests/). They are the
-  acceptance contract: every edit must make them pass, including the exact column and
-  method names they assert on. Re-read the test that covers the phase before editing.
+  acceptance contract: every edit must make them pass, including the exact public names
+  and signatures they assert on. Re-read the test that covers the phase before editing.
 - The context at the top is a SNAPSHOT from the start of the phase. Any block labelled
   "CURRENT <file> ... (authoritative; use this text for find)" appears after the
   instructions and supersedes the snapshot: copy "find" anchors ONLY from that CURRENT
@@ -84,14 +84,14 @@ The user message states the PHASE and then either SURVEY or DIRECTIVES.
 - The API INDEX lists every signature in the packed files. An entry marked DUPLICATE
   means several defs share a name and only the last one runs: replace the old one
   instead of adding another.
-- When a schema or data format changes, update its definition, documentation and
-  every producer/consumer of that format in the same response; a partial schema
-  edit fails every test.
+- When a public data structure or format changes, update its definition,
+  documentation and every caller/producer/consumer of that format in the same response;
+  a partial data-format edit fails every test.
 - SURVEY: reply with ONE JSON object {"unknowns":[up to 3 short questions not answerable from the context]}.
 - DIRECTIVES: never return unknowns (SURVEY is over). Apply the directives and reply with ONE JSON object
   {"edits":[{"path":"<real repo path>","symbol":"<Class>.<method>","replace":"<real full replacement code, correctly indented>"}],"notes":"..."}
   If you still need source, reply with a read/grep/docs/find_symbol/read_range tool request instead.
-  Prefer existing service/repository methods and helpers (see EXISTING API hints in repair prompts) over duplicated logic or bypassing established abstractions.
+  Prefer existing helper methods and public functions shown in EXISTING API hints over duplicated logic or bypassing established abstractions.
   PREFERRED: replace a whole function/class by "symbol" (qualified as Class.method) and "replace",
   or by {"path": "<real repo path>", "line_start": 10, "line_end": 20, "replace": "<real new lines>"}.
   To ADD a new method that does not exist yet use
@@ -124,7 +124,7 @@ if reported, re-read CURRENT and issue a fresh edit. If you realize a previous e
 source (for example a broken import or undefined helper), reply with ONE revert directive instead
 of piling on workarounds: {"revert":"last_good"}, {"revert":"phase_start"},
 {"revert":"last_edit"}, {"undo_last":true}, or {"revert":{"to":"last_good","path":"relative/path.py"}}.
-Prefer existing service/repository methods and helpers shown in EXISTING API hints over duplicated logic or bypassing established abstractions. No prose, no markdown."""
+Prefer existing helper methods and public functions shown in EXISTING API hints over duplicated logic or bypassing established abstractions. No prose, no markdown."""
 
 
 EXECUTOR_REPAIR_SYS = EXECUTOR_SYS

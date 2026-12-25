@@ -185,13 +185,9 @@ def fix_function_local_undefined_references(
 
     Evidence is preflight ``undefined name(s) X, Y referenced at runtime``
     messages.  For each function scope, undefined names are mapped to local
-    parameters/variables using three conservative signals:
-
-    * exception-message token overlap (e.g. a variable interpolated in an
-      "unknown item" error maps to the function's ``item_id`` parameter),
-    * membership-test context (the nearest preceding local assigned from a
-      non-builtin call is the intended element),
-    * close lexical match to an in-scope local.
+    parameters/variables using conservative structural signals: membership-test
+    context, already-used flattened attribute references, and close lexical
+    match to an in-scope local.
 
     Only files named in evidence and names reported by preflight are touched;
     edits are compile-checked, journaled and idempotent.
@@ -317,41 +313,7 @@ def fix_function_local_undefined_references(
                 if bad[:1].isupper():
                     continue
                 choice = None
-                # 1) Exception-message token overlap.
-                msg_score: dict[str, int] = {}
-                for occ in occs:
-                    cur = parents.get(id(occ))
-                    raise_node = None
-                    while cur is not None and cur is not fn:
-                        if isinstance(cur, ast.Raise):
-                            raise_node = cur
-                            break
-                        cur = parents.get(id(cur))
-                    if raise_node is None:
-                        continue
-                    text_parts = [n.value for n in ast.walk(raise_node)
-                                  if isinstance(n, ast.Constant)
-                                  and isinstance(n.value, str)]
-                    words = set()
-                    for part in text_parts:
-                        words.update(w.lower() for w in
-                                     re.findall(r"[A-Za-z0-9_]+", part))
-                    for cand in candidates:
-                        ctoks = {t for t in re.split(r"[^a-z0-9]+",
-                                                     cand.lower()) if t}
-                        if not ctoks:
-                            continue
-                        sc = len(ctoks & words)
-                        if sc > msg_score.get(cand, 0):
-                            msg_score[cand] = sc
-                if msg_score:
-                    ranked = sorted(msg_score.items(), key=lambda kv: (-kv[1],
-                                                                       kv[0]))
-                    if ranked[0][1] >= 2 and (
-                            len(ranked) == 1
-                            or ranked[0][1] - ranked[1][1] >= 1):
-                        choice = ranked[0][0]
-                # 2) Membership-test context: nearest preceding local from a
+                # 1) Membership-test context: nearest preceding local from a
                 #    non-builtin call.
                 if choice is None:
                     membership_occ = []
@@ -388,7 +350,7 @@ def fix_function_local_undefined_references(
                                          if ln == top_line}
                             if len(top_cands) == 1:
                                 choice = next(iter(top_cands))
-                # 3) Flattened attribute reference: ``obj_attr`` -> ``obj.attr``
+                # 2) Flattened attribute reference: ``obj_attr`` -> ``obj.attr``
                 #    when obj is an in-scope local and attr is a known class
                 #    attribute somewhere in the workspace.
                 if choice is None and "_" in bad:
@@ -407,7 +369,7 @@ def fix_function_local_undefined_references(
                                 and attr in existing_attr_refs.get(pref, set())):
                             choice = f"{pref}.{attr}"
                             break
-                # 4) Very close lexical match against locals.
+                # 3) Very close lexical match against locals.
                 if choice is None:
                     scored = sorted(
                         ((difflib.SequenceMatcher(
@@ -488,16 +450,11 @@ def fix_function_local_undefined_references(
 
 def fix_self_attribute_and_row_key_typos(ws: Path, text: str = "",
                                          on_before_write=None) -> list[dict]:
-    """Repair drifted ``self.<attr>`` names, ignored ctor params, row keys.
+    """Repair close ``self.<attr>`` spelling errors inside the failing files.
 
-    Generic evidence from the class/SQL itself:
-    * ``self.<typo>`` referencing an attribute never assigned/defined on the
-      class is mapped to the uniquely closest assigned attribute/method;
-    * in ``__init__``, ``self._name = other_symbol`` is corrected to ``name``
-      when ``name`` is an explicit constructor parameter and the RHS is a
-      different identifier;
-    * string subscript keys not in the file's CREATE TABLE column sets are
-      mapped to a uniquely matching column (prefix/similar spelling).
+    ``self.<typo>`` referencing an attribute never assigned/defined on the
+    class is mapped to a uniquely close assigned attribute/method.  No
+    constructor-argument or SQL row-key rewrites are performed.
     """
     SKIP = {"__pycache__", ".venv", ".harness", ".git", ".pytest_cache",
             "tests", ".hypothesis", "cache", "node_modules"}
@@ -522,24 +479,7 @@ def fix_self_attribute_and_row_key_typos(ws: Path, text: str = "",
             tree = ast.parse(src)
         except (OSError, SyntaxError):
             continue
-        sql_cols: set[str] = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                for m in re.finditer(
-                        r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"
-                        r"[A-Za-z_][A-Za-z0-9_]*\s*\((.*?)\)\s*;",
-                        node.value, re.I | re.S):
-                    for part in m.group(1).split(","):
-                        toks = part.strip().split()
-                        if toks:
-                            sql_cols.add(toks[0].strip('"`[]'))
         edits: list[tuple[int, int, int, str]] = []
-        used_attrs: set[str] = set()
-        for node in ast.walk(tree):
-            if (isinstance(node, ast.Attribute)
-                    and isinstance(node.value, ast.Name)
-                    and node.value.id == "self"):
-                used_attrs.add(node.attr)
         for cls in [n for n in tree.body if isinstance(n, ast.ClassDef)]:
             known = {n.name for n in cls.body if isinstance(n, ast.FunctionDef)}
             # dataclass/class-level fields are known attributes too
@@ -588,9 +528,9 @@ def fix_self_attribute_and_row_key_typos(ws: Path, text: str = "",
                              for k in known if not k.startswith("__")),
                             reverse=True)
                         repl = None
-                        if scored and scored[0][0] >= 0.50 and (
+                        if scored and scored[0][0] >= 0.82 and (
                                 len(scored) == 1
-                                or scored[0][0] - scored[1][0] >= 0.12):
+                                or scored[0][0] - scored[1][0] >= 0.10):
                             repl = scored[0][1]
                     if not repl:
                         continue
@@ -601,67 +541,6 @@ def fix_self_attribute_and_row_key_typos(ws: Path, text: str = "",
                     start = end - len(attr)
                     if text_line[start:end] == attr:
                         edits.append((li, start, end, repl))
-                # __init__ ignored parameter under underscore attribute
-                if fn.name == "__init__":
-                    params = {a.arg for a in (fn.args.posonlyargs
-                                             + fn.args.args
-                                             + fn.args.kwonlyargs)}
-                    for sub in ast.walk(fn):
-                        if not isinstance(sub, ast.Assign):
-                            continue
-                        for t in sub.targets:
-                            if not (isinstance(t, ast.Attribute)
-                                    and isinstance(t.value, ast.Name)
-                                    and t.value.id == "self"):
-                                continue
-                            pname = t.attr.lstrip("_")
-                            val = sub.value
-                            if (pname in params
-                                    and isinstance(val, ast.Name)
-                                    and val.id != pname
-                                    and val.id not in known):
-                                lines = src.splitlines(keepends=True)
-                                li = val.lineno - 1
-                                seg = lines[li][val.col_offset:val.end_col_offset]
-                                if seg == val.id:
-                                    edits.append((li, val.col_offset,
-                                                  val.end_col_offset, pname))
-        # row-key subscripts against SQL columns
-        if sql_cols:
-            for sub in ast.walk(tree):
-                if not isinstance(sub, ast.Subscript):
-                    continue
-                sl = sub.slice
-                if not (isinstance(sl, ast.Constant)
-                        and isinstance(sl.value, str)):
-                    continue
-                key = sl.value
-                if key in sql_cols:
-                    continue
-                cands = [c for c in sql_cols if c.startswith(key)
-                         or c.lower().startswith(key.lower())]
-                if len(cands) != 1:
-                    ratio = sorted(
-                        ((difflib.SequenceMatcher(None, key.lower(),
-                                                  c.lower()).ratio(), c)
-                         for c in sql_cols), reverse=True)
-                    if not ratio or ratio[0][0] < 0.78:
-                        continue
-                    if len(ratio) > 1 and ratio[0][0] - ratio[1][0] < 0.08:
-                        continue
-                    cand = ratio[0][1]
-                else:
-                    cand = cands[0]
-                lines = src.splitlines(keepends=True)
-                li = sl.lineno - 1
-                seg = lines[li][sl.col_offset:sl.end_col_offset]
-                if seg.startswith("'"):
-                    repl = f"'{cand}'"
-                elif seg.startswith('"'):
-                    repl = f'"{cand}"'
-                else:
-                    continue
-                edits.append((li, sl.col_offset, sl.end_col_offset, repl))
         if not edits:
             continue
         lines = src.splitlines(keepends=True)
@@ -988,25 +867,29 @@ def fix_missing_method_call_names(ws: Path, paths: list[str] | None = None,
 def fix_unknown_self_mapping_attribute(ws: Path, evidence_text: str = "",
                                         paths: list[str] | None = None,
                                         on_before_write=None) -> list[dict]:
-    """Repair a self attribute typo using AttributeError evidence.
+    """Repair an unknown self attribute only with class-scoped spelling evidence.
 
-    When evidence reports ``'Class' object has no attribute '_bad'`` in a file
-    and that class defines private attributes, map the unknown attribute to
-    the most referenced defined private attribute of the class.
+    When evidence reports ``'Class' object has no attribute '_bad'``, restrict
+    to that class and choose a uniquely close defined private attribute; no
+    frequency-based guessing.
     """
     if not evidence_text:
         return []
-    attrs = re.findall(r"object has no attribute ['\"]([A-Za-z_]\w*)['\"]",
-                       str(evidence_text))
-    if not attrs:
-        return []
-    bad_attr = attrs[0]
+    ev = str(evidence_text)
+    m_attr = re.search(
+        r"['\"]([A-Za-z_]\w*)['\"] object has no attribute ['\"]([A-Za-z_]\w*)['\"]",
+        ev)
+    if m_attr:
+        bad_class, bad_attr = m_attr.group(1), m_attr.group(2)
+    else:
+        attrs = re.findall(r"object has no attribute ['\"]([A-Za-z_]\w*)['\"]", ev)
+        if not attrs:
+            return []
+        bad_class, bad_attr = "", attrs[0]
     rels = [str(x).replace("\\", "/").lstrip("/") for x in (paths or [])
             if str(x).replace("\\", "/").lstrip("/").endswith(".py")]
     if not rels:
         return []
-    SKIP = {"__pycache__", ".venv", ".harness", ".git", ".pytest_cache",
-            "tests", ".hypothesis", "cache", "node_modules"}
     fixed: list[dict] = []
     for rel in dict.fromkeys(rels):
         p = ws / rel
@@ -1020,16 +903,15 @@ def fix_unknown_self_mapping_attribute(ws: Path, evidence_text: str = "",
         edits: list[tuple[int, int, int, str]] = []
         for cls in [n for n in ast.walk(tree)
                     if isinstance(n, ast.ClassDef)]:
+            if bad_class and cls.name != bad_class:
+                continue
             defined: set[str] = set()
-            usage: dict[str, int] = {}
             for sub in ast.walk(cls):
                 if (isinstance(sub, ast.Attribute)
                         and isinstance(sub.value, ast.Name)
-                        and sub.value.id == "self"):
-                    if isinstance(sub.ctx, ast.Store):
-                        defined.add(sub.attr)
-                    else:
-                        usage[sub.attr] = usage.get(sub.attr, 0) + 1
+                        and sub.value.id == "self"
+                        and isinstance(sub.ctx, ast.Store)):
+                    defined.add(sub.attr)
             for node in cls.body:
                 if isinstance(node, ast.AnnAssign) and isinstance(
                         node.target, ast.Name):
@@ -1044,8 +926,18 @@ def fix_unknown_self_mapping_attribute(ws: Path, evidence_text: str = "",
                      if a.startswith("_") and not a.startswith("__")]
             if not cands:
                 continue
-            cands.sort(key=lambda a: (-usage.get(a, 0), a))
-            target = cands[0]
+            scored = sorted(
+                ((difflib.SequenceMatcher(
+                    None, bad_attr.lstrip("_").lower(),
+                    a.lstrip("_").lower()).ratio(), a) for a in cands),
+                reverse=True)
+            if not scored or scored[0][0] < 0.82:
+                continue
+            if len(scored) > 1 and scored[0][0] - scored[1][0] < 0.10:
+                continue
+            target = scored[0][1]
+            if target == bad_attr:
+                continue
             for sub in ast.walk(cls):
                 if not (isinstance(sub, ast.Attribute)
                         and isinstance(sub.value, ast.Name)

@@ -796,7 +796,7 @@ def oracle_missing_module_context(ws: Path, oracle_verdict: dict | None,
                 if ev:
                     evidence_parts.append(ev)
     ev_txt = "\n".join(evidence_parts)
-    if not re.search(r"missing|unregistered|not registered", ev_txt):
+    if not re.search(r"missing|not found|unknown|unregistered|not registered|no such", ev_txt, re.I):
         return ""
     skip_dirs = {".venv", "__pycache__", ".git", ".pytest_cache", "tests"}
     out: list[str] = []
@@ -854,8 +854,7 @@ def inline_unknowns_context(ws: Path, unknowns, max_files: int = 2,
             "not", "but", "all", "any", "each", "some", "same", "other", "more",
             "most", "less", "least", "used", "uses", "using", "make", "makes",
             "made", "given", "take", "takes", "taken", "return", "returns",
-            "returned", "call", "calls", "called", "value", "values", "field",
-            "fields", "record", "records", "entry", "entries", "item", "items"}
+            "returned", "call", "calls", "called", "value", "values"}
     for m in re.finditer(r"\b([A-Za-z_]\w{2,})\b", joined):
         nm = m.group(1)
         if nm.lower() in stop or nm in idents:

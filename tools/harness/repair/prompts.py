@@ -170,7 +170,7 @@ def stub_failure_related(stub_focus, gate_result=None, oracle_verdict=None,
     unrelated_markers = (
         "NameError:", "ImportError:", "ModuleNotFoundError:", "SyntaxError:",
         "IndentationError:", "AttributeError:", "TypeError:", "ValueError:",
-        "KeyError:", "IndexError:", "ZeroDivisionError:", "sqlite3.",
+        "KeyError:", "IndexError:", "ZeroDivisionError:",
     )
     if any(m in probe_text for m in unrelated_markers):
         return False

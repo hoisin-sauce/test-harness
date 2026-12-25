@@ -86,6 +86,17 @@ def _counter_provider_candidates(pkg: Path):
             break
 
 
+_DELAY_TOKENS = ("sleep", "delay", "wait", "backoff", "pause")
+_RECORDING_EVIDENCE_RX = re.compile(
+    r"count|record|metric|stat|tally|track|increment|observ|histogram|telemetry",
+    re.I)
+
+
+def _is_delay_param(name: str) -> bool:
+    low = str(name or "").lower()
+    return any(tok in low for tok in _DELAY_TOKENS)
+
+
 def _sleep_call_lines(fn: ast.FunctionDef, sleep_params: set[str]) -> list[int]:
     lines: list[int] = []
     for node in ast.walk(fn):
@@ -99,7 +110,7 @@ def _sleep_call_lines(fn: ast.FunctionDef, sleep_params: set[str]) -> list[int]:
             f = x.func
             fname = (f.id if isinstance(f, ast.Name)
                      else f.attr if isinstance(f, ast.Attribute) else "")
-            if fname in sleep_params or "sleep" in fname.lower():
+            if fname in sleep_params or _is_delay_param(fname):
                 lines.append(x.lineno)
     return sorted(set(lines))
 
@@ -108,14 +119,14 @@ def fix_counter_recording(ws: Path, evidence_text: str = "",
                           on_before_write=None) -> list[dict]:
     """Wire a sibling counter recorder into retry-loop functions generically.
 
-    Evidence-driven: requires failure evidence mentioning counts/records, a
-    module exposing a module-level dict counter updated by a recorder function
-    with a copy accessor, and a sibling retry loop (For + Continue + sleep call)
-    that takes the same source argument name and does not already call the
-    recorder.  Injects one recorder call before each retry sleep call and adds
+    Evidence-driven: requires failure evidence mentioning a counter/recording
+    concept, a module exposing a module-level dict tally updated by a recorder
+    function with a copy accessor, and a sibling loop (For + Continue + delay
+    call) that takes the same source argument name and does not already call
+    the recorder.  Injects one recorder call before each delay call and adds
     the sibling import, validated by compiling the file.
     """
-    if evidence_text and not re.search(r"count|record", str(evidence_text), re.I):
+    if evidence_text and not _RECORDING_EVIDENCE_RX.search(str(evidence_text)):
         return []
     SKIP = {"__pycache__", ".venv", ".harness", ".git", ".pytest_cache",
             "tests", ".hypothesis", "cache", "node_modules"}
@@ -147,7 +158,7 @@ def fix_counter_recording(ws: Path, evidence_text: str = "",
                                         + fn.args.kwonlyargs)]
                 if source_arg not in args:
                     continue
-                sleep_params = {a for a in args if "sleep" in a.lower()}
+                sleep_params = {a for a in args if _is_delay_param(a)}
                 if not sleep_params:
                     continue
                 if any(

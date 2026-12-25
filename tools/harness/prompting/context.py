@@ -117,7 +117,8 @@ def existing_api_hints(ws: Path, ph: dict | None, task: dict | None = None,
     if not lines:
         return ""
     return ("EXISTING API (prefer these existing service/repository methods and "
-            "helpers over raw SQL or duplicated logic; reuse existing imports):\n"
+            "helpers over duplicated logic or bypassing established abstractions; "
+            "reuse existing imports):\n"
             + "\n".join(lines))
 
 

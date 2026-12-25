@@ -106,7 +106,7 @@ def is_template_echo_edit(e: dict) -> str | None:
             if marker in low:
                 return f"placeholder text in {k}: {marker!r}"
         # one-line or docstring+ellipsis placeholder bodies like
-        # "def invalidate(self, prefix=None): ..." / """doc"""\n    ...
+        # "def method(self, arg=None): ..." / """doc"""\n    ...
         stripped = v.strip()
         if (re.match(r"^(?:def|class)\s+[A-Za-z_<>][\w<>. ]*\([^)]*\)\s*:\s*\.\.\.\s*$",
                      stripped)
@@ -532,7 +532,7 @@ def _is_ident_char(ch: str) -> bool:
 
 
 def _find_boundary_ok(s: str, start: int, end: int, find: str) -> bool:
-    """Reject matches that cut through a longer identifier (cache vs cache_key)."""
+    """Reject matches that cut through a longer identifier (key vs key_id)."""
     if not find:
         return False
     if (_is_ident_char(find[0]) and start > 0

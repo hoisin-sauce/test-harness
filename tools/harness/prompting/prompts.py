@@ -45,7 +45,7 @@ PLAN_PHASES_SYS = """You are the PLANNER. Split the task into 3-5 ordered phases
 Reply with ONE compact JSON object and nothing else:
 {"phases":[{"id":1,"goal":"<=10 words","files":["relative/path.py"],"depends_on":[]}],
  "invariants":["one short line"]}
-Include every file listed by the user, and add other existing repository modules from the manifest when the task requires cross-file changes (for example registering every adapter). Split into 3-5 phases unless TASK PHASES are supplied. No prose, no markdown.
+Include every file listed by the user, and add other existing repository modules from the manifest when the task requires cross-file changes (for example wiring all related modules together). Split into 3-5 phases unless TASK PHASES are supplied. No prose, no markdown.
 If TASK PHASES are given, keep exactly those phases: same count, ids, goals, file ownership, dependencies and implementation order; do not merge, drop, renumber or turn a required implementation phase into a pure inspection phase.
 If you need repository source first, reply with ONE JSON tool request: {"read":["relative/path.py"]}, {"grep":"pattern"}, {"docs":["relative/path.py"]}, {"find_symbol":["Class.method"]}, or {"read_range":[["relative/path.py",1,60]]}; the source is returned and you are asked again."""
 
@@ -80,14 +80,14 @@ The user message states the PHASE and then either SURVEY or DIRECTIVES.
 - The API INDEX lists every signature in the packed files. An entry marked DUPLICATE
   means several defs share a name and only the last one runs: replace the old one
   instead of adding another.
-- When a signature or schema changes, update its docstring in the SAME edit and keep the
-  CREATE TABLE definition, every INSERT/SELECT/UPDATE statement and the constructor
-  parameter consistent in the same response; a partial schema edit fails every test.
+- When a schema or data format changes, update its definition, documentation and
+  every producer/consumer of that format in the same response; a partial schema
+  edit fails every test.
 - SURVEY: reply with ONE JSON object {"unknowns":[up to 3 short questions not answerable from the context]}.
 - DIRECTIVES: never return unknowns (SURVEY is over). Apply the directives and reply with ONE JSON object
   {"edits":[{"path":"<real repo path>","symbol":"<Class>.<method>","replace":"<real full replacement code, correctly indented>"}],"notes":"..."}
   If you still need source, reply with a read/grep/docs/find_symbol/read_range tool request instead.
-  Prefer existing service/repository methods and helpers (see EXISTING API hints in repair prompts) over raw SQL or duplicated logic.
+  Prefer existing service/repository methods and helpers (see EXISTING API hints in repair prompts) over duplicated logic or bypassing established abstractions.
   PREFERRED: replace a whole function/class by "symbol" (qualified as Class.method) and "replace",
   or by {"path": "<real repo path>", "line_start": 10, "line_end": 20, "replace": "<real new lines>"}.
   To ADD a new method that does not exist yet use
@@ -120,7 +120,7 @@ if reported, re-read CURRENT and issue a fresh edit. If you realize a previous e
 source (for example a broken import or undefined helper), reply with ONE revert directive instead
 of piling on workarounds: {"revert":"last_good"}, {"revert":"phase_start"},
 {"revert":"last_edit"}, {"undo_last":true}, or {"revert":{"to":"last_good","path":"relative/path.py"}}.
-Prefer existing service/repository methods and helpers shown in EXISTING API hints over raw SQL or duplicated logic. No prose, no markdown."""
+Prefer existing service/repository methods and helpers shown in EXISTING API hints over duplicated logic or bypassing established abstractions. No prose, no markdown."""
 
 
 EXECUTOR_REPAIR_SYS = EXECUTOR_SYS

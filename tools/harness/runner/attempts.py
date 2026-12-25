@@ -521,7 +521,8 @@ def _run_attempt_impl(args, base_task: dict, task_dir: Path, planned_text: str,
                 plan = {"phases": []}
         else:
             plan = {"phases": task["phases"],
-                    "invariants": task.get("invariants", ["registry/adapter agreement"]),
+                    "invariants": task.get(
+                        "invariants", ["tests and requirements remain satisfied"]),
                     "risks": []}
         errs = check_plan(plan, task, ws)
         result["plan_valid"] = not errs

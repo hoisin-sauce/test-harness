@@ -1208,3 +1208,291 @@ def test_fix_prefix_rewrite_uses_old_prefix_swaps_to_new(tmp_path):
     assert text.count("old_norm + '/'") == 1  # only condition remains
     compile(text, "rename2.py", "exec")
     assert cr.fix_prefix_rewrite_uses_old_prefix(ws, ["pkg/rename2.py"]) == []
+
+
+def test_fix_visible_contract_generalizes_registrar_and_target_class(tmp_path):
+    import sys
+    ws = tmp_path / "ws"
+    pkg = ws / "pkg"
+    tests = ws / "tests"
+    pkg.mkdir(parents=True)
+    tests.mkdir()
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "hub.py").write_text(
+        "from __future__ import annotations\n\n"
+        "CATALOG: dict = {}\n\n"
+        "for _seed in ('red', 'blue', 'green'):\n"
+        "    CATALOG[_seed] = ('primary', frozenset())\n\n"
+        "def add_entry(name, category, attrs=()):\n"
+        "    def deco(cls):\n"
+        "        CATALOG[name] = (category, frozenset(attrs))\n"
+        "        return cls\n"
+        "    return deco\n\n"
+        "def names_by_category(category):\n"
+        "    return tuple(sorted(n for n, v in CATALOG.items()\n"
+        "                        if v[0] == category))\n\n"
+        "def categories_by_name():\n"
+        "    return {n: v[0] for n, v in CATALOG.items()}\n",
+        encoding="utf-8")
+    (pkg / "red.py").write_text(
+        '"""Red member."""\n'
+        "class RedThing:\n"
+        "    def run(self):\n"
+        "        return 1\n",
+        encoding="utf-8")
+    (pkg / "blue.py").write_text(
+        '"""Blue member."""\n'
+        "class BlueThing:\n"
+        "    pass\n",
+        encoding="utf-8")
+    (pkg / "green.py").write_text(
+        '"""Green member."""\n'
+        "class GreenThing:\n"
+        "    def run(self):\n"
+        "        return 3\n",
+        encoding="utf-8")
+    (tests / "test_catalog.py").write_text(
+        "import importlib\n"
+        "def test_contract():\n"
+        "    expected = {\n"
+        '        "red": ("primary", {"bold"}),\n'
+        '        "blue": ("secondary", set()),\n'
+        '        "green": ("secondary", set()),\n'
+        "    }\n"
+        "    for name in expected:\n"
+        '        importlib.import_module(f"pkg.{name}")\n'
+        "    hub = importlib.import_module('pkg.hub')\n"
+        "    assert hasattr(hub, 'CATALOG')\n"
+        "    assert hasattr(hub, 'add_entry')\n"
+        "    assert hasattr(hub, 'names_by_category')\n"
+        "    assert hasattr(hub, 'categories_by_name')\n"
+        "    assert hub.categories_by_name() == {\n"
+        '        "red": "primary", "blue": "secondary", "green": "secondary"}\n',
+        encoding="utf-8")
+
+    fixed = cr.fix_visible_contract(ws)
+    paths = {f["path"] for f in fixed}
+    assert {"pkg/hub.py", "pkg/red.py", "pkg/blue.py",
+            "pkg/green.py"} <= paths
+    assert cr.fix_visible_contract(ws) == []
+    red_txt = (pkg / "red.py").read_text(encoding="utf-8")
+    blue_txt = (pkg / "blue.py").read_text(encoding="utf-8")
+    assert "@add_entry(\"red\", \"primary\", attrs=('bold',))" in red_txt
+    assert "@add_entry(\"blue\", \"secondary\")" in blue_txt
+    assert "capabilities" not in red_txt
+    sys.path.insert(0, str(ws))
+    try:
+        for mod in list(sys.modules):
+            if mod == "pkg" or mod.startswith("pkg."):
+                sys.modules.pop(mod, None)
+        import importlib
+        hub = importlib.import_module("pkg.hub")
+        assert hub.names_by_category("primary") == ("red",)
+        assert hub.categories_by_name() == {
+            "red": "primary", "blue": "secondary", "green": "secondary"}
+        importlib.import_module("pkg.red")
+        importlib.import_module("pkg.blue")
+        importlib.import_module("pkg.green")
+        assert set(hub.CATALOG) == {"red", "blue", "green"}
+        assert hub.CATALOG["red"][0] == "primary"
+        assert "bold" in hub.CATALOG["red"][1]
+        assert hub.names_by_category("secondary") == ("blue", "green")
+    finally:
+        sys.path.remove(str(ws))
+        for mod in list(sys.modules):
+            if mod == "pkg" or mod.startswith("pkg."):
+                sys.modules.pop(mod, None)
+
+
+def test_fix_counter_recording_generalizes_provider_and_delay_names(tmp_path):
+    ws = tmp_path / "ws"
+    pkg = ws / "pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "telemetry.py").write_text(
+        "from __future__ import annotations\n"
+        "EVENT_TALLY: dict[str, int] = {}\n\n"
+        "def note_event(event: str, amount: int = 1) -> None:\n"
+        "    EVENT_TALLY[event] = EVENT_TALLY.get(event, 0) + amount\n\n"
+        "def tally_snapshot() -> dict[str, int]:\n"
+        "    return dict(EVENT_TALLY)\n",
+        encoding="utf-8")
+    client = pkg / "client.py"
+    client.write_text(
+        '"""Client helper."""\n'
+        "from __future__ import annotations\n\n\n"
+        "def fetch_with_retry(event, pause):\n"
+        "    for attempt in range(3):\n"
+        "        try:\n"
+        "            if attempt < 2:\n"
+        "                raise ValueError('transient')\n"
+        "            return 'ok'\n"
+        "        except ValueError:\n"
+        "            if attempt < 2:\n"
+        "                pause(0.25)\n"
+        "                continue\n"
+        "            raise\n",
+        encoding="utf-8")
+    assert cr.fix_counter_recording(ws, "syntax failure only") == []
+    fixed = cr.fix_counter_recording(
+        ws, "expected 2 telemetry metrics, saw none")
+    assert fixed and fixed[0]["path"] == "pkg/client.py"
+    assert fixed[0]["recorder"] == "note_event"
+    text = client.read_text(encoding="utf-8")
+    assert "from . import telemetry as _counter_telemetry" in text
+    assert text.count("_counter_telemetry.note_event(event)") == 1
+    compile(text, "client.py", "exec")
+    assert cr.fix_counter_recording(ws, "expected 2 telemetry metrics") == []
+
+
+def test_fix_sqlite_cache_contract_infers_column_from_table_constraints(tmp_path):
+    import sys
+    ws = tmp_path / "ws"
+    pkg = ws / "pkg"
+    tests = ws / "tests"
+    pkg.mkdir(parents=True)
+    tests.mkdir()
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    store = pkg / "archive.py"
+    store.write_text(
+        '"""SQLite-backed archive."""\n'
+        "from __future__ import annotations\n"
+        "import sqlite3\n\n"
+        "class ArchiveStore:\n"
+        "    def __init__(self, path):\n"
+        "        self._conn = sqlite3.connect(str(path))\n"
+        "        self._conn.execute(\n"
+        '            "CREATE TABLE IF NOT EXISTS records ("\n'
+        '            "slot TEXT, category TEXT, payload TEXT, PRIMARY KEY (slot))")\n'
+        "        self._conn.commit()\n\n"
+        "    def get(self, key):\n"
+        "        return self._conn.execute(\n"
+        '            "SELECT payload FROM records WHERE slot = ?", (key,)\n'
+        "        ).fetchone()\n\n"
+        "    def put(self, key, *, category='x', payload=''):\n"
+        "        self._conn.execute(\n"
+        '            "INSERT OR REPLACE INTO records (slot, category, payload) "\n'
+        '            "VALUES (?, ?, ?)", (key, category, payload))\n'
+        "        self._conn.commit()\n",
+        encoding="utf-8")
+    (tests / "test_archive.py").write_text(
+        "from pkg.archive import ArchiveStore\n\n"
+        "def test_archive_api(tmp_path):\n"
+        '    a = ArchiveStore(tmp_path / "a.db", namespace="s1")\n'
+        '    a.put("k", category="alpha", payload="one")\n'
+        '    assert a.get("k") == ("one",)\n'
+        '    a.evict("alpha")\n'
+        '    assert a.get("k") is None\n',
+        encoding="utf-8")
+    pf = {
+        "missing_symbols": [{
+            "symbol": "ArchiveStore.evict", "kind": "method",
+            "class": "ArchiveStore", "member": "evict",
+            "evidence": ["spec: Add ArchiveStore.evict(prefix=None) deletes matching rows."],
+        }],
+        "missing_kwargs": [{
+            "symbol": "ArchiveStore.namespace", "kind": "kwarg",
+            "class": "ArchiveStore", "kwarg": "namespace",
+            "display": "ArchiveStore(namespace=)",
+            "evidence": ["spec: ArchiveStore takes namespace= to isolate rows."],
+        }],
+    }
+    task = {"phase_tests": ["tests/test_archive.py"]}
+    fixed = cr.fix_sqlite_cache_contract(ws, task=task, preflight_info=pf)
+    assert fixed and fixed[0]["action"] == "sqlite_cache_contract"
+    text = store.read_text(encoding="utf-8")
+    assert "WHERE category LIKE ?" in text
+    assert "cache_key" not in text
+    assert 'namespace: str = "s1"' in text
+    compile(text, "archive.py", "exec")
+    sys.path.insert(0, str(ws))
+    try:
+        for mod in list(sys.modules):
+            if mod == "pkg" or mod.startswith("pkg."):
+                sys.modules.pop(mod, None)
+        import importlib
+        mod = importlib.import_module("pkg.archive")
+        db = tmp_path / "archive.db"
+        st = mod.ArchiveStore(db, namespace="s1")
+        st.put("k", category="alpha", payload="one")
+        assert st.get("k") == ("one",)
+        assert st.evict("alpha") == 1
+        assert st.get("k") is None
+        st.put("k2", category="beta", payload="two")
+        st.evict()
+        assert st.get("k2") is None
+    finally:
+        sys.path.remove(str(ws))
+        for mod in list(sys.modules):
+            if mod == "pkg" or mod.startswith("pkg."):
+                sys.modules.pop(mod, None)
+
+
+def test_fix_index_helper_record_sync_derives_tuple_field(tmp_path):
+    import sys
+    ws = tmp_path / "ws"
+    pkg = ws / "pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "store.py").write_text(
+        "from __future__ import annotations\n"
+        "from dataclasses import dataclass, field\n\n"
+        "@dataclass(frozen=True)\n"
+        "class Entry:\n"
+        "    id: int\n"
+        "    labels: tuple[str, ...] = field(default_factory=tuple)\n\n"
+        "class Store:\n"
+        "    def __init__(self):\n"
+        "        self._records = {}\n"
+        "        self._labels = {}\n"
+        "    def get(self, entry_id):\n"
+        "        return self._records.get(entry_id)\n",
+        encoding="utf-8")
+    modp = pkg / "helpers.py"
+    modp.write_text(
+        "from __future__ import annotations\n"
+        "from .store import Store\n\n"
+        "def add_label(store: Store, entry_id: int, label: str):\n"
+        "    norm = normalize(label)\n"
+        "    entry = store.get(entry_id)\n"
+        "    if norm in entry.labels:\n"
+        "        return False\n"
+        "    store._labels.setdefault(norm, set()).add(entry_id)\n"
+        "    return True\n\n"
+        "def remove_label(store: Store, entry_id: int, label: str):\n"
+        "    norm = normalize(label)\n"
+        "    entry = store.get(entry_id)\n"
+        "    if norm not in entry.labels:\n"
+        "        return False\n"
+        "    ids = store._labels.get(norm)\n"
+        "    if ids is not None:\n"
+        "        ids.discard(entry_id)\n"
+        "    return True\n\n"
+        "def normalize(label):\n"
+        "    return str(label).strip().lower()\n",
+        encoding="utf-8")
+    fixed = cr.fix_index_helper_record_sync(ws, ["pkg/helpers.py"])
+    assert fixed and fixed[0]["action"] == "fix_index_helper_record_sync"
+    text = modp.read_text(encoding="utf-8")
+    assert text.count("dataclasses.replace(entry, labels=") == 2
+    assert "tags=" not in text
+    compile(text, "helpers.py", "exec")
+    sys.path.insert(0, str(ws))
+    try:
+        for mod in list(sys.modules):
+            if mod == "pkg" or mod.startswith("pkg."):
+                sys.modules.pop(mod, None)
+        import importlib
+        from pkg.store import Entry, Store
+        m = importlib.import_module("pkg.helpers")
+        st = Store()
+        st._records[1] = Entry(1, ())
+        assert m.add_label(st, 1, " Work ") is True
+        assert st.get(1).labels == ("work",)
+        assert m.remove_label(st, 1, "work") is True
+        assert st.get(1).labels == ()
+    finally:
+        sys.path.remove(str(ws))
+        for mod in list(sys.modules):
+            if mod == "pkg" or mod.startswith("pkg."):
+                sys.modules.pop(mod, None)

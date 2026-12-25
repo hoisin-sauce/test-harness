@@ -1032,222 +1032,21 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                 before_sources=before_edit_src)
             preflight_errors = list(preflight_info.get("errors") or [])
     if applied:
-        _tuple_fixes = _contract.fix_tuple_dataclass_replace_fields(
-            ws, applied) or []
-        if _tuple_fixes:
+        for _fx in _contract.phase_applied_fixers():
+            _fx_fixes = _fx.fn(ws, applied) or []
+            if not _fx_fixes:
+                continue
             local_harness_authored.extend(
                 fix_provenance(f, phase=ph.get("id"))
-                for f in _tuple_fixes)
+                for f in _fx_fixes)
             _events.emit("deterministic_fix", phase=ph.get("id"),
-                         fixes=_tuple_fixes)
+                         fixes=_fx_fixes)
+            _fx_label = (_fx.metadata.get("log_label")
+                         or _fx.description or _fx.id)
             _agent_log.log_action(
                 "executor",
-                f"Phase {ph.get('id')} deterministic tuple field fix",
-                text=json.dumps(_tuple_fixes, default=str),
-                phase=ph.get("id"))
-            preflight_info = ast_contract_preflight(
-                ws, task, ph, applied=applied,
-                before_sources=before_edit_src)
-            preflight_errors = list(preflight_info.get("errors") or [])
-        _key_fixes = _contract.fix_container_membership_branch_key(
-            ws, applied) or []
-        if _key_fixes:
-            local_harness_authored.extend(
-                fix_provenance(f, phase=ph.get("id"))
-                for f in _key_fixes)
-            _events.emit("deterministic_fix", phase=ph.get("id"),
-                         fixes=_key_fixes)
-            _agent_log.log_action(
-                "executor",
-                f"Phase {ph.get('id')} deterministic container key fix",
-                text=json.dumps(_key_fixes, default=str),
-                phase=ph.get("id"))
-            preflight_info = ast_contract_preflight(
-                ws, task, ph, applied=applied,
-                before_sources=before_edit_src)
-            preflight_errors = list(preflight_info.get("errors") or [])
-        _comp_fixes = _contract.fix_identity_comprehension_flattening(
-            ws, applied) or []
-        if _comp_fixes:
-            local_harness_authored.extend(
-                fix_provenance(f, phase=ph.get("id"))
-                for f in _comp_fixes)
-            _events.emit("deterministic_fix", phase=ph.get("id"),
-                         fixes=_comp_fixes)
-            _agent_log.log_action(
-                "executor",
-                f"Phase {ph.get('id')} deterministic comprehension flatten",
-                text=json.dumps(_comp_fixes, default=str),
-                phase=ph.get("id"))
-            preflight_info = ast_contract_preflight(
-                ws, task, ph, applied=applied,
-                before_sources=before_edit_src)
-            preflight_errors = list(preflight_info.get("errors") or [])
-        _ret_fixes = _contract.fix_return_accumulator_typo(
-            ws, applied) or []
-        if _ret_fixes:
-            local_harness_authored.extend(
-                fix_provenance(f, phase=ph.get("id"))
-                for f in _ret_fixes)
-            _events.emit("deterministic_fix", phase=ph.get("id"),
-                         fixes=_ret_fixes)
-            _agent_log.log_action(
-                "executor",
-                f"Phase {ph.get('id')} deterministic return accumulator fix",
-                text=json.dumps(_ret_fixes, default=str),
-                phase=ph.get("id"))
-            preflight_info = ast_contract_preflight(
-                ws, task, ph, applied=applied,
-                before_sources=before_edit_src)
-            preflight_errors = list(preflight_info.get("errors") or [])
-        _deleg_fixes = _contract.fix_object_container_delegation(
-            ws, applied) or []
-        if _deleg_fixes:
-            local_harness_authored.extend(
-                fix_provenance(f, phase=ph.get("id"))
-                for f in _deleg_fixes)
-            _events.emit("deterministic_fix", phase=ph.get("id"),
-                         fixes=_deleg_fixes)
-            _agent_log.log_action(
-                "executor",
-                f"Phase {ph.get('id')} deterministic container delegation fix",
-                text=json.dumps(_deleg_fixes, default=str),
-                phase=ph.get("id"))
-            preflight_info = ast_contract_preflight(
-                ws, task, ph, applied=applied,
-                before_sources=before_edit_src)
-            preflight_errors = list(preflight_info.get("errors") or [])
-        _idval_fixes = _contract.fix_nonpositive_id_validation(
-            ws, applied) or []
-        if _idval_fixes:
-            local_harness_authored.extend(
-                fix_provenance(f, phase=ph.get("id"))
-                for f in _idval_fixes)
-            _events.emit("deterministic_fix", phase=ph.get("id"),
-                         fixes=_idval_fixes)
-            _agent_log.log_action(
-                "executor",
-                f"Phase {ph.get('id')} deterministic id validation fix",
-                text=json.dumps(_idval_fixes, default=str),
-                phase=ph.get("id"))
-            preflight_info = ast_contract_preflight(
-                ws, task, ph, applied=applied,
-                before_sources=before_edit_src)
-            preflight_errors = list(preflight_info.get("errors") or [])
-        _idx_fixes = _contract.fix_index_helper_record_sync(
-            ws, applied) or []
-        if _idx_fixes:
-            local_harness_authored.extend(
-                fix_provenance(f, phase=ph.get("id"))
-                for f in _idx_fixes)
-            _events.emit("deterministic_fix", phase=ph.get("id"),
-                         fixes=_idx_fixes)
-            _agent_log.log_action(
-                "executor",
-                f"Phase {ph.get('id')} deterministic index sync fix",
-                text=json.dumps(_idx_fixes, default=str),
-                phase=ph.get("id"))
-            preflight_info = ast_contract_preflight(
-                ws, task, ph, applied=applied,
-                before_sources=before_edit_src)
-            preflight_errors = list(preflight_info.get("errors") or [])
-        _loop_guard_fixes = _contract.fix_loop_guard_iterable_bug(
-            ws, applied) or []
-        if _loop_guard_fixes:
-            local_harness_authored.extend(
-                fix_provenance(f, phase=ph.get("id"))
-                for f in _loop_guard_fixes)
-            _events.emit("deterministic_fix", phase=ph.get("id"),
-                         fixes=_loop_guard_fixes)
-            _agent_log.log_action(
-                "executor",
-                f"Phase {ph.get('id')} deterministic loop guard fix",
-                text=json.dumps(_loop_guard_fixes, default=str),
-                phase=ph.get("id"))
-            preflight_info = ast_contract_preflight(
-                ws, task, ph, applied=applied,
-                before_sources=before_edit_src)
-            preflight_errors = list(preflight_info.get("errors") or [])
-        _kw_fixes = _contract.fix_method_keyword_argument_names(
-            ws, applied) or []
-        if _kw_fixes:
-            local_harness_authored.extend(
-                fix_provenance(f, phase=ph.get("id"))
-                for f in _kw_fixes)
-            _events.emit("deterministic_fix", phase=ph.get("id"),
-                         fixes=_kw_fixes)
-            _agent_log.log_action(
-                "executor",
-                f"Phase {ph.get('id')} deterministic keyword arg fix",
-                text=json.dumps(_kw_fixes, default=str),
-                phase=ph.get("id"))
-            preflight_info = ast_contract_preflight(
-                ws, task, ph, applied=applied,
-                before_sources=before_edit_src)
-            preflight_errors = list(preflight_info.get("errors") or [])
-        _pfx_fixes = _contract.fix_prefix_rewrite_missing_separator(
-            ws, applied) or []
-        if _pfx_fixes:
-            local_harness_authored.extend(
-                fix_provenance(f, phase=ph.get("id"))
-                for f in _pfx_fixes)
-            _events.emit("deterministic_fix", phase=ph.get("id"),
-                         fixes=_pfx_fixes)
-            _agent_log.log_action(
-                "executor",
-                f"Phase {ph.get('id')} deterministic prefix separator fix",
-                text=json.dumps(_pfx_fixes, default=str),
-                phase=ph.get("id"))
-            preflight_info = ast_contract_preflight(
-                ws, task, ph, applied=applied,
-                before_sources=before_edit_src)
-            preflight_errors = list(preflight_info.get("errors") or [])
-        _oldpfx_fixes = _contract.fix_prefix_rewrite_uses_old_prefix(
-            ws, applied) or []
-        if _oldpfx_fixes:
-            local_harness_authored.extend(
-                fix_provenance(f, phase=ph.get("id"))
-                for f in _oldpfx_fixes)
-            _events.emit("deterministic_fix", phase=ph.get("id"),
-                         fixes=_oldpfx_fixes)
-            _agent_log.log_action(
-                "executor",
-                f"Phase {ph.get('id')} deterministic prefix variable fix",
-                text=json.dumps(_oldpfx_fixes, default=str),
-                phase=ph.get("id"))
-            preflight_info = ast_contract_preflight(
-                ws, task, ph, applied=applied,
-                before_sources=before_edit_src)
-            preflight_errors = list(preflight_info.get("errors") or [])
-        _mc_fixes = _contract.fix_missing_method_call_names(
-            ws, applied) or []
-        if _mc_fixes:
-            local_harness_authored.extend(
-                fix_provenance(f, phase=ph.get("id"))
-                for f in _mc_fixes)
-            _events.emit("deterministic_fix", phase=ph.get("id"),
-                         fixes=_mc_fixes)
-            _agent_log.log_action(
-                "executor",
-                f"Phase {ph.get('id')} deterministic method name fix",
-                text=json.dumps(_mc_fixes, default=str),
-                phase=ph.get("id"))
-            preflight_info = ast_contract_preflight(
-                ws, task, ph, applied=applied,
-                before_sources=before_edit_src)
-            preflight_errors = list(preflight_info.get("errors") or [])
-        _attr_fixes = _contract.fix_annotated_object_attribute_typos(
-            ws, applied) or []
-        if _attr_fixes:
-            local_harness_authored.extend(
-                fix_provenance(f, phase=ph.get("id"))
-                for f in _attr_fixes)
-            _events.emit("deterministic_fix", phase=ph.get("id"),
-                         fixes=_attr_fixes)
-            _agent_log.log_action(
-                "executor",
-                f"Phase {ph.get('id')} deterministic annotated attr fix",
-                text=json.dumps(_attr_fixes, default=str),
+                f"Phase {ph.get('id')} {_fx_label}",
+                text=json.dumps(_fx_fixes, default=str),
                 phase=ph.get("id"))
             preflight_info = ast_contract_preflight(
                 ws, task, ph, applied=applied,
@@ -2331,7 +2130,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
         if _ohf:
             # Include current source for every module named by the
             # failed relations (not just 4 truncated excerpts): the
-            # model otherwise guesses stale import blocks for adapters
+            # model otherwise guesses stale import blocks for modules
             # outside the phase's declared file list.
             extra_live = (extra_live + _ohf) if extra_live else _ohf
         rel_live = oracle_failed_relation_files(ws, oracle, oracle_verdict)
@@ -3007,235 +2806,24 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                             before_sources=before_edit_src)
                         preflight_errors = list(pf_rep.get("errors") or [])
                 if a3:
-                    _tf2 = _contract.fix_tuple_dataclass_replace_fields(
-                        ws, a3) or []
-                    if _tf2:
-                        attempt_record["tuple_field_fixes"] = _tf2
+                    for _fx in _contract.phase_applied_fixers():
+                        _fx_fixes = _fx.fn(ws, a3) or []
+                        if not _fx_fixes:
+                            continue
+                        _fx_key = (_fx.metadata.get("attempt_key")
+                                   or f"{_fx.id}_fixes")
+                        attempt_record[_fx_key] = _fx_fixes
                         local_harness_authored.extend(
                             fix_provenance(f, phase=ph.get("id"))
-                            for f in _tf2)
+                            for f in _fx_fixes)
                         _events.emit("deterministic_fix",
-                                     phase=ph.get("id"), fixes=_tf2)
+                                     phase=ph.get("id"), fixes=_fx_fixes)
+                        _fx_label = (_fx.metadata.get("log_label")
+                                     or _fx.description or _fx.id)
                         _agent_log.log_action(
                             "executor",
-                            f"Phase {ph.get('id')} deterministic tuple field fix",
-                            text=json.dumps(_tf2, default=str),
-                            phase=ph.get("id"))
-                        pf_rep = ast_contract_preflight(
-                            ws, task, ph, applied=a3,
-                            before_sources=before_edit_src)
-                        preflight_errors = list(pf_rep.get("errors") or [])
-                    _key2 = _contract.fix_container_membership_branch_key(
-                        ws, a3) or []
-                    if _key2:
-                        attempt_record["container_key_fixes"] = _key2
-                        local_harness_authored.extend(
-                            fix_provenance(f, phase=ph.get("id"))
-                            for f in _key2)
-                        _events.emit("deterministic_fix",
-                                     phase=ph.get("id"), fixes=_key2)
-                        _agent_log.log_action(
-                            "executor",
-                            f"Phase {ph.get('id')} deterministic container key fix",
-                            text=json.dumps(_key2, default=str),
-                            phase=ph.get("id"))
-                        pf_rep = ast_contract_preflight(
-                            ws, task, ph, applied=a3,
-                            before_sources=before_edit_src)
-                        preflight_errors = list(pf_rep.get("errors") or [])
-                    _comp2 = _contract.fix_identity_comprehension_flattening(
-                        ws, a3) or []
-                    if _comp2:
-                        attempt_record["comprehension_fixes"] = _comp2
-                        local_harness_authored.extend(
-                            fix_provenance(f, phase=ph.get("id"))
-                            for f in _comp2)
-                        _events.emit("deterministic_fix",
-                                     phase=ph.get("id"), fixes=_comp2)
-                        _agent_log.log_action(
-                            "executor",
-                            f"Phase {ph.get('id')} deterministic comprehension flatten",
-                            text=json.dumps(_comp2, default=str),
-                            phase=ph.get("id"))
-                        pf_rep = ast_contract_preflight(
-                            ws, task, ph, applied=a3,
-                            before_sources=before_edit_src)
-                        preflight_errors = list(pf_rep.get("errors") or [])
-                    _ret2 = _contract.fix_return_accumulator_typo(
-                        ws, a3) or []
-                    if _ret2:
-                        attempt_record["return_accumulator_fixes"] = _ret2
-                        local_harness_authored.extend(
-                            fix_provenance(f, phase=ph.get("id"))
-                            for f in _ret2)
-                        _events.emit("deterministic_fix",
-                                     phase=ph.get("id"), fixes=_ret2)
-                        _agent_log.log_action(
-                            "executor",
-                            f"Phase {ph.get('id')} deterministic return accumulator fix",
-                            text=json.dumps(_ret2, default=str),
-                            phase=ph.get("id"))
-                        pf_rep = ast_contract_preflight(
-                            ws, task, ph, applied=a3,
-                            before_sources=before_edit_src)
-                        preflight_errors = list(pf_rep.get("errors") or [])
-                    _deleg2 = _contract.fix_object_container_delegation(
-                        ws, a3) or []
-                    if _deleg2:
-                        attempt_record["container_delegation_fixes"] = _deleg2
-                        local_harness_authored.extend(
-                            fix_provenance(f, phase=ph.get("id"))
-                            for f in _deleg2)
-                        _events.emit("deterministic_fix",
-                                     phase=ph.get("id"), fixes=_deleg2)
-                        _agent_log.log_action(
-                            "executor",
-                            f"Phase {ph.get('id')} deterministic container delegation fix",
-                            text=json.dumps(_deleg2, default=str),
-                            phase=ph.get("id"))
-                        pf_rep = ast_contract_preflight(
-                            ws, task, ph, applied=a3,
-                            before_sources=before_edit_src)
-                        preflight_errors = list(pf_rep.get("errors") or [])
-                    _idval2 = _contract.fix_nonpositive_id_validation(
-                        ws, a3) or []
-                    if _idval2:
-                        attempt_record["id_validation_fixes"] = _idval2
-                        local_harness_authored.extend(
-                            fix_provenance(f, phase=ph.get("id"))
-                            for f in _idval2)
-                        _events.emit("deterministic_fix",
-                                     phase=ph.get("id"), fixes=_idval2)
-                        _agent_log.log_action(
-                            "executor",
-                            f"Phase {ph.get('id')} deterministic id validation fix",
-                            text=json.dumps(_idval2, default=str),
-                            phase=ph.get("id"))
-                        pf_rep = ast_contract_preflight(
-                            ws, task, ph, applied=a3,
-                            before_sources=before_edit_src)
-                        preflight_errors = list(pf_rep.get("errors") or [])
-                    _idx2 = _contract.fix_index_helper_record_sync(
-                        ws, a3) or []
-                    if _idx2:
-                        attempt_record["index_sync_fixes"] = _idx2
-                        local_harness_authored.extend(
-                            fix_provenance(f, phase=ph.get("id"))
-                            for f in _idx2)
-                        _events.emit("deterministic_fix",
-                                     phase=ph.get("id"), fixes=_idx2)
-                        _agent_log.log_action(
-                            "executor",
-                            f"Phase {ph.get('id')} deterministic index sync fix",
-                            text=json.dumps(_idx2, default=str),
-                            phase=ph.get("id"))
-                        pf_rep = ast_contract_preflight(
-                            ws, task, ph, applied=a3,
-                            before_sources=before_edit_src)
-                        preflight_errors = list(pf_rep.get("errors") or [])
-                    _lg2 = _contract.fix_loop_guard_iterable_bug(
-                        ws, a3) or []
-                    if _lg2:
-                        attempt_record["loop_guard_fixes"] = _lg2
-                        local_harness_authored.extend(
-                            fix_provenance(f, phase=ph.get("id"))
-                            for f in _lg2)
-                        _events.emit("deterministic_fix",
-                                     phase=ph.get("id"), fixes=_lg2)
-                        _agent_log.log_action(
-                            "executor",
-                            f"Phase {ph.get('id')} deterministic loop guard fix",
-                            text=json.dumps(_lg2, default=str),
-                            phase=ph.get("id"))
-                        pf_rep = ast_contract_preflight(
-                            ws, task, ph, applied=a3,
-                            before_sources=before_edit_src)
-                        preflight_errors = list(pf_rep.get("errors") or [])
-                    _kw2 = _contract.fix_method_keyword_argument_names(
-                        ws, a3) or []
-                    if _kw2:
-                        attempt_record["keyword_arg_fixes"] = _kw2
-                        local_harness_authored.extend(
-                            fix_provenance(f, phase=ph.get("id"))
-                            for f in _kw2)
-                        _events.emit("deterministic_fix",
-                                     phase=ph.get("id"), fixes=_kw2)
-                        _agent_log.log_action(
-                            "executor",
-                            f"Phase {ph.get('id')} deterministic keyword arg fix",
-                            text=json.dumps(_kw2, default=str),
-                            phase=ph.get("id"))
-                        pf_rep = ast_contract_preflight(
-                            ws, task, ph, applied=a3,
-                            before_sources=before_edit_src)
-                        preflight_errors = list(pf_rep.get("errors") or [])
-                    _pfx2 = _contract.fix_prefix_rewrite_missing_separator(
-                        ws, a3) or []
-                    if _pfx2:
-                        attempt_record["prefix_separator_fixes"] = _pfx2
-                        local_harness_authored.extend(
-                            fix_provenance(f, phase=ph.get("id"))
-                            for f in _pfx2)
-                        _events.emit("deterministic_fix",
-                                     phase=ph.get("id"), fixes=_pfx2)
-                        _agent_log.log_action(
-                            "executor",
-                            f"Phase {ph.get('id')} deterministic prefix separator fix",
-                            text=json.dumps(_pfx2, default=str),
-                            phase=ph.get("id"))
-                        pf_rep = ast_contract_preflight(
-                            ws, task, ph, applied=a3,
-                            before_sources=before_edit_src)
-                        preflight_errors = list(pf_rep.get("errors") or [])
-                    _oldpfx2 = _contract.fix_prefix_rewrite_uses_old_prefix(
-                        ws, a3) or []
-                    if _oldpfx2:
-                        attempt_record["prefix_variable_fixes"] = _oldpfx2
-                        local_harness_authored.extend(
-                            fix_provenance(f, phase=ph.get("id"))
-                            for f in _oldpfx2)
-                        _events.emit("deterministic_fix",
-                                     phase=ph.get("id"), fixes=_oldpfx2)
-                        _agent_log.log_action(
-                            "executor",
-                            f"Phase {ph.get('id')} deterministic prefix variable fix",
-                            text=json.dumps(_oldpfx2, default=str),
-                            phase=ph.get("id"))
-                        pf_rep = ast_contract_preflight(
-                            ws, task, ph, applied=a3,
-                            before_sources=before_edit_src)
-                        preflight_errors = list(pf_rep.get("errors") or [])
-                    _mc2 = _contract.fix_missing_method_call_names(
-                        ws, a3) or []
-                    if _mc2:
-                        attempt_record["method_call_fixes"] = _mc2
-                        local_harness_authored.extend(
-                            fix_provenance(f, phase=ph.get("id"))
-                            for f in _mc2)
-                        _events.emit("deterministic_fix",
-                                     phase=ph.get("id"), fixes=_mc2)
-                        _agent_log.log_action(
-                            "executor",
-                            f"Phase {ph.get('id')} deterministic method name fix",
-                            text=json.dumps(_mc2, default=str),
-                            phase=ph.get("id"))
-                        pf_rep = ast_contract_preflight(
-                            ws, task, ph, applied=a3,
-                            before_sources=before_edit_src)
-                        preflight_errors = list(pf_rep.get("errors") or [])
-                    _attr2 = _contract.fix_annotated_object_attribute_typos(
-                        ws, a3) or []
-                    if _attr2:
-                        attempt_record["annotated_attr_fixes"] = _attr2
-                        local_harness_authored.extend(
-                            fix_provenance(f, phase=ph.get("id"))
-                            for f in _attr2)
-                        _events.emit("deterministic_fix",
-                                     phase=ph.get("id"), fixes=_attr2)
-                        _agent_log.log_action(
-                            "executor",
-                            f"Phase {ph.get('id')} deterministic annotated attr fix",
-                            text=json.dumps(_attr2, default=str),
+                            f"Phase {ph.get('id')} {_fx_label}",
+                            text=json.dumps(_fx_fixes, default=str),
                             phase=ph.get("id"))
                         pf_rep = ast_contract_preflight(
                             ws, task, ph, applied=a3,

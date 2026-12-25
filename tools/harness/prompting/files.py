@@ -337,7 +337,7 @@ def local_dependency_files(ws: Path, ph: dict | None, task: dict | None = None,
     """Current source of local modules imported by the phase's target files.
 
     Repair prompts often fail on a contract defined in an imported sibling
-    module (for example a frozen dataclass); include those small local
+    module (for example a shared data model); include those small local
     dependencies so the model can see the actual class/field definition.
     """
     base_paths = []
@@ -830,10 +830,15 @@ def inline_unknowns_context(ws: Path, unknowns, max_files: int = 2,
             cands.append(p)
     idents: list[str] = []
     stop = {"what", "where", "how", "does", "the", "and", "for", "from", "with",
-            "that", "this", "into", "when", "exact", "rules", "store", "stored",
-            "written", "read", "update", "persists", "persist", "return", "type",
-            "transaction", "transactions", "schema", "column", "format", "bulk",
-            "dedupe", "sorting", "normalisation", "normalization"}
+            "that", "this", "into", "when", "exact", "which", "should", "would",
+            "could", "about", "between", "after", "before", "while", "there",
+            "these", "those", "their", "then", "than", "also", "only", "must",
+            "have", "has", "had", "been", "being", "will", "shall", "can", "may",
+            "not", "but", "all", "any", "each", "some", "same", "other", "more",
+            "most", "less", "least", "used", "uses", "using", "make", "makes",
+            "made", "given", "take", "takes", "taken", "return", "returns",
+            "returned", "call", "calls", "called", "value", "values", "field",
+            "fields", "record", "records", "entry", "entries", "item", "items"}
     for m in re.finditer(r"\b([A-Za-z_]\w{2,})\b", joined):
         nm = m.group(1)
         if nm.lower() in stop or nm in idents:

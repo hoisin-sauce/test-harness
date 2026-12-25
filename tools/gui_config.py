@@ -308,7 +308,7 @@ FIELDS: list[dict[str, Any]] = [
      "default": True, "env": "HARNESS_MUTMUT"},
     {"key": "HARNESS_MUTATION_STRICT", "group": "harness", "label": "Strengthen tests on mutation gaps", "kind": "bool",
      "default": True, "env": "HARNESS_MUTATION_STRICT"},
-    {"key": "HARNESS_DETERMINISTIC_FIXERS", "group": "harness", "label": "Task-specific deterministic fixers", "kind": "bool",
+    {"key": "HARNESS_DETERMINISTIC_FIXERS", "group": "harness", "label": "Enable deterministic contract fixers", "kind": "bool",
      "default": False, "env": "HARNESS_DETERMINISTIC_FIXERS"},
     {"key": "HARNESS_MERGE_UNRESOLVED", "group": "harness", "label": "Merge unresolved parallel branches", "kind": "bool",
      "default": False, "env": "HARNESS_MERGE_UNRESOLVED"},

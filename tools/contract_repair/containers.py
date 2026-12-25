@@ -802,8 +802,9 @@ def fix_index_helper_record_sync(ws: Path, paths: list[str] | None = None,
     Detects functions that fetch a record via ``obj.get(id)``, mutate an
     index mapping ``obj.<index>`` with setdefault/add or get/discard, but never
     update the canonical record mapping used by the class's ``get`` method.
-    Inserts ``dataclasses.replace`` update of the record's tuple field
-    ``tags`` (add: sorted set union; remove: filter) before the index mutation.
+    Inserts ``dataclasses.replace`` update of the record field referenced in
+    its membership checks (add: sorted set union; remove: filter) before the
+    index mutation.
     """
     if not paths:
         return []
@@ -872,7 +873,7 @@ def fix_index_helper_record_sync(ws: Path, paths: list[str] | None = None,
             if not obj_param or not cls_name:
                 continue
             records_attr = class_records[cls_name]
-            # find record fetch variable: note = obj.get(id_param)
+            # locate the fetched record variable: record = obj.get(id_param)
             record_var = None
             id_param = None
             for node in ast.walk(fn):
@@ -898,6 +899,29 @@ def fix_index_helper_record_sync(ws: Path, paths: list[str] | None = None,
             if not record_var or not id_param:
                 continue
             if f"{obj_param}.{records_attr}[" in fn_src:
+                continue
+            # Derive the mutated record field from membership checks on the
+            # fetched record (or, failing that, any attribute read from it).
+            record_attrs: list[str] = []
+            for cmp_node in ast.walk(fn):
+                if not isinstance(cmp_node, ast.Compare):
+                    continue
+                operands = [cmp_node.left] + list(cmp_node.comparators)
+                for operand in operands:
+                    if (isinstance(operand, ast.Attribute)
+                            and isinstance(operand.value, ast.Name)
+                            and operand.value.id == record_var):
+                        record_attrs.append(operand.attr)
+            for node in ast.walk(fn):
+                if (isinstance(node, ast.Attribute)
+                        and isinstance(node.value, ast.Name)
+                        and node.value.id == record_var):
+                    record_attrs.append(node.attr)
+            record_field = next(
+                (a for a in record_attrs
+                 if a not in {"id", "name", "key"} and not a.startswith("_")),
+                None)
+            if not record_field:
                 continue
             index_vars: dict[str, str] = {}
             for node in ast.walk(fn):
@@ -932,7 +956,7 @@ def fix_index_helper_record_sync(ws: Path, paths: list[str] | None = None,
                     indent = lines[li][:len(lines[li]) - len(lines[li].lstrip())]
                     update = (f"{indent}{obj_param}.{records_attr}[{id_param}] = "
                               f"dataclasses.replace({record_var}, "
-                              f"tags=tuple(t for t in {record_var}.tags "
+                              f"{record_field}=tuple(t for t in {record_var}.{record_field} "
                               f"if t != {key}))\n")
                     edits[li] = update + lines[li]
                     changes.append({"function": fn.name, "action": "sync_remove",
@@ -956,7 +980,7 @@ def fix_index_helper_record_sync(ws: Path, paths: list[str] | None = None,
                     indent = lines[li][:len(lines[li]) - len(lines[li].lstrip())]
                     update = (f"{indent}{obj_param}.{records_attr}[{id_param}] = "
                               f"dataclasses.replace({record_var}, "
-                              f"tags=tuple(sorted(set({record_var}.tags) | "
+                              f"{record_field}=tuple(sorted(set({record_var}.{record_field}) | "
                               f"{{{key}}})))\n")
                     edits[li] = update + lines[li]
                     changes.append({"function": fn.name, "action": "sync_add",
@@ -982,7 +1006,7 @@ def fix_index_helper_record_sync(ws: Path, paths: list[str] | None = None,
                     indent = lines[li][:len(lines[li]) - len(lines[li].lstrip())]
                     update = (f"{indent}{obj_param}.{records_attr}[{id_param}] = "
                               f"dataclasses.replace({record_var}, "
-                              f"tags=tuple(t for t in {record_var}.tags "
+                              f"{record_field}=tuple(t for t in {record_var}.{record_field} "
                               f"if t != {key}))\n")
                     edits[li] = update + lines[li]
                     changes.append({"function": fn.name, "action": "sync_remove",

@@ -1315,23 +1315,29 @@ def _import_module_names(path: Path) -> set[str]:
 
 
 def _closest_import_name(bad: str, valid: set[str]) -> str | None:
+    """Map an unresolved imported name to a uniquely plausible sibling symbol."""
     if bad in valid:
         return bad
-    if bad.startswith("register_"):
-        cands = sorted(n for n in valid if n.startswith("register_"))
+    words = _symbol_tokens(bad)
+    if "_" in bad:
+        prefix = bad.split("_", 1)[0] + "_"
+        cands = sorted(n for n in valid if n.startswith(prefix))
         if len(cands) == 1:
             return cands[0]
-    if "Adapter" in bad:
-        cands = sorted(n for n in valid if n.endswith("Adapter"))
-        base = [n for n in cands if "Base" in n]
-        if len(base) == 1:
-            return base[0]
-        if len(cands) == 1:
-            return cands[0]
-    if bad.endswith("Error"):
-        cands = sorted(n for n in valid if n.endswith("Error"))
-        if len(cands) == 1:
-            return cands[0]
+    if words:
+        suffix = words[-1]
+        matching = sorted(
+            n for n in valid
+            if _symbol_tokens(n) and _symbol_tokens(n)[-1] == suffix)
+        if len(matching) == 1:
+            return matching[0]
+        # Ambiguous role suffix (e.g. several classes ending in a common role):
+        # prefer a conventional abstract/base declaration when unique.
+        base_markers = {"base", "abstract", "default", "generic"}
+        marked = [n for n in matching
+                  if base_markers & set(_symbol_tokens(n))]
+        if len(marked) == 1:
+            return marked[0]
     scored = sorted(
         ((difflib.SequenceMatcher(None, bad, n).ratio(), n)
          for n in valid if n and not n.startswith("_")),
@@ -1787,7 +1793,7 @@ def fix_duplicate_top_assignments(ws: Path, text: str = "", *,
 
 def _oracle_source_contract(ws: Path, oracle: dict | None
                             ) -> tuple[dict[str, str], dict[str, set[str]], str]:
-    """Extract source->kind/capabilities contract from an oracle relation file."""
+    """Extract member->category and member->attribute-tag sets from an oracle file."""
     if not isinstance(oracle, dict) or not oracle.get("file"):
         return {}, {}, ""
     try:
@@ -1826,7 +1832,8 @@ def _oracle_source_contract(ws: Path, oracle: dict | None
                 score += 1
         if score > best_score:
             best, best_score = pairs, score
-    caps: dict[str, set[str]] = {}
+    tag_entries: list[tuple[str, str, list[str]]] = []
+    attr_counts: dict[str, int] = {}
     for node in ast.walk(tree):
         if not isinstance(node, ast.For) or not isinstance(node.iter, (ast.Tuple, ast.List)):
             continue
@@ -1840,11 +1847,18 @@ def _oracle_source_contract(ws: Path, oracle: dict | None
                     and len(sub.comparators) == 1
                     and isinstance(sub.left, ast.Constant)
                     and isinstance(sub.left.value, str)
-                    and isinstance(sub.comparators[0], ast.Attribute)
-                    and sub.comparators[0].attr == "capabilities"):
-                cap = sub.left.value
-                for nm in names:
-                    caps.setdefault(nm, set()).add(cap)
+                    and isinstance(sub.comparators[0], ast.Attribute)):
+                attr = sub.comparators[0].attr
+                tag_entries.append((attr, sub.left.value, names))
+                attr_counts[attr] = attr_counts.get(attr, 0) + 1
+    caps: dict[str, set[str]] = {}
+    if attr_counts:
+        target_attr = max(sorted(attr_counts), key=lambda a: attr_counts[a])
+        for attr, tag, names in tag_entries:
+            if attr != target_attr:
+                continue
+            for nm in names:
+                caps.setdefault(nm, set()).add(tag)
     prefix = ""
     m = re.search(r"""import_module\(\s*f["']([A-Za-z_][\w.]*)\.\{""", src)
     if m:

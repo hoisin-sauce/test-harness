@@ -188,7 +188,7 @@ def fix_function_local_undefined_references(
     parameters/variables using three conservative signals:
 
     * exception-message token overlap (e.g. a variable interpolated in an
-      "Unknown note id" error maps to the function's ``note_id`` parameter),
+      "unknown item" error maps to the function's ``item_id`` parameter),
     * membership-test context (the nearest preceding local assigned from a
       non-builtin call is the intended element),
     * close lexical match to an in-scope local.

@@ -159,6 +159,24 @@ def test_contract_repair_package_registry_and_legacy_api():
         # legacy exports are the same callable objects
         assert getattr(cr, spec.id) is spec.fn
     assert cr.get_fixer("missing_fixer") is None
+    applied = cr.phase_applied_fixers()
+    assert [s.id for s in applied] == [
+        "fix_tuple_dataclass_replace_fields",
+        "fix_container_membership_branch_key",
+        "fix_identity_comprehension_flattening",
+        "fix_return_accumulator_typo",
+        "fix_object_container_delegation",
+        "fix_nonpositive_id_validation",
+        "fix_index_helper_record_sync",
+        "fix_loop_guard_iterable_bug",
+        "fix_method_keyword_argument_names",
+        "fix_prefix_rewrite_missing_separator",
+        "fix_prefix_rewrite_uses_old_prefix",
+        "fix_missing_method_call_names",
+        "fix_annotated_object_attribute_typos",
+    ]
+    assert all(s.metadata.get("attempt_key") and s.metadata.get("log_label")
+               for s in applied)
     assert cr.run_named_fixers(ROOT, ["missing_fixer"], context={}) == []
 
 
@@ -331,3 +349,36 @@ def test_runtime_prompting_extraction_proxy_monkeypatch_compat(monkeypatch):
     monkeypatch.setattr(ta, "_post", lambda *a, **k: {"content": "{}", "timings": {}})
     assert ta.executor_native_enabled() is False
     assert rt_transport._post is pr_protocol._post  # shared proxy object
+
+
+def test_import_name_and_oracle_contract_generalized_matching(tmp_path):
+    from harness import analysis
+
+    assert analysis._closest_import_name(
+        "send_message", {"send_payload", "read_value"}) == "send_payload"
+    assert analysis._closest_import_name(
+        "RoadVehicle", {"BaseVehicle", "CachedVehicle"}) == "BaseVehicle"
+    assert analysis._closest_import_name(
+        "LookupFault", {"ResourceFault"}) == "ResourceFault"
+    assert analysis._closest_import_name(
+        "CompletelyDifferent", {"send_payload"}) is None
+
+    ws = tmp_path / "ws"
+    pkg = ws / "pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "red.py").write_text("X = 1\n", encoding="utf-8")
+    (pkg / "blue.py").write_text("X = 2\n", encoding="utf-8")
+    rel = pkg / "relations.py"
+    rel.write_text(
+        "KIND_MAP = {'red': 'primary', 'blue': 'secondary'}\n"
+        "TAGS = {}\n"
+        "for _name in ('red', 'blue'):\n"
+        "    for _spec in [object()]:\n"
+        "        if 'fast' in _spec.attributes:\n"
+        "            TAGS.setdefault(_name, set()).add('fast')\n",
+        encoding="utf-8")
+    kinds, tags, prefix = analysis._oracle_source_contract(
+        ws, {"file": str(rel)})
+    assert kinds == {"red": "primary", "blue": "secondary"}
+    assert tags == {"red": {"fast"}, "blue": {"fast"}}
+    assert prefix == ""

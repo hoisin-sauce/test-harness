@@ -13,7 +13,7 @@ import workspace_guard as _wg
 
 
 def _sqlite_cache_class_info(cls: ast.ClassDef, src: str):
-    """Return cache-like class metadata for a sqlite-backed get/put class."""
+    """Return metadata for a sqlite-backed key/value storage class."""
     methods = {n.name: n for n in cls.body if isinstance(n, ast.FunctionDef)}
     if not {"__init__", "get", "put"} <= set(methods):
         return None
@@ -60,27 +60,67 @@ def _sqlite_cache_class_info(cls: ast.ClassDef, src: str):
         return None
     table = max(sorted(tables), key=lambda k: tables[k])
     cols: list[str] = []
+    primary_keys: set[str] = set()
     for node in ast.walk(ast.parse(src)):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            m = re.search(
-                rf"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?{re.escape(table)}"
-                r"\s*\((.*?)\)\s*;", node.value, re.I | re.S)
-            if m:
-                for part in m.group(1).split(","):
-                    c = part.strip().split()
-                    if c:
-                        cols.append(c[0].strip('"`[]'))
-                break
-        if cols:
-            break
-    prefix_col = None
-    for cand in ("source", "kind", "name", "key"):
-        if cand in cols:
-            prefix_col = cand
-            break
-    if prefix_col is None:
-        prefix_col = next((c for c in cols if c not in {"cache_key", "id"}),
-                          cols[0] if cols else "source")
+        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+            continue
+        sql_text = node.value
+        m = re.search(
+            rf"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?{re.escape(table)}"
+            r"\s*\(", sql_text, re.I)
+        if not m:
+            continue
+        start = m.end()
+        depth = 1
+        body = ""
+        for i in range(start, len(sql_text)):
+            ch = sql_text[i]
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    body = sql_text[start:i]
+                    break
+        if not body:
+            continue
+        parts: list[str] = []
+        depth = 0
+        start = 0
+        for i, ch in enumerate(body):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth = max(0, depth - 1)
+            elif ch == "," and depth == 0:
+                parts.append(body[start:i])
+                start = i + 1
+        parts.append(body[start:])
+        for part in parts:
+            tokens = part.strip().split()
+            if not tokens or tokens[0].upper() in {"PRIMARY", "FOREIGN",
+                                                    "UNIQUE", "CHECK",
+                                                    "CONSTRAINT"}:
+                if tokens:
+                    tpk = re.search(r"PRIMARY\s+KEY\s*\(([^)]*)\)", part,
+                                    re.I)
+                    if tpk:
+                        for k in tpk.group(1).split(","):
+                            primary_keys.add(k.strip().strip('"`[]'))
+                continue
+            col = tokens[0].strip('"`[]')
+            cols.append(col)
+            if re.search(r"\bPRIMARY\s+KEY\b", part, re.I):
+                primary_keys.add(col)
+        break
+    if cols:
+        non_pk = [c for c in cols
+                  if c not in primary_keys and c.lower() not in {"id"}]
+        if not non_pk:
+            non_pk = [c for c in cols if c not in primary_keys] or cols
+        prefix_col = non_pk[0]
+    else:
+        prefix_col = "key"
     return {"methods": methods, "conn_attr": conn_attr,
             "table": table, "prefix_col": prefix_col}
 
@@ -210,7 +250,7 @@ def fix_reused_cursor_fetch(ws: Path, text: str = "",
 def fix_sqlite_cache_contract(ws: Path, task: dict | None = None,
                               preflight_info: dict | None = None,
                               on_before_write=None) -> list[dict]:
-    """Generate missing constructor kwargs/methods on sqlite cache classes.
+    """Generate missing constructor kwargs/methods on sqlite-backed stores.
 
     Evidence-driven from preflight missing symbols/kwargs (never hard-coded
     class/member names): adds required constructor kwargs and stores them on

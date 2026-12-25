@@ -1,0 +1,185 @@
+"""Regression tests for the Phase 0-4 harness refactor.
+
+Covers central configuration/context, dynamic repository roots, contract
+repair package registry/legacy API, and extracted editing module facades.
+"""
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+import harness
+from harness.config import HarnessConfig, default_harness_root
+from harness.context import CancelToken, PhaseContext, RunContext, RunState
+
+TOOLS = Path(__file__).resolve().parent
+ROOT = TOOLS.parent
+
+
+def test_config_defaults_and_dynamic_root(monkeypatch):
+    for key in list(os.environ):
+        if key.startswith("HARNESS_"):
+            monkeypatch.delenv(key, raising=False)
+    cfg = HarnessConfig.from_env()
+    assert default_harness_root() == ROOT
+    assert cfg.paths.root == ROOT
+    assert cfg.paths.tasks_dir == ROOT / "buildchain" / "longscope"
+    assert cfg.server.exec_port == 8091
+    assert cfg.server.plan_port == 8092
+    assert cfg.execution.repair_attempts == 4
+    assert cfg.execution.repair_prefetch == "fork"
+    assert cfg.execution.self_review is False
+    assert cfg.execution.typecheck == "fast"
+    assert cfg.execution.deadline_ts is None
+
+
+def test_config_parses_env_and_compatibility_semantics(monkeypatch):
+    monkeypatch.setenv("HARNESS_REPAIR_ATTEMPTS", "7")
+    monkeypatch.setenv("HARNESS_SELF_REVIEW", "1")
+    monkeypatch.setenv("HARNESS_REPAIR_PREFETCH", "off")
+    monkeypatch.setenv("HARNESS_NEXT_PHASE_PREFETCH", "1")
+    monkeypatch.setenv("HARNESS_TYPECHECK", "invalid-mode")
+    monkeypatch.setenv("HARNESS_DEADLINE_TS", "1234.5")
+    monkeypatch.setenv("HARNESS_ROOT", str(ROOT))
+    cfg = HarnessConfig.from_env()
+    assert cfg.execution.repair_attempts == 7
+    assert cfg.execution.self_review is True
+    assert cfg.execution.repair_prefetch == "off"
+    assert cfg.execution.next_phase_prefetch is True
+    assert cfg.execution.typecheck == "fast"
+    assert cfg.execution.deadline_ts == 1234.5
+    assert cfg.paths.root == ROOT.resolve()
+
+    # legacy next-phase alias applies only when primary flag is unset/default
+    monkeypatch.delenv("HARNESS_REPAIR_PREFETCH", raising=False)
+    monkeypatch.setenv("HARNESS_NEXT_PHASE_PREFETCH", "1")
+    assert HarnessConfig.from_env().execution.repair_prefetch == "next_phase"
+
+    # invalid/negative deadline is disabled, matching legacy deadline_ts()
+    monkeypatch.setenv("HARNESS_DEADLINE_TS", "-5")
+    assert HarnessConfig.from_env().execution.deadline_ts is None
+
+
+def test_twoagent_legacy_env_helpers_use_config(monkeypatch):
+    import longscope_twoagent as ta
+    monkeypatch.setenv("HARNESS_REPAIR_ATTEMPTS", "6")
+    monkeypatch.setenv("HARNESS_SELF_REVIEW", "yes")
+    monkeypatch.setenv("HARNESS_REPAIR_PREFETCH", "next")
+    monkeypatch.setenv("HARNESS_FAIL_FAST_PHASE", "1")
+    monkeypatch.setenv("HARNESS_TYPECHECK", "mypy")
+    monkeypatch.setenv("HARNESS_REQUIRE_TYPED", "true")
+    monkeypatch.setenv("HARNESS_ERROR_ORIGIN_TURN", "on")
+    monkeypatch.setenv("HARNESS_ERROR_ORIGIN_MAX", "5")
+    assert ta.repair_max_attempts() == 6
+    assert ta.self_review_enabled() is True
+    assert ta.prefetch_mode() == "next_phase"
+    assert ta.fail_fast_phase_enabled() is True
+    assert ta.typecheck_mode() == "mypy"
+    assert ta.require_typed_enabled() is True
+    assert ta.error_origin_turn_enabled() is True
+    assert ta.error_origin_max_per_phase() == 5
+    assert ta.deadline_passed() is False
+
+
+def test_core_roots_are_dynamic_and_not_hardcoded():
+    import longscope_task as lt
+    import longscope_twoagent as ta
+    import oracle
+
+    assert ta.ROOT == default_harness_root() == ROOT
+    assert lt.ROOT == default_harness_root() == ROOT
+    assert oracle.ROOT == default_harness_root() == ROOT
+    for rel in ("longscope_twoagent.py", "longscope_task.py", "oracle.py"):
+        text = (TOOLS / rel).read_text(encoding="utf-8")
+        assert "Z:\\ivy-harness" not in text, rel
+
+
+def test_run_context_cancel_and_deadline():
+    cfg = HarnessConfig.from_env({"HARNESS_DEADLINE_TS": "1"})
+    ctx = RunContext.create(ROOT, {"phases": [{"id": 1}]}, "/tmp/log.md",
+                            config=cfg)
+    assert isinstance(ctx.state, RunState)
+    assert ctx.state.phases == [{"id": 1}]
+    assert ctx.deadline_passed(now=2.0) is True
+    assert ctx.deadline_passed(now=0.5) is False
+    tok = CancelToken()
+    hits = []
+    tok.on_cancel(lambda: hits.append("cancelled"))
+    assert tok.cancel() is True
+    assert tok.cancel() is False
+    assert tok.cancelled() is True and tok.is_cancelled() is True
+    assert hits == ["cancelled"]
+    assert tok.wait(0.01) is True
+    tok.reset()
+    assert tok.cancelled() is False
+    pc = PhaseContext(phase_id=2, phase_paths=["a.py"])
+    assert pc.phase_id == 2 and pc.phase_paths == ["a.py"]
+    # top-level package exports stay available
+    assert harness.RunContext is RunContext
+
+
+def test_contract_repair_package_registry_and_legacy_api():
+    import contract_repair as cr
+    from contract_repair import registry
+
+    names = set(cr.fixer_names())
+    assert len(cr.FIXERS) == 20
+    assert len(names) == 20
+    assert {
+        "fix_visible_contract", "fix_counter_recording",
+        "fix_reused_cursor_fetch", "fix_sqlite_cache_contract",
+        "fix_self_attribute_and_row_key_typos",
+        "fix_unknown_self_mapping_attribute",
+        "fix_annotated_object_attribute_typos",
+        "fix_method_keyword_argument_names",
+        "fix_missing_method_call_names",
+        "fix_function_local_undefined_references",
+        "fix_tuple_dataclass_replace_fields",
+        "fix_container_membership_branch_key",
+        "fix_object_container_delegation",
+        "fix_return_accumulator_typo",
+        "fix_identity_comprehension_flattening",
+        "fix_loop_guard_iterable_bug",
+        "fix_index_helper_record_sync",
+        "fix_nonpositive_id_validation",
+        "fix_prefix_rewrite_uses_old_prefix",
+        "fix_prefix_rewrite_missing_separator",
+    } <= names
+    for spec in cr.iter_fixers():
+        assert isinstance(spec, registry.FixerSpec)
+        assert callable(spec.fn)
+        assert spec.group in {"api", "retry", "storage", "names",
+                              "containers", "patterns"}
+        assert cr.get_fixer(spec.id) is spec
+        # legacy exports are the same callable objects
+        assert getattr(cr, spec.id) is spec.fn
+    assert cr.get_fixer("missing_fixer") is None
+    assert cr.run_named_fixers(ROOT, ["missing_fixer"], context={}) == []
+
+
+def test_editing_extraction_preserves_legacy_facades(tmp_path):
+    import longscope_twoagent as ta
+    from harness import editing
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "pkg").mkdir()
+    (ws / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+    (ws / "pkg" / "m.py").write_text("def f(x):\n    return x + 1\n",
+                                     encoding="utf-8")
+    ckpt = ta.snapshot_workspace_checkpoint(ws, "t")
+    (ws / "pkg" / "m.py").write_text("def f(x):\n    return x + 2\n",
+                                     encoding="utf-8")
+    res = ta.restore_workspace_checkpoint(ws, ckpt)
+    assert res.get("ok") is True
+    assert "return x + 1" in (ws / "pkg" / "m.py").read_text(encoding="utf-8")
+    ta.cleanup_workspace_checkpoint(ckpt)
+    # wrappers delegate to the extracted module implementation
+    assert ta.snapshot_workspace_checkpoint is not editing.snapshot_workspace_checkpoint
+    problems, _warnings = ta.doc_audit("def f(a):\n    pass\n",
+                                       "def f(a, b):\n    pass\n")
+    assert problems == []
+    assert ta._strip_dot_slash("./a/b.py") == "a/b.py"

@@ -42,6 +42,28 @@ class CancelToken:
                 pass
         return True
 
+    def on_cancel(self, cb: Callable[[], None]):
+        """Register a callback invoked once on cancellation."""
+        with self._lock:
+            if self._event.is_set():
+                fire = True
+            else:
+                self._callbacks.append(cb)
+                fire = False
+        if fire:
+            try:
+                cb()
+            except Exception:
+                pass
+        return cb
+
+    def remove_callback(self, cb: Callable[[], None]) -> None:
+        with self._lock:
+            try:
+                self._callbacks.remove(cb)
+            except ValueError:
+                pass
+
     def wait(self, timeout: float | None = None) -> bool:
         return self._event.wait(timeout)
 

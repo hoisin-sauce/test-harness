@@ -24,15 +24,18 @@ class FixerSpec:
     metadata: dict = field(default_factory=dict)
 
 
-def _spec(fn, group, params, description, **metadata):
-    return FixerSpec(id=fn.__name__, fn=fn, group=group, params=tuple(params),
-                     description=description, metadata=dict(metadata))
+def _spec(fn, group, params, description, *, fixer_id: str | None = None,
+          **metadata):
+    return FixerSpec(id=fixer_id or fn.__name__, fn=fn, group=group,
+                     params=tuple(params), description=description,
+                     metadata=dict(metadata))
 
 
 FIXERS: tuple[FixerSpec, ...] = (
     _spec(api_contracts.fix_visible_contract, "api",
           ("fix_text", "task", "on_before_write"),
-          "Repair registry/module wiring from visible declarative contract."),
+          "Repair registry/module wiring from visible declarative contract.",
+          fixer_id="fix_visible_contract"),
     _spec(retry.fix_counter_recording, "retry",
           ("evidence_text", "on_before_write"),
           "Wire sibling counter recorder calls into retry loops."),

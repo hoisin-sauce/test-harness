@@ -82,8 +82,12 @@ def check_plan(plan: dict, task: dict, ws: Path) -> list[str]:
     else:
         errs.append("plan phases must be a list")
         phases = []
-    if len(phases) < 3:
-        errs.append(f"plan has {len(phases)} phases, need >= 3")
+    raw_task_phases = task.get("phases")
+    min_phases = (len(raw_task_phases)
+                  if isinstance(raw_task_phases, list) and raw_task_phases
+                  else 3)
+    if len(phases) < min_phases:
+        errs.append(f"plan has {len(phases)} phases, need >= {min_phases}")
     ids = set()
     id_types = set()
     for p in phases:

@@ -165,6 +165,22 @@ rule set.
   Once a path had a find0 rejection in an earlier repair attempt, find/replace
   edits for that path are disabled on subsequent attempts (`forbid_find_paths`);
   the immediate corrected retry within the same attempt remains allowed.
+  Policy-disabled find/replace rejections (`find/replace disabled`) are
+  classified as `find0` for compatibility but are distinguished from real
+  anchor misses (`find occurs 0x`) in executor accounting: they do not consume
+  the per-file find0 limit or abort a phase. Reaching the limit keeps attempts
+  alive and requires symbol/line-range/whole_file edits (including stalled
+  repair strategy selection), tracking real and policy rejections separately
+  (`find0_by_path` vs `find0_policy_by_path`).
+  Fatal preflight rollback runs conservative undefined-name/import repairs
+  first (including the bad-import-name fixer) so fixable errors are not rolled
+  back. Rollback supports targeted per-file restoration: new fatal/gate errors
+  naming edited files restore only those files from the attempt (or retry)
+  checkpoint, re-gate/re-evaluate, and preserve valid edits to other files;
+  applied paths are recomputed from files that actually exist after rollback
+  (avoiding stale `applied file is missing or unsafe` preflight failures).
+  Repeated edit-validation failure streaks constrain subsequent repair batches
+  to at most two edits via prompt guidance and `max_edits`.
   If a combined primary+retry repair batch regresses, rollback first restores
   only the retry checkpoint and re-gates; if the primary edits are still
   non-regressing they are kept and the sub-batch rollback is recorded
@@ -181,7 +197,11 @@ rule set.
   `Exception`. The planner user prompt states the required exact phase count/ids
   when TASK PHASES are supplied, and returned plans are normalized/validated
   against the supplied task phases (`plan_normalized`/`plan_normalization`);
-  stale `STALLED` strategy text is cleared when the failure signature changes.
+  `check_plan` derives its minimum phase count from the supplied task phases
+  when present (so 2-phase task bundles pass) and keeps the legacy `>= 3`
+  message when no task phases are declared; stale `STALLED` strategy text is
+  cleared when the failure signature changes (except paths restricted by a
+  prior find0, which keep symbol/whole-file/line-range guidance).
 - **Path/prompt consistency:** `HarnessConfig.PromptConfig.path_grammar`
   defaults to `"always"` (matching runtime `path_grammar_mode`); declared phase
   and required targets are prioritized first in `valid_edit_paths` with a 400

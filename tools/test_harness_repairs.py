@@ -2007,3 +2007,337 @@ def test_executor_oracle_contract_fixers_require_opt_in(
             assert calls["counter"] > before["counter"]
         else:
             assert calls == before
+
+
+def test_find0_policy_rejection_does_not_consume_limit_or_abort_phase(
+        tmp_path, monkeypatch):
+    class _PolicyScript(_PostScript):
+        def __init__(self):
+            super().__init__(mode="fixed")
+            self.primary = 0
+            self.retry = 0
+            self.retry_prompts: list[str] = []
+
+        def _repair(self, prompt):
+            if "Your previous reply was rejected because:" in prompt:
+                self.retry += 1
+                self.retry_prompts.append(prompt)
+                if self.retry == 1:
+                    return {"edits": []}
+                return {"edits": [{
+                    "path": "whack26/value.py",
+                    "find": "VALUE = 1", "replace": "VALUE = 2"}]}
+            self.primary += 1
+            if self.primary == 1:
+                return {"edits": [{
+                    "path": "whack26/value.py",
+                    "find": "NOPE", "replace": "VALUE = 9"}]}
+            if self.primary == 2:
+                return {"edits": []}
+            return {"edits": [{
+                "path": "whack26/value.py", "whole_file": True,
+                "content": "VALUE = 3\n"}]}
+
+    script = _PolicyScript()
+    _setup_run_env(monkeypatch, tmp_path, script, prefetch="0",
+                   repair_attempts=4)
+    monkeypatch.setenv("HARNESS_PARALLEL_REPAIR", "0")
+    monkeypatch.setenv("HARNESS_ACT_CONTINUE", "0")
+    ws, task = _run_ws(tmp_path)
+    rt = _FakeRuntime(npar=2, save_dir=tmp_path / "slots")
+    gate, _ = _value_gate()
+    try:
+        out = ta.run(ws, task, tmp_path / "run", max_phases=1,
+                     gate=gate, runtime=rt)
+    finally:
+        ta._agent_log.reset()
+        ta._events.configure(None, None)
+    rec = out["phases"][0]
+    assert rec["gate"]["exit"] == 0, rec
+    assert not rec.get("repair_aborted")
+    assert script.primary == 3 and script.retry == 2
+    attempt2 = rec["repair_attempt_records"][1]
+    assert any("find/replace disabled" in s
+               for s in rec["repair_rejections"])
+    assert "find0" in attempt2.get("categories", [])
+    tracking = rec["repair_failure_tracking"]
+    assert tracking["find0_by_path"] == {"whack26/value.py": 1}
+    assert tracking["find0_policy_by_path"].get("whack26/value.py") == 1
+    assert script.retry_prompts[-1]
+
+
+def test_retry_find0_beyond_limit_keeps_attempts_alive_with_symbol_mode(
+        tmp_path, monkeypatch):
+    class _RetryFind0Script(_PostScript):
+        def __init__(self):
+            super().__init__(mode="fixed")
+            self.primary = 0
+            self.retry = 0
+
+        def _repair(self, prompt):
+            if "Your previous reply was rejected because:" in prompt:
+                self.retry += 1
+                return {"edits": [{
+                    "path": "whack26/value.py",
+                    "find": "NOPE_RETRY", "replace": "VALUE = 9"}]}
+            self.primary += 1
+            if self.primary == 1:
+                return {"edits": [{
+                    "path": "whack26/value.py",
+                    "find": "NOPE_PRIMARY", "replace": "VALUE = 9"}]}
+            return {"edits": [{
+                "path": "whack26/value.py", "whole_file": True,
+                "content": "VALUE = 3\n"}]}
+
+    script = _RetryFind0Script()
+    _setup_run_env(monkeypatch, tmp_path, script, prefetch="0",
+                   repair_attempts=3)
+    monkeypatch.setenv("HARNESS_PARALLEL_REPAIR", "0")
+    monkeypatch.setenv("HARNESS_ACT_CONTINUE", "0")
+    ws, task = _run_ws(tmp_path)
+    rt = _FakeRuntime(npar=2, save_dir=tmp_path / "slots")
+    gate, _ = _value_gate()
+    try:
+        out = ta.run(ws, task, tmp_path / "run", max_phases=1,
+                     gate=gate, runtime=rt)
+    finally:
+        ta._agent_log.reset()
+        ta._events.configure(None, None)
+    rec = out["phases"][0]
+    assert rec["gate"]["exit"] == 0, rec
+    assert not rec.get("repair_aborted")
+    assert script.primary == 2 and script.retry == 1
+    assert rec["repair_failure_tracking"]["find0_by_path"] == {
+        "whack26/value.py": 2}
+    attempt2_prompts = [c["prompt"] for c in script.calls
+                        if "THE PHASE TESTS FAILED:" in c["prompt"]
+                        and "Your previous reply was rejected because:" not in c["prompt"]]
+    assert any("find/replace on this small file already failed once"
+               in p for p in attempt2_prompts)
+
+
+def test_run_repair_targeted_rollback_preserves_valid_file(
+        tmp_path, monkeypatch):
+    class _TargetedScript(_PostScript):
+        def _repair(self, prompt):
+            return {"edits": [
+                {"path": "whack26/value.py",
+                 "find": "VALUE = 1", "replace": "VALUE = 3"},
+                {"path": "whack26/other.py",
+                 "find": "OTHER = 0", "replace": "OTHER = missing_name"},
+            ]}
+
+    script = _TargetedScript(mode="fixed")
+    _setup_run_env(monkeypatch, tmp_path, script, prefetch="0",
+                   repair_attempts=2)
+    monkeypatch.setenv("HARNESS_PARALLEL_REPAIR", "0")
+    monkeypatch.setenv("HARNESS_ACT_CONTINUE", "0")
+    ws, task = _run_ws(tmp_path)
+    other = ws / "whack26" / "other.py"
+    other.write_text("OTHER = 0\n", encoding="utf-8")
+    task["phases"][0]["files"] = ["whack26/value.py", "whack26/other.py"]
+    rt = _FakeRuntime(npar=2, save_dir=tmp_path / "slots")
+    gate, _ = _value_gate()
+    try:
+        out = ta.run(ws, task, tmp_path / "run", max_phases=1,
+                     gate=gate, runtime=rt)
+    finally:
+        ta._agent_log.reset()
+        ta._events.configure(None, None)
+    rec = out["phases"][0]
+    assert rec["gate"]["exit"] == 0, rec
+    attempt1 = rec["repair_attempt_records"][0]
+    targeted = attempt1.get("targeted_reverted")
+    assert targeted, attempt1
+    assert targeted["files"] == ["whack26/other.py"]
+    assert attempt1.get("auto_reverted") is None
+    assert any(r.get("targeted_files") == ["whack26/other.py"]
+               for r in rec["auto_reverts"])
+    assert (ws / "whack26" / "value.py").read_text(
+        encoding="utf-8").strip() == "VALUE = 3"
+    assert other.read_text(encoding="utf-8").strip() == "OTHER = 0"
+
+
+def test_post_rollback_recomputes_existing_applied_paths_no_missing_file_error(
+        tmp_path, monkeypatch):
+    class _RecomputeScript(_PostScript):
+        def __init__(self):
+            super().__init__(mode="fixed")
+
+        def _act(self, prompt):
+            if not self.act_done:
+                self.act_done = True
+                return {"edits": [
+                    {"path": "whack26/value.py",
+                     "find": "VALUE = 0", "replace": "VALUE = 3"},
+                    {"path": "whack26/newmod.py", "whole_file": True,
+                     "content": "def broken():\n    return missing_global\n"},
+                ]}
+            return {"edits": []}
+
+        def _repair(self, prompt):
+            return {"edits": [{
+                "path": "whack26/newmod.py", "whole_file": True,
+                "content": "GOOD = 1\n"}]}
+
+    def gate(w):
+        p = Path(w) / "whack26" / "newmod.py"
+        if not p.is_file():
+            return {"exit": 1, "s": 0.01, "tail": ["E missing newmod"],
+                    "last": "missing newmod"}
+        if "GOOD = 1" not in p.read_text(encoding="utf-8"):
+            return {"exit": 1, "s": 0.01, "tail": ["E assert GOOD == 1"],
+                    "last": "failed"}
+        return {"exit": 0, "s": 0.01, "tail": ["1 passed"],
+                "last": "1 passed"}
+
+    script = _RecomputeScript()
+    _setup_run_env(monkeypatch, tmp_path, script, prefetch="0",
+                   repair_attempts=2)
+    monkeypatch.setenv("HARNESS_PARALLEL_REPAIR", "0")
+    monkeypatch.setenv("HARNESS_ACT_CONTINUE", "0")
+    ws, task = _run_ws(tmp_path)
+    task["phases"][0]["files"] = ["whack26/value.py", "whack26/newmod.py"]
+    task["required_files"] = ["whack26/value.py", "whack26/newmod.py"]
+    rt = _FakeRuntime(npar=2, save_dir=tmp_path / "slots")
+    try:
+        out = ta.run(ws, task, tmp_path / "run", max_phases=1,
+                     gate=gate, runtime=rt)
+    finally:
+        ta._agent_log.reset()
+        ta._events.configure(None, None)
+    rec = out["phases"][0]
+    assert rec["gate"]["exit"] == 0, rec
+    assert (ws / "whack26" / "newmod.py").read_text(
+        encoding="utf-8").strip() == "GOOD = 1"
+    assert "applied file is missing or unsafe" not in json.dumps(rec)
+    assert any(r.get("targeted_files") == ["whack26/newmod.py"]
+               for r in rec["auto_reverts"])
+
+
+def test_run_safe_preflight_repair_prevents_initial_rollback(
+        tmp_path, monkeypatch):
+    class _UndefinedScript(_PostScript):
+        def __init__(self):
+            super().__init__(mode="fixed")
+
+        def _act(self, prompt):
+            if not self.act_done:
+                self.act_done = True
+                return {"edits": [{
+                    "path": "whack26/newmod.py", "whole_file": True,
+                    "content": "def broken():\n    return missing_global\n"}]}
+            return {"edits": []}
+
+    fixed_paths: list[str] = []
+
+    def fake_bad_import_fix(ws, text=""):
+        rel = "whack26/newmod.py"
+        p = Path(ws) / rel
+        if not p.is_file():
+            return []
+        src = p.read_text(encoding="utf-8")
+        if "missing_global = 1" in src or "missing_global" not in src:
+            return []
+        p.write_text("missing_global = 1\n" + src, encoding="utf-8")
+        fixed_paths.append(rel)
+        return [{"path": rel, "name": "missing_global", "kind": "safe"}]
+
+    monkeypatch.setattr(ta, "fix_bad_import_names", fake_bad_import_fix)
+
+    def gate(w):
+        p = Path(w) / "whack26" / "newmod.py"
+        if not p.is_file():
+            return {"exit": 1, "s": 0.01, "tail": ["E missing"], "last": "missing"}
+        src = p.read_text(encoding="utf-8")
+        if "missing_global = 1" not in src or "def broken" not in src:
+            return {"exit": 1, "s": 0.01, "tail": ["E assert fixed"],
+                    "last": "failed"}
+        return {"exit": 0, "s": 0.01, "tail": ["1 passed"],
+                "last": "1 passed"}
+
+    script = _UndefinedScript()
+    _setup_run_env(monkeypatch, tmp_path, script, prefetch="0",
+                   repair_attempts=1)
+    monkeypatch.setenv("HARNESS_PARALLEL_REPAIR", "0")
+    monkeypatch.setenv("HARNESS_ACT_CONTINUE", "0")
+    ws, task = _run_ws(tmp_path)
+    task["phases"][0]["files"] = ["whack26/newmod.py"]
+    task["required_files"] = ["whack26/newmod.py"]
+    rt = _FakeRuntime(npar=2, save_dir=tmp_path / "slots")
+    try:
+        out = ta.run(ws, task, tmp_path / "run", max_phases=1,
+                     gate=gate, runtime=rt)
+    finally:
+        ta._agent_log.reset()
+        ta._events.configure(None, None)
+    rec = out["phases"][0]
+    assert rec["gate"]["exit"] == 0, rec
+    assert rec["auto_reverts"] == []
+    assert fixed_paths == ["whack26/newmod.py"]
+    assert (ws / "whack26" / "newmod.py").read_text(
+        encoding="utf-8").startswith("missing_global = 1\n")
+
+
+def test_run_repeated_edit_validation_failures_constrain_retry_batch(
+        tmp_path, monkeypatch):
+    class _ValidationFailScript(_PostScript):
+        def __init__(self):
+            super().__init__(mode="fixed")
+            self.primary = 0
+            self.retry = 0
+            self.small_batch_prompt_seen = False
+
+        def _repair(self, prompt):
+            if "Your previous reply was rejected because:" in prompt:
+                self.retry += 1
+                return {"edits": []}
+            self.primary += 1
+            if self.primary == 1:
+                return {"edits": [{
+                    "path": "whack26/value.py",
+                    "find": "VALUE = 1", "replace": "VALUE = ("}]}
+            if self.primary == 2:
+                return {"edits": [{
+                    "path": "whack26/value.py",
+                    "find": "VALUE = 1", "replace": "VALUE = 1 +"}]}
+            if self.primary == 3:
+                if "Previous repair turns had repeated edit validation failures" in prompt:
+                    self.small_batch_prompt_seen = True
+                return {"edits": [
+                    {"path": "whack26/value.py",
+                     "find": "VALUE = 1", "replace": "VALUE = 2"},
+                    {"path": "whack26/other.py",
+                     "find": "OTHER = 0", "replace": "OTHER = 1"},
+                    {"path": "whack26/value.py",
+                     "find": "VALUE = 2", "replace": "VALUE = 3"},
+                ]}
+            return {"edits": [{
+                "path": "whack26/value.py", "whole_file": True,
+                "content": "VALUE = 3\n"}]}
+
+    script = _ValidationFailScript()
+    _setup_run_env(monkeypatch, tmp_path, script, prefetch="0",
+                   repair_attempts=5)
+    monkeypatch.setenv("HARNESS_PARALLEL_REPAIR", "0")
+    monkeypatch.setenv("HARNESS_ACT_CONTINUE", "0")
+    ws, task = _run_ws(tmp_path)
+    other = ws / "whack26" / "other.py"
+    other.write_text("OTHER = 0\n", encoding="utf-8")
+    task["phases"][0]["files"] = ["whack26/value.py", "whack26/other.py"]
+    rt = _FakeRuntime(npar=2, save_dir=tmp_path / "slots")
+    gate, _ = _value_gate()
+    try:
+        out = ta.run(ws, task, tmp_path / "run", max_phases=1,
+                     gate=gate, runtime=rt)
+    finally:
+        ta._agent_log.reset()
+        ta._events.configure(None, None)
+    rec = out["phases"][0]
+    assert rec["gate"]["exit"] == 0, rec
+    assert script.small_batch_prompt_seen
+    attempt3 = rec["repair_attempt_records"][2]
+    assert [str(p).replace("\\", "/") for p in attempt3["applied"]] == [
+        "whack26/value.py", "whack26/other.py"]
+    assert any("batch exceeds 2 edits" in str(r.get("why"))
+               for r in attempt3.get("rejected") or [])

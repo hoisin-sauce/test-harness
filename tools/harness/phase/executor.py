@@ -10,6 +10,8 @@ from __future__ import annotations
 import sys
 
 from harness.context import PhaseContext, RunState
+from harness.phase import recovery as _recovery
+from harness.phase.rejection import RejectionState
 from harness.phase.scope import phase_visible_test_paths
 from harness.prompting.failures import (failing_location_context,
                                         phase_has_truncated_files)
@@ -386,9 +388,8 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
     touched_paths: set[str] = set()
 
     def _applied_now() -> list[str]:
-        return applied_preflight_paths(
-            ws, phase_paths, touched_paths,
-            (ph or {}).get("files") or [])
+        return _recovery.existing_workspace_paths(ws, applied_preflight_paths(
+            ws, phase_paths, touched_paths, (ph or {}).get("files") or []))
 
     def _edit_rel_paths(edits_in) -> list[str]:
         out: list[str] = []
@@ -452,17 +453,6 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
         initial_batches.append((label, root))
         return root
 
-    def _fatal_error_files(errors: set[str]) -> list[str]:
-        out: list[str] = []
-        for e in errors or []:
-            m = re.match(r"\s*([A-Za-z0-9_./\\-]+\.py):", str(e))
-            if not m:
-                continue
-            rel = _wg.normalize_rel_path(m.group(1))
-            if rel and rel not in out and not _wg.is_locked_path(rel):
-                out.append(rel)
-        return out
-
     def _rollback_initial_batches(reason: str) -> dict | None:
         if not initial_batches:
             return None
@@ -477,8 +467,8 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                 break
             # Prefer rolling back only the file(s) named by new fatal
             # preflight errors, preserving valid edits in the same batch.
-            fatal_files = (_fatal_error_files(cur_fatal - baseline)
-                           or _fatal_error_files(cur_fatal))
+            fatal_files = (_recovery.fatal_error_files(cur_fatal - baseline)
+                           or _recovery.fatal_error_files(cur_fatal))
             if fatal_files:
                 restore_workspace_checkpoint(
                     ws, pre, reason=f"auto_rollback:{reason}",
@@ -1108,6 +1098,19 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                 f"Phase {ph.get('id')} {_fx_label}",
                 text=json.dumps(_fx_fixes, default=str),
                 phase=ph.get("id"))
+            preflight_info = ast_contract_preflight(
+                ws, task, ph, applied=applied,
+                before_sources=before_edit_src)
+            preflight_errors = list(preflight_info.get("errors") or [])
+    if preflight_errors:
+        _safe_init_fx = _recovery.apply_safe_undefined_repairs(
+            ws, preflight_errors, phase=ph.get("id"),
+            apply_import_fixes=apply_preflight_import_fixes,
+            fix_bad_imports=fix_bad_import_names)
+        if _safe_init_fx:
+            local_harness_authored.extend(
+                {"kind": "import", "path": f.get("path")}
+                for f in _safe_init_fx)
             preflight_info = ast_contract_preflight(
                 ws, task, ph, applied=applied,
                 before_sources=before_edit_src)
@@ -1825,19 +1828,18 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
     attempts = 0
     repair_budget = repair_max_attempts()
     repair_rejections: list[str] = []
-    repair_rejection_reasons: list[str] = []
-    repair_rejection_cats: list[str] = []
-    repair_cat_counts: dict[str, int] = {}
-    repair_file_cat_counts: dict[str, dict[str, int]] = {}
+    rej_state = RejectionState(
+        find0_limit=os.environ.get("HARNESS_FIND0_LIMIT_PER_FILE", "1") or "1",
+        bad_path_limit=os.environ.get("HARNESS_BAD_PATH_LIMIT", "6") or "6")
+    repair_rejection_reasons = rej_state.reasons
+    repair_rejection_cats = rej_state.categories
+    repair_cat_counts = rej_state.cat_counts
+    repair_file_cat_counts = rej_state.file_cat_counts
+    find0_by_path = rej_state.find0_by_path
+    find0_limit = rej_state.find0_limit
     repair_attempt_records: list[dict] = []
     seen_reply_hashes: set[str] = set()
     seen_rejected_edit_keys: set[str] = set()
-    find0_by_path: dict[str, int] = {}
-    find0_limit = max(1, int(os.environ.get("HARNESS_FIND0_LIMIT_PER_FILE", "1") or "1"))
-    bad_path_limit = max(1, int(os.environ.get("HARNESS_BAD_PATH_LIMIT", "6") or "6"))
-    bad_path_bad_turns: set[str] = set()
-    bad_path_invalid_paths: set[str] = set()
-    bad_path_declared_paths: set[str] = set()
     _valid_paths_cache: dict[str, list[str]] = {}
 
     def _valid_paths() -> list[str]:
@@ -1896,11 +1898,9 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
         _wf_limit = int(os.environ.get("HARNESS_WHOLE_FILE_MAX_CHARS", "8000") or "0")
     except ValueError:
         _wf_limit = 8000
-    consec_find0 = 0
     repair_aborted = None
-    strategy_state: dict = {"strategy": "normal", "switched": [],
-                            "switched_at_attempt": {},
-                            "switched_paths": {}}
+    strategy_state = rej_state.strategy_state
+    validation_fail_streak = 0
     last_fail_sig = None
     stall_count = 0
     explained_error_sigs: set[str] = set()
@@ -1935,112 +1935,15 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
 
     def _record_rejection_batch(rejs: list[dict], attempt_no: int,
                                 stage_name: str) -> list[str]:
-        nonlocal consec_find0, repair_aborted, bad_path_seen
-        cats: list[str] = []
-        find0_seen_this_batch: set[str] = set()
-        had_invalid_bad_path = False
-        for r in rejs or []:
-            why = str(r.get("why", ""))
-            cat = classify_rejection(why)
-            relp = str(r.get("path") or "").replace("\\", "/").lstrip("/")
-            if cat == "bad_path":
-                bad_path_seen = True
-                norm_path = _wg.normalize_rel_path(r.get("path") or relp)
-                if norm_path and norm_path in _declared_set:
-                    # A task-declared target is never an invented path; keep
-                    # it out of the abort counter and let the creation hint
-                    # guide the next turn.
-                    bad_path_declared_paths.add(norm_path)
-                else:
-                    had_invalid_bad_path = True
-                    bad_path_invalid_paths.add(
-                        norm_path or f"<{stage_name}:{attempt_no}>")
-            cats.append(cat)
-            repair_rejection_reasons.append(why)
-            repair_rejection_cats.append(cat)
-            repair_cat_counts[cat] = repair_cat_counts.get(cat, 0) + 1
-            if relp:
-                fc = repair_file_cat_counts.setdefault(relp, {})
-                fc[cat] = fc.get(cat, 0) + 1
-            if cat == "find0":
-                consec_find0 += 1
-                if relp and relp not in find0_seen_this_batch:
-                    find0_seen_this_batch.add(relp)
-                    find0_by_path[relp] = find0_by_path.get(relp, 0) + 1
-                    # Always allow the primary rejection's corrected
-                    # retry; only a find0 on that retry turn (or a
-                    # later retry-stage turn for the same file)
-                    # exhausts the file budget.  Several bad find edits
-                    # inside one reply count as one failed turn.
-                    if (stage_name == "retry"
-                            and find0_by_path[relp] > find0_limit):
-                        repair_aborted = (
-                            f"find0 limit {find0_limit} exceeded for {relp}; "
-                            "switching file to whole_file/symbol-only failed")
-                        break
-        if had_invalid_bad_path and not repair_aborted:
-            # Count failed turns (not individual edits in one reply): a single
-            # batch with several rejected variants must get its corrected retry.
-            bad_path_bad_turns.add(f"{stage_name}:{attempt_no}")
-            if len(bad_path_bad_turns) >= bad_path_limit:
-                repair_aborted = (
-                    f"bad_path limit {bad_path_limit} exceeded in phase over "
-                    f"{len(bad_path_bad_turns)} turns; rejected invalid paths "
-                    "outside the declared target list")
-        if cats and not repair_aborted:
-            hard_cats = {"find0", "stale", "syntax", "duplicate_def",
-                         "missing_symbol", "wrong_target", "doc"}
-            switched_at = strategy_state.setdefault("switched_at_attempt", {})
-            switched_paths = strategy_state.setdefault("switched_paths", {})
-            for r in rejs or []:
-                cat = classify_rejection(str(r.get("why", "")))
-                if cat not in hard_cats:
-                    continue
-                relp = _wg.normalize_rel_path(r.get("path") or "")
-                if (stage_name == "retry"
-                        and cat in strategy_state["switched"]
-                        and switched_at.get(cat, 0) < attempts):
-                    prev_paths = switched_paths.get(cat) or set()
-                    # Repeated hard rejections on the same file mean the
-                    # switched strategy itself is failing. Give the
-                    # switched strategy one corrected-retry turn after
-                    # the first repeat before aborting.
-                    repeat_key = f"{cat}|{relp}"
-                    repeat_counts = strategy_state.setdefault(
-                        "switched_repeats", {})
-                    repeat_counts[repeat_key] = repeat_counts.get(
-                        repeat_key, 0) + 1
-                    if (not relp or not prev_paths
-                            or relp in prev_paths) and repeat_counts[repeat_key] >= 2:
-                        repair_aborted = (
-                            f"repeated {cat} rejection after switched "
-                            f"strategy {strategy_state['strategy']}")
-                        break
-            if not repair_aborted:
-                if "bad_path" in cats:
-                    target = "path_fix"
-                elif "find0" in cats and any(
-                        _small_path(str(r.get("path") or ""))
-                        for r in (rejs or [])
-                        if classify_rejection(str(r.get("why", ""))) == "find0"):
-                    target = "small_whole_file"
-                elif "stale" in cats:
-                    target = "stale"
-                else:
-                    target = STRATEGY_BY_CATEGORY.get(cats[0], "minimal")
-                strategy_state["strategy"] = target
-                for r in rejs or []:
-                    cat = classify_rejection(str(r.get("why", "")))
-                    if cat not in hard_cats:
-                        continue
-                    relp = _wg.normalize_rel_path(r.get("path") or "")
-                    if cat not in strategy_state["switched"]:
-                        strategy_state["switched"].append(cat)
-                        switched_at[cat] = attempts
-                    if relp:
-                        switched_paths.setdefault(cat, set()).add(relp)
-        elif stage_name == "retry":
-            consec_find0 = 0
+        nonlocal repair_aborted, bad_path_seen
+        cats = rej_state.record_batch(
+            rejs, attempt_no, stage_name, classify=classify_rejection,
+            small_path=_small_path, strategy_by_category=STRATEGY_BY_CATEGORY,
+            declared_paths=_declared_set)
+        if rej_state.aborted and not repair_aborted:
+            repair_aborted = rej_state.aborted
+        if rej_state.bad_path_seen:
+            bad_path_seen = True
         return cats
 
     def _dedupe_rejected_edits(edits_in: list) -> tuple[list, list]:
@@ -2095,6 +1998,8 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                          reason=repair_aborted)
             break
         attempts += 1
+        _small_edit_cap = _recovery.small_batch_limit(validation_fail_streak)
+        _small_guidance = _recovery.small_batch_guidance(validation_fail_streak)
         attempt_t0 = time.time()
         attempt_cats: list[str] = []
         attempt_record: dict = {"attempt": attempts, "categories": [],
@@ -2108,6 +2013,30 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
         retry_pre_ckpt = None
         primary_applied: list = []
         retry_applied_paths: list = []
+
+        def _recheck_after_rollback(applied_paths):
+            _pf = ast_contract_preflight(
+                ws, task, ph, applied=applied_paths,
+                before_sources=before_edit_src)
+            pf_errors = list(_pf.get("errors") or [])
+            try:
+                ng = gate(ws) if gate is not None else None
+            except (OSError, RuntimeError, ValueError) as exc:
+                ng = {"exit": 1, "s": 0.0, "tail": [f"gate error: {exc}"],
+                      "last": "gate error", "timed_out": False}
+            no = oracle_verdict
+            if _or is not None and oracle is not None:
+                try:
+                    no = _or.evaluate(
+                        ws, oracle,
+                        allow_unimplemented=not is_last_phase)["verdict"]
+                except (OSError, RuntimeError, ValueError,
+                        TypeError, KeyError) as exc:
+                    no = {"ok": False, "error": str(exc)[:160]}
+            nr = batch_regression_reason(
+                tx_prev_g, ng, tx_prev_preflight, pf_errors,
+                prev_oracle=tx_prev_oracle, now_oracle=no)
+            return pf_errors, ng, no, nr
         prior_find0 = {_wg.normalize_rel_path(p)
                        for p, c in find0_by_path.items() if c > 0}
         model_reverted_primary = False
@@ -2230,12 +2159,20 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
         if last_fail_sig is not None and fail_sig == last_fail_sig:
             stall_count += 1
             stalled_now = True
-            strategy_state["strategy"] = "behavior"
+            strategy_state["strategy"] = (
+                "small_whole_file" if find0_by_path and any(
+                    _small_path(p) for p in find0_by_path)
+                else "structured" if find0_by_path else "behavior")
+            _stall_action = (
+                "Use symbol, line-range, or whole_file edits that change the "
+                "specific line(s) required by the DIRECTIVES and assertion."
+                if find0_by_path else
+                "Use find/replace or line-range edits that change the "
+                "specific line(s) required by the DIRECTIVES and assertion.")
             hint = (
                 f"STALLED REPAIR (attempt {attempts}): the previous edit left the "
                 "SAME failure unchanged. Do not resend a copy of the current "
-                "function body. Use find/replace or line-range edits that change "
-                "the specific line(s) required by the DIRECTIVES and assertion.\n"
+                "function body. " + _stall_action + "\n"
                 f"PHASE DIRECTIVES:\n{dirs_txt}\n\n" + hint)
         else:
             stall_count = 0
@@ -2359,6 +2296,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
         diff_txt = baseline_diff_for_task(ws, task)
         hint_suffix = (
             f"\n{hint}\n\n"
+            + (_small_guidance + "\n\n" if _small_guidance else "")
             + (diff_txt + "\n\n" if diff_txt else "")
             + (extra_live + "\n\n" if extra_live else "")
             + "Fix ONLY the first failing assertion (or the inserted stub body) "
@@ -2631,7 +2569,8 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
             if pr_edits:
                 _ensure_attempt_ckpt()
             a3, r3j = apply_edits(ws, pr_edits,
-                                  stop_on_reject=False, max_edits=24,
+                                  stop_on_reject=False,
+                                  max_edits=_small_edit_cap or 24,
                                   expected_versions=prompt_versions,
                                   forbid_find_paths=prior_find0,
                                   allow_create_paths=_allow_create_paths)
@@ -2767,6 +2706,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                     + (f"avoid find/replace for: {_disabled}; prefer symbol, "
                        "line_start/line_end, or whole_file for small files. "
                        if _disabled else "")
+                    + (_small_guidance + "\n" if _small_guidance else "")
                     + "No prose, markdown, or placeholder paths.\n"
                     + (("\n" + retry_diff + "\n") if retry_diff else "")
                     + "\n\nJSON:"
@@ -2809,7 +2749,8 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                     if _rrel:
                         _retry_forbid.discard(_rrel)
                 a4, r4j = apply_edits(ws, pr2_edits,
-                                      stop_on_reject=False, max_edits=24,
+                                      stop_on_reject=False,
+                                      max_edits=_small_edit_cap or 24,
                                       expected_versions=prompt_versions2,
                                       forbid_find_paths=_retry_forbid,
                                       allow_create_paths=_allow_create_paths)
@@ -2838,7 +2779,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                 attempt_cats.extend(cats4)
                 attempt_record["categories"] = list(attempt_cats)
                 if a4 and not r4j:
-                    consec_find0 = 0
+                    rej_state.consec_find0 = 0
                 _agent_log.log_action(
                     "executor", f"Phase {ph.get('id')} repair attempt {attempts} corrected edits",
                     text=f"Applied: {a4}\nRejected: {r4j}", phase=ph.get("id"),
@@ -2857,6 +2798,9 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
             if r3j:
                 repair_rejections.extend(
                     f"{r.get('path')}: {r.get('why')}" for r in r3j[:6])
+                validation_fail_streak += 1
+            elif a3:
+                validation_fail_streak = 0
             if repair_aborted:
                 if attempt_pre_ckpt is not None:
                     res_ab = restore_workspace_checkpoint(
@@ -2999,6 +2943,20 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                         or any("undefined helper" in e for e in preflight_errors)):
                     pf_rep = ast_contract_preflight(ws, task, ph, applied=a3, before_sources=before_edit_src)
                     preflight_errors = list(pf_rep.get("errors") or [])
+                if preflight_errors:
+                    _safe_rep_fx = _recovery.apply_safe_undefined_repairs(
+                        ws, preflight_errors, phase=ph.get("id"),
+                        apply_import_fixes=apply_preflight_import_fixes,
+                        fix_bad_imports=fix_bad_import_names)
+                    if _safe_rep_fx:
+                        attempt_record["safe_preflight_fixes"] = _safe_rep_fx
+                        local_harness_authored.extend(
+                            {"kind": "import", "path": f.get("path")}
+                            for f in _safe_rep_fx)
+                        pf_rep = ast_contract_preflight(
+                            ws, task, ph, applied=a3,
+                            before_sources=before_edit_src)
+                        preflight_errors = list(pf_rep.get("errors") or [])
                 attempt_record["preflight_ok"] = bool(pf_rep.get("ok"))
                 stub_now = None
                 if fixers_ok and preflight_errors:
@@ -3098,8 +3056,66 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                     now_oracle=oracle_verdict)
             if tx_reason:
                 retry_sub_rolled = False
+                _tx_new_fatal = (preflight_fatal_errors(preflight_errors)
+                                 - preflight_fatal_errors(tx_prev_preflight))
+                _tx_targets = _recovery.targeted_rollback_files(
+                    _tx_new_fatal, g, a3)
+                if _tx_targets and attempt_pre_ckpt is not None and not stub_added_now:
+                    _tx_tn = {_wg.normalize_rel_path(x) for x in _tx_targets}
+                    _tx_from_retry = bool(
+                        retry_pre_ckpt is not None
+                        and retry_pre_ckpt != attempt_pre_ckpt
+                        and _tx_tn <= {
+                            _wg.normalize_rel_path(x)
+                            for x in (retry_applied_paths or [])})
+                    _tx_ckpt = (retry_pre_ckpt if _tx_from_retry
+                                else attempt_pre_ckpt)
+                    _res_tg = restore_workspace_checkpoint(
+                        ws, _tx_ckpt,
+                        reason=(f"auto_rollback_targeted:phase{ph.get('id')}"
+                                f":attempt{attempts}"),
+                        files_only=_tx_targets)
+                    slot_erased_tg = _erase_workspace_slot(slot_for_repair)
+                    _discard_stale_prefetch_after_revert()
+                    ckpts["last_edit"] = _tx_ckpt
+                    tg_preflight, tg_g, tg_oracle, tg_reason = (
+                        _recheck_after_rollback(_applied_now()))
+                    if tg_reason is None:
+                        _kept = [p for p in a3
+                                 if _wg.normalize_rel_path(p) not in _tx_tn]
+                        if _tx_from_retry:
+                            _kept += [p for p in primary_applied
+                                      if _wg.normalize_rel_path(p) in _tx_tn]
+                        a3 = _recovery.existing_workspace_paths(ws, _kept)
+                        retry_sub_rolled = True
+                        attempt_record["targeted_reverted"] = {
+                            "reason": tx_reason, "files": list(_tx_targets),
+                            "from_retry_checkpoint": _tx_from_retry,
+                            "changed": _res_tg.get("changed") or [],
+                            "deleted": _res_tg.get("deleted") or [],
+                            "slot_erased": slot_erased_tg, "applied": list(a3)}
+                        auto_revert_records.append({
+                            "attempt": attempts, "reason": tx_reason,
+                            "targeted_files": list(_tx_targets),
+                            "slot_erased": slot_erased_tg})
+                        repair_rejections.append(
+                            f"auto-reverted targeted file(s) in attempt {attempts}: "
+                            f"{', '.join(_tx_targets)}: {tx_reason}")
+                        _events.emit("auto_rollback", phase=ph.get("id"),
+                                     attempt=attempts, reason=tx_reason,
+                                     targeted_files=list(_tx_targets),
+                                     slot_erased=slot_erased_tg)
+                        _agent_log.log_action(
+                            "validator",
+                            f"Phase {ph.get('id')} repair attempt {attempts} "
+                            "targeted rollback", text=tx_reason,
+                            phase=ph.get("id"),
+                            data=attempt_record["targeted_reverted"])
+                        g, oracle_verdict, preflight_errors = (
+                            tg_g, tg_oracle, list(tg_preflight or []))
                 can_sub_rollback = bool(
-                    retry_pre_ckpt is not None
+                    not retry_sub_rolled
+                    and retry_pre_ckpt is not None
                     and retry_pre_ckpt != attempt_pre_ckpt
                     and gate is not None
                     and not stub_added_now
@@ -3112,29 +3128,8 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                     slot_erased_sub = _erase_workspace_slot(slot_for_repair)
                     _discard_stale_prefetch_after_revert()
                     ckpts["last_edit"] = retry_pre_ckpt
-                    _pf_sub = ast_contract_preflight(
-                        ws, task, ph, applied=primary_applied,
-                        before_sources=before_edit_src)
-                    sub_preflight = list(_pf_sub.get("errors") or [])
-                    try:
-                        sub_g = gate(ws)
-                    except (OSError, RuntimeError, ValueError) as exc:
-                        sub_g = {"exit": 1, "s": 0.0,
-                                 "tail": [f"gate error: {exc}"],
-                                 "last": "gate error", "timed_out": False}
-                    sub_oracle = oracle_verdict
-                    if _or is not None and oracle is not None:
-                        try:
-                            sub_oracle = _or.evaluate(
-                                ws, oracle,
-                                allow_unimplemented=not is_last_phase)["verdict"]
-                        except (OSError, RuntimeError, ValueError,
-                                TypeError, KeyError) as exc:
-                            sub_oracle = {"ok": False,
-                                          "error": str(exc)[:160]}
-                    sub_reason = batch_regression_reason(
-                        tx_prev_g, sub_g, tx_prev_preflight, sub_preflight,
-                        prev_oracle=tx_prev_oracle, now_oracle=sub_oracle)
+                    sub_preflight, sub_g, sub_oracle, sub_reason = (
+                        _recheck_after_rollback(primary_applied))
                     if sub_reason is None:
                         retry_sub_rolled = True
                         attempt_record["sub_batch_reverted"] = {
@@ -3361,10 +3356,11 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                     "repair_failure_tracking": {
                         "by_file_category": repair_file_cat_counts,
                         "find0_by_path": find0_by_path,
+                        "find0_policy_by_path": rej_state.find0_policy_by_path,
                         "find0_limit_per_file": find0_limit,
-                        "bad_path_invalid": sorted(bad_path_invalid_paths),
-                        "bad_path_declared": sorted(bad_path_declared_paths),
-                        "bad_path_turns": sorted(bad_path_bad_turns),
+                        "bad_path_invalid": sorted(rej_state.bad_path_invalid_paths),
+                        "bad_path_declared": sorted(rej_state.bad_path_declared_paths),
+                        "bad_path_turns": sorted(rej_state.bad_path_bad_turns),
                         "rejected_edit_keys": len(seen_rejected_edit_keys),
                         "distinct_replies": len(seen_reply_hashes),
                     },

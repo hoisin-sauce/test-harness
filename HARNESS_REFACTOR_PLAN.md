@@ -853,3 +853,16 @@ Verification (2026-12-25, code commit `33dd6e2` before doc-only update):
   `harness/analysis.py`, `harness/editing.py`, `harness/gui/widgets.py`,
   `harness/gui/config.py`, `harness/design/stage.py`,
   `harness/prompting/files.py`, `longscope_twoagent.py`, `oracle.py`.
+- Second recovery hardening pass (check_plan/find0/fix 4):
+  - extracted rejection accounting/strategy state into new small
+    `harness/phase/rejection.py` and rollback/safe-preflight helpers into
+    `harness/phase/recovery.py` (executor stayed below its frozen baseline);
+  - `check_plan` accepts supplied 2-phase tasks while keeping legacy no-phase
+    `need >= 3` validation;
+  - find0 policy split: policy-disabled rejections never consume the find0
+    limit or abort; real anchor misses beyond the limit keep attempts alive and
+    keep symbol/whole-file/line-range guidance (including stalled repairs);
+  - safe undefined-name/import repairs run before fatal preflight rollback,
+    repair rollback supports targeted per-file restore with re-gating, applied
+    paths are recomputed from existing files after rollback, and repeated
+    edit-validation failures constrain repair batches to two edits.

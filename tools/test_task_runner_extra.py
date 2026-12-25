@@ -316,6 +316,24 @@ def test_check_plan_fewer_than_three_phases(tmp_path):
                          ws) == ["plan has 0 phases, need >= 3"]
 
 
+def test_check_plan_uses_supplied_two_phase_task_count(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "a.py").write_text("x = 1\n", encoding="utf-8")
+    task = {
+        "required_files": ["a.py"],
+        "phases": [
+            {"id": 1, "goal": "first", "files": ["a.py"]},
+            {"id": 2, "goal": "second", "files": ["a.py"],
+             "depends_on": [1]},
+        ],
+    }
+    plan = {"invariants": ["I"], "phases": task["phases"]}
+    assert lt.check_plan(plan, task, ws) == []
+    one = {"invariants": ["I"], "phases": plan["phases"][:1]}
+    assert lt.check_plan(one, task, ws) == ["plan has 1 phases, need >= 2"]
+
+
 def test_check_plan_missing_files_and_required_files_allowance(tmp_path):
     ws = tmp_path / "ws"
     ws.mkdir()
@@ -1218,7 +1236,8 @@ def test_attempt_scripted_plan_sorted_phase_gates_and_overlay(
 def test_attempt_scripted_invalid_plan_skips_phase_gates_and_overlay(
         tmp_path, monkeypatch):
     args, task, task_dir, out = _attempt_setup(tmp_path, monkeypatch)
-    task["phases"] = task["phases"][:2]
+    task["phases"] = []
+    task["required_files"] = []
     phase_calls = []
     monkeypatch.setattr(lt, "run_phase_gate", lambda *a, **k: (
         phase_calls.append(a) or {"exit": 0, "s": 0.0, "tail": [],
@@ -1230,7 +1249,7 @@ def test_attempt_scripted_invalid_plan_skips_phase_gates_and_overlay(
             "hidden": {"exit": 0, "tail": []}}))
     res = lt._run_attempt(args, task, task_dir, "", None, None, None, 0, 1)
     assert res["plan_valid"] is False
-    assert res["plan_errors"] == ["plan has 2 phases, need >= 3"]
+    assert res["plan_errors"] == ["plan has 0 phases, need >= 3"]
     assert res["phase_gates"] == [] and phase_calls == []
     ws = Path(res["workspace"])
     assert (ws / "whack26" / "research" / "x.py").read_text(
@@ -1241,7 +1260,7 @@ def test_attempt_scripted_invalid_plan_skips_phase_gates_and_overlay(
     assert out.exists()
     disk = json.loads(out.read_text(encoding="utf-8"))
     assert disk["plan_valid"] is False
-    assert disk["plan_errors"] == ["plan has 2 phases, need >= 3"]
+    assert disk["plan_errors"] == ["plan has 0 phases, need >= 3"]
 
 
 def test_attempt_design_needs_clarification_writes_questions_and_stops(

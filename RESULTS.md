@@ -1,5 +1,12 @@
 # Measured results and evidence
 
+> **Engineering standard:** results/evidence log. Any harness/code change
+> derived from these measurements follows `AGENTS.md` / `CODE_QUALITY.md`
+> (generic-only core, compatibility/contract preservation, regression tests for
+> failures, no new broad exception handlers, green `tools/run_cpu_checks.py`/
+> purity/ratchet/task lint; `gpuq` for live GPU/model runs and honest
+> provenance). Do not rewrite prior evidence; append new results.
+
 All commands run on the local RX 9060 XT / Windows machine. Local inference only.
 
 ## Environment

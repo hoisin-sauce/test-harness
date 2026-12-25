@@ -1,5 +1,11 @@
 # STQ-Trellis port (Phase 2) — status
 
+> **Engineering standard:** research/port status note. Any harness/code change
+> must follow `AGENTS.md` / `CODE_QUALITY.md` (generic-only core, compatibility/
+> contract preservation, regression tests for failures, no new broad exception
+> handlers, green `tools/run_cpu_checks.py`/purity/ratchet/task lint; `gpuq`
+> for live GPU/model runs).
+
 Goal (session objective): DFlash2 and STQ each — and combined — must beat the
 baseline with faster model-run times, then notify the other agents. Nothing
 already used by the harness is removed or modified; all work is additive.

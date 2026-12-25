@@ -1,10 +1,18 @@
 # Longscope Harness Refactor Plan
 
-Status: implemented through phase 8 (design + GUI widget/controller split); invariant-generator port intentionally deferred by user request
+Status: implemented through phase 8 (design + GUI widget/controller split);
+canonical quality standard and agent entrypoint live in `CODE_QUALITY.md` /
+`AGENTS.md`; invariant-generator port intentionally deferred by user request
 Date: 2026-12-25
 Root: `Z:\ivy-harness\research\bench\whack-arch`
 Scope: the longscope harness (`tools/` + `buildchain/longscope/`), with
 follow-up workstreams for the GUI, design stage, and invariant generator.
+
+> **New agents:** read `AGENTS.md` and `CODE_QUALITY.md` first. They define the
+> mandatory quality bar (generic-only harness, compatibility facades, no broad
+> exception additions, regression tests, purity, ratchet, task linter, CPU/audit/
+> probe/GUI gates, docs updates). This plan records layout and completed phases;
+> when historical text conflicts with `CODE_QUALITY.md`, the latter wins.
 
 ## Goals
 
@@ -14,6 +22,11 @@ Turn the longscope harness into a codebase that is:
 - testable without a GPU or live llama-server;
 - has one configuration layer instead of scattered environment reads;
 - preserves all external contracts: CLI flags, `HARNESS_*` env vars, result/event/journal/summary schemas, task bundle format, import names used by scripts/tests;
+- keeps the generic-harness rule strict at every level (core code, prompts,
+  comments, defaults, heuristics, fixer metadata/order);
+- enforced by permanent quality guardrails (purity test, broad-exception
+  ratchet, task-bundle linter, required CPU/audit/probe/GUI suites, docs
+  standard in `CODE_QUALITY.md`);
 - respects existing operating rules (single-writer files, no task changes
   during queued/running sweeps, GPU work only through `gpuq`).
 
@@ -349,19 +362,38 @@ vendor/llama.cpp/               # moved out of tools/
 
 ## Guardrails / definition of done
 
-- All required CPU checks green after every phase:
-  - purity, hardening contracts, edit guards, gates, failure replay, oracle,
-    contract repair, task runner, harness core, support modules, CLI scripts;
-  - new fake-model golden integration cases unchanged;
-  - task bundle lint + red/reference checks on a representative task set.
+See `CODE_QUALITY.md` for the canonical gates, checklists, and definition of
+done. Summary:
+
+- All required CPU checks green after every phase/change:
+  - `& '..\whack-26\.venv\Scripts\python.exe' tools\run_cpu_checks.py`
+    (includes purity, hardening contracts, edit guards, gates, failure replay,
+    oracle, contract repair, task runner, harness core, support modules, CLI
+    scripts, refactor/ratchet/task-linter tests);
+  - `tools/test_harness_purity.py` and `tools/harness/quality_ratchet.py`
+    green (ratchet non-increasing; new modules start at 0);
+  - `tools/harness/runner/task_lint.py` ok for all bundles;
+  - fake-model golden integration cases unchanged;
+  - relevant audit/probe/model-failure suites from `CODE_QUALITY.md` §3.2;
+  - GUI suites via `buildchain\gui-venv\Scripts\python.exe` when GUI touched;
+  - model-free red/reference checks on a representative/touched task set.
 - No core module >~1,000 lines; no orchestration function >~200 lines
   (target, enforced for new/moved code first).
 - Config reads centralized in `harness/config.py`; core code uses
-  `RunContext`/`PhaseContext`.
-- Broad exception handler count reduced and ratcheted non-increasing.
+  `RunContext`/`PhaseContext`; compatibility through facades/compat proxies.
+- Broad exception handler count reduced and ratcheted non-increasing; no new
+  broad handlers; specific exceptions at boundaries.
 - External contracts preserved: CLI, env names, JSON/JSONL/journal formats,
-  task bundle layout, import facades.
-- Docs updated; historical experiments archived or clearly marked.
+  task bundle layout, import facades, monkeypatch behavior.
+- Core code, prompts, comments, docstrings, defaults, and generic-named
+  heuristics contain no task/scenario specifics; fixers derive names/columns/
+  keywords/fields from AST/SQL/evidence/tests and metadata/order lives in
+  `contract_repair/registry.py`.
+- Regression tests added for every observed failure, proven with non-scenario
+  inputs where applicable.
+- Docs updated (`README.md`, `ARCHITECTURE.md`, `HARNESS_*`, `CODE_QUALITY.md`,
+  subsystem guides, `HARNESS_MISTAKES.md` for lessons); historical experiments
+  archived or clearly marked.
 
 ## Suggested first commit sequence
 
@@ -724,4 +756,61 @@ Verification (2026-12-25, final state after GUI controller/widget split):
 
 & '..\whack-26\.venv\Scripts\python.exe' tools\harness\runner\task_lint.py
 # "ok": true, 11 task bundles, errors []
+```
+
+## Implementation log addendum (2026-12-25, e2e-reachable generalization + quality docs)
+
+- Generalized scenario/near-scenario specifics reachable from the main e2e
+  entrypoint (`tools/run_all_e2e_tasks.py` → `longscope_task.py` → runner →
+  phase executor → `contract_repair`):
+  - `contract_repair/api_contracts.py`: registrar capability keyword and target
+    class inferred from AST; query helpers handle tuple/dict/object entries.
+  - `contract_repair/storage.py`: balanced DDL parsing + primary-key constraint
+    inference instead of hardcoded column names.
+  - `contract_repair/retry.py`: generalized provider/delay/evidence detection.
+  - `contract_repair/containers.py`: mutated record field derived from member
+    usage instead of hardcoded `tags`.
+  - `harness/analysis.py`: generic prefix/suffix/name matching and inferred
+    oracle tag attribute instead of literal `register_`/`Adapter`/`Error`/
+    `capabilities`.
+  - Prompts/context/files/editing/attempts/GUI label/comments/docstrings
+    generalized; fixer metadata/order (`attempt_key`, `log_label`,
+    `phase_scope`, `phase_applied_fixers()`) moved to
+    `contract_repair/registry.py`, replacing duplicate explicit fixer chains in
+    `harness/phase/executor.py`.
+  - Added regression tests with custom registrar keywords/classes, telemetry
+    providers/delay parameters, table-level PK constraints, and arbitrary record
+    fields.
+- Added canonical `CODE_QUALITY.md` and `AGENTS.md`, and updated root/subsystem
+  docs (`README.md`, `ARCHITECTURE.md`, `HARNESS_DECOUPLING.md`,
+  `HARNESS_IMPROVEMENT.md`, `HARNESS_MISTAKES.md`, this plan, review/hardening
+  guides, buildchain guides, `tools/REPO_INDEX_SKILL.md`, `tools/README.md`) so
+  new agents inherit the generic-harness, compatibility, test, guardrail, and
+  documentation standards.
+
+Verification (2026-12-25, code commit `33dd6e2` before doc-only update):
+
+```powershell
+& '..\whack-26\.venv\Scripts\python.exe' tools\run_cpu_checks.py
+# 642 passed in 59.54s; CPU checks finished in 60.3s rc=0
+
+& '..\whack-26\.venv\Scripts\python.exe' -m pytest `
+  tools\test_audit_core_safety.py tools\test_audit_runtime_pipeline.py `
+  tools\test_audit_twoagent.py -q --no-header -p no:cacheprovider
+# 91 passed in 3.08s
+
+& '..\whack-26\.venv\Scripts\python.exe' -m pytest `
+  tools\test_probe_scripts.py tools\test_model_failures_aux.py `
+  tools\test_model_failures_design.py tools\test_model_failures_proxy.py `
+  tools\test_model_failures_twoagent.py -q --no-header -p no:cacheprovider
+# 569 passed in 27.73s
+
+& buildchain\gui-venv\Scripts\python.exe -m pytest `
+  tools\test_gui.py tools\test_gui_flows.py `
+  -q --no-header -p no:cacheprovider -k "config or label or deterministic"
+# 1 passed, 65 deselected in 5.29s
+
+& '..\whack-26\.venv\Scripts\python.exe' -c `
+  "import sys; sys.path.insert(0,'tools'); from harness.quality_ratchet import check_ratchet; r=check_ratchet(); print(r['ok'], r['total'], r['violations'])"
+# True 215 []
 ```

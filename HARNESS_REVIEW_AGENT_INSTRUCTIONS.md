@@ -1,10 +1,20 @@
 # Agent Instructions: Review & Complete Harness Hardening
 
+> **Current status / precedence:** this file originated as the hardening review
+> plan and remains useful for review streams and file-ownership rules, but the
+> canonical engineering standard is now `CODE_QUALITY.md` with the short
+> entrypoint in `AGENTS.md`. Read both before acting. Where this document
+> conflicts with `CODE_QUALITY.md`, follow `CODE_QUALITY.md`. See also
+> `HARNESS_DECOUPLING.md`, `HARNESS_IMPROVEMENT.md`, `HARNESS_MISTAKES.md`, and
+> `HARNESS_REFACTOR_PLAN.md` for the purity rule, replay workflow, lessons, and
+> current package layout.
+
 You are working in:
 
 - Project root: `Z:\ivy-harness\research\bench\whack-arch`
 - Primary tools: `tools/`
-- Planning context: `HARNESS_HARDENING_PLAN.md`
+- Canonical quality standard: `AGENTS.md`, `CODE_QUALITY.md`
+- Planning context: `HARNESS_HARDENING_PLAN.md`, `HARNESS_REFACTOR_PLAN.md`
 - Task bundles: `buildchain/longscope/<task-id>/`
 - Benchmark wrapper: `buildchain/ls_e2e_bench.py`
 
@@ -14,7 +24,19 @@ The hardening work packages were partially/fully implemented already (new files 
 
 ## 1. Operating rules
 
-1. **Read before editing.** Inspect the current code and the planning document; do not overwrite unrelated work.
+0. **Code quality standard (mandatory):** read `AGENTS.md` and
+   `CODE_QUALITY.md` first and follow them throughout. The harness must stay
+   generic (no task ids/domain symbols/near-task-specific literals, prompts,
+   defaults, comments, or heuristics in core `tools/`), preserve compatibility
+   facades and CLI/env/result schemas, add regression tests for every failure,
+   never add broad `except Exception`/bare handlers (ratchet in
+   `tools/harness/quality_ratchet.py`), keep fixer metadata/order in
+   `contract_repair/registry.py`, and update docs with behavior changes.
+   Required gates: `tools/run_cpu_checks.py`,
+   `tools/test_harness_purity.py`, `quality_ratchet.py`, and
+   `tools/harness/runner/task_lint.py`; use the relevant audit/probe/GUI
+   suites in `CODE_QUALITY.md` §3.2/3.3.
+1. **Read before editing.** Inspect the current code and the planning document; do not overwrite unrelated work. Leave concurrent working-tree changes you did not make untouched and out of your commit.
 2. **Work from the project root** for all checks:
    ```powershell
    cd Z:\ivy-harness\research\bench\whack-arch
@@ -30,6 +52,9 @@ The hardening work packages were partially/fully implemented already (new files 
 7. **Do not weaken security checks to make tests pass.** Fail closed for missing tests, hidden leakage, path escapes, integrity tampering, and outcome inconsistencies.
 8. **Preserve task semantics** unless a task is demonstrably wrong; do not delete hidden tests or rewrite expected outcomes merely to get green runs.
 9. **Feature verification ladder (required before any full e2e run):**
+   - **Code quality gates first:** run `tools/run_cpu_checks.py` (or the
+     closest targeted subset while iterating) and keep purity/ratchet/task
+     linter green.
    - **Unit/contract tests first:** add tests for pure helpers and generated artifacts.
    - **Real-consumer format test:** if a feature emits structured text/protocol (GBNF grammar, JSON schema, prompt format, journal format), validate it with the actual consumer/parser, not only substring assertions. For GBNF, run the rule-name/ref shape test and, when available, a real llama.cpp parser/server smoke probe.
    - **Call-path integration test:** exercise the actual harness path that activates the feature (for example: bad-path rejection -> next turn receives grammar; revert directive -> checkpoint restore; repair batch -> rollback).
@@ -37,7 +62,13 @@ The hardening work packages were partially/fully implemented already (new files 
    - **Only then run the full e2e sweep.** If it fails on a format/parse/activation error, add a regression test for that exact failure before rerunning.
    - **No full sweep as the first integration test.** A failure that a 1-second parser/contract test could catch must be caught there first.
    - **Resume from the failing checkpoint before a fresh run:** after an e2e failure, restore the run's checkpoint from the logged journal (`tools/replay_workspace.py` / `replay_journal.py`, or `tools/resume_phase_from_checkpoint.py --task <id> --journal <path> --stop-after <seq> --phase <N>`) and re-run only the failing/remaining phase(s) with the fix. Run a fresh full sweep only after the resumed checkpoint passes or the remaining failure is understood.
-10. **GUI policy:** the Qt GUI is pending a full overhaul. Non-GUI config/flag/helper tests must still run, but PySide6 window/widget tests may be skipped when PySide6 is unavailable (missing module), with the skip reason recorded.
+10. **GUI policy:** the Qt GUI lives under `tools/harness/gui/` with
+    controller/config/service logic separated from widgets (`tools/harness_gui.py`
+    is a thin launcher/facade). Run GUI tests with
+    `buildchain\gui-venv\Scripts\python.exe` per `CODE_QUALITY.md` §3.2; non-GUI
+    config/flag/helper tests must still run in the CPU suite, and PySide6
+    window/widget tests may be skipped only when PySide6 is unavailable, with
+    the skip reason recorded.
 
 ---
 
@@ -90,7 +121,13 @@ Review these areas line-by-line and return findings with file:line references:
      - merged workspace is validated/re-gated;
      - generated `tests/test_agent_*` files cannot collide silently.
 4. **Deterministic fixers and harness-authored accounting**
-   - Verify `deterministic_fixers_enabled(task)` gates every task-specific fallback, including the missing-method stub fallback during preflight.
+   - Verify `deterministic_fixers_enabled(task)` gates every generic deterministic fallback, including the missing-method stub fallback during preflight.
+   - Confirm fixer metadata/order (`attempt_key`, `log_label`, `phase_scope`,
+     `phase_applied_fixers()`) lives in `contract_repair/registry.py`, not as
+     hardcoded per-fixer chains in `harness/phase/executor.py`.
+   - Confirm no fixer heuristics hardcode scenario nouns/columns/keywords/
+     defaults; they must derive from AST/SQL/evidence/visible tests and have
+     non-scenario-name regression tests.
    - Confirm `harness_authored` records all deterministic insertions/stubs and is surfaced in phase/result output.
    - Check whether stubs are still inserted unconditionally and report/fix if so.
 5. **Prompt/repair behavior**
@@ -202,23 +239,40 @@ For each P0/P1: fix, add regression test, rerun targeted suite. Preserve single-
 
 ### Phase 3 — Integrated verification
 
-Run at minimum:
+Run at minimum (canonical fast gate first, then audit/probe/GUI suites relevant
+to touched areas; see `CODE_QUALITY.md` §3 for exact commands):
 
 ```powershell
 cd Z:\ivy-harness\research\bench\whack-arch
-& ..\whack-26\.venv\Scripts\python.exe -m pytest `
-  tools\test_hardening_contracts.py `
-  tools\test_task_runner_extra.py `
-  tools\test_harness_gates.py `
-  tools\test_harness_repairs.py `
-  tools\test_harness.py `
-  tools\test_harness_core_extra.py `
-  tools\test_support_modules.py `
-  tools\test_oracle.py `
-  tools\test_cli_scripts.py -q
+$py = '..\whack-26\.venv\Scripts\python.exe'
+
+& $py tools\run_cpu_checks.py
+& $py -m pytest tools\test_harness_purity.py -q
+& $py -c "import sys; sys.path.insert(0,'tools'); from harness.quality_ratchet import check_ratchet; r=check_ratchet(); print(r['ok'], r['total'], r['violations']); assert r['ok']"
+& $py tools\harness\runner\task_lint.py
+
+& $py -m pytest `
+  tools\test_audit_core_safety.py `
+  tools\test_audit_runtime_pipeline.py `
+  tools\test_audit_twoagent.py `
+  -q --no-header -p no:cacheprovider
+
+& $py -m pytest `
+  tools\test_probe_scripts.py `
+  tools\test_model_failures_aux.py `
+  tools\test_model_failures_design.py `
+  tools\test_model_failures_proxy.py `
+  tools\test_model_failures_twoagent.py `
+  -q --no-header -p no:cacheprovider
 ```
 
-If a suite is too slow or needs unavailable dependencies, record why and run the closest targeted subset. For task red/reference checks, run each task individually and capture output. Any real model end-to-end run must go through `gpuq` and should not be attempted as part of unit review unless explicitly requested.
+GUI changes use `buildchain\gui-venv\Scripts\python.exe` for the suites listed
+in `CODE_QUALITY.md` §3.2. If a suite is too slow or needs unavailable
+dependencies, record why and run the closest targeted subset. For task
+red/reference checks, run each touched task individually and capture output.
+Any real model end-to-end run must go through `gpuq` and should not be
+attempted as part of unit review unless explicitly requested. Keep all
+quality gates, purity, ratchet, and task lint green before reporting done.
 
 ---
 
@@ -260,10 +314,17 @@ At the end, produce:
 
 1. **Review summary** grouped by stream with counts of P0/P1/P2 findings.
 2. **Changes made** (files + one-line description each).
-3. **Tests run** (exact commands + pass/fail results; include `test_hardening_contracts.py` baseline and final).
+3. **Tests run** (exact commands + pass/fail results; include
+   `tools/run_cpu_checks.py`, purity, ratchet, task lint, and relevant
+   audit/probe/GUI/task red-reference results).
 4. **Task-bundle audit table** for `ls1`, `ls2`, `ls3`, `unseen-ledger-budget-rollover`, and quick sanity for easy tasks:
    - relation classification/reference validation status;
    - `oracle_allow_error_delta` decision;
    - corpus golden status (ls3);
    - red/reference check result.
-5. **Remaining unresolved items** with reasons and recommended next action (including any residual security limitation such as executed agent code not being sandboxed from task files).
+5. **Quality/documentation checklist:** confirm generic-only/no task
+   specifics + compatibility/contract preservation, no new broad exception
+   handlers, regression tests added, fixer metadata/order respected, docs
+   updated (and `HARNESS_MISTAKES.md` for lessons), and no unrelated
+   working-tree changes were overwritten/committed.
+6. **Remaining unresolved items** with reasons and recommended next action (including any residual security limitation such as executed agent code not being sandboxed from task files).

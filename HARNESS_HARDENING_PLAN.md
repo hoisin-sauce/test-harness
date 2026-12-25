@@ -1,6 +1,17 @@
 # Harness Hardening & Parallel Implementation Plan
 
-Status: draft for execution
+> **Historical implementation plan + current quality bar:** this document
+> records the WP1-WP7 hardening work and follow-up evidence. Current engineering
+> standards and required quality gates are canonical in `AGENTS.md` and
+> `CODE_QUALITY.md` (with `HARNESS_DECOUPLING.md`, `HARNESS_IMPROVEMENT.md`,
+> `HARNESS_MISTAKES.md`, and `HARNESS_REFACTOR_PLAN.md` as companions). New
+> agents must keep `tools/run_cpu_checks.py`, `tools/test_harness_purity.py`,
+> `tools/harness/quality_ratchet.py`, and
+> `tools/harness/runner/task_lint.py` green, keep core code/prompts generic,
+> preserve compatibility/contracts, add regression tests for every failure, and
+> update docs with behavior changes.
+
+Status: implemented; maintained as historical hardening/evidence plan
 Scope: `research/bench/whack-arch/tools/` and `research/bench/whack-arch/buildchain/ls_e2e_bench.py`
 Inputs: architecture review findings (retrieval path traversal, missing-gate passes, integrity gaps, outcome/ok disagreement, parallel merge conflicts, oracle/corpus reproducibility, task-specific fixers, process/global state races, wrapper/provenance gaps).
 
@@ -561,6 +572,11 @@ task-visible set is process-global but stable within a run).
 4. Parallel phase execution either merges disjoint changes cleanly or reports conflicts; no silent overwrite or lost deletion.
 5. Oracle/corpus runs use task-selected interpreter and checked-in golden captures; classification gate failures fail the run.
 6. Existing targeted test suites pass; optional GPU smoke runs only via `gpuq` and artifacts record full provenance.
+7. Current quality gates from `CODE_QUALITY.md` pass: `tools/run_cpu_checks.py`,
+   `tools/test_harness_purity.py`, `tools/harness/quality_ratchet.py`, and
+   `tools/harness/runner/task_lint.py` (plus relevant audit/probe/GUI/task
+   red-reference checks). No scenario specifics in core code/prompts/comments/
+   defaults/heuristics; new behavior documented and regression-tested.
 
 ---
 

@@ -1,5 +1,13 @@
 # Local-model architecture for whack-26-scale work — plan and status
 
+> **Engineering standard:** harness work performed against this plan follows
+> `AGENTS.md` and `CODE_QUALITY.md`: generic-only core code/prompts/comments/
+> defaults/heuristics, task data under `buildchain/longscope/<task>/`,
+> compatibility facade/CLI/env/result-contract preservation, regression tests
+> for every failure, no new broad exception handlers (ratchet), and green
+> `tools/run_cpu_checks.py`, purity, ratchet, task lint, and relevant
+> audit/probe/GUI suites. Live GPU/model runs go through `gpuq`.
+
 Goal: a local multi-model agent stack for a 322-file / 1,506-test Python repo,
 with high code accuracy and acceptable speed; models swapped by role; all
 inference local; validate and tune every choice; fine-tune where it helps.

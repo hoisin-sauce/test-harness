@@ -1,5 +1,11 @@
 # Hadrian Labs Aether kernel review
 
+> **Engineering standard:** external research review note. Any harness/code
+> change derived from it follows `AGENTS.md` / `CODE_QUALITY.md` (generic-only
+> core, compatibility/contract preservation, regression tests for failures, no
+> new broad exception handlers, green `tools/run_cpu_checks.py`/purity/ratchet/
+> task lint; `gpuq` for live GPU/model runs).
+
 Date: 2026-12-22
 Repo: https://github.com/hadrian-labs/aether (MIT; C++/CUDA, Blackwell `sm_120`/`sm_121` only)
 Source files inspected directly from `main` (raw.githubusercontent.com) on 2026-12-22:

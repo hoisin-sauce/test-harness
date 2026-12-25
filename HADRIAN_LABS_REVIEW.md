@@ -1,5 +1,11 @@
 # Hadrian Labs online review: usable ideas for our kernel and harness
 
+> **Engineering standard:** external research review note. Any harness/code
+> change derived from it follows `AGENTS.md` / `CODE_QUALITY.md` (generic-only
+> core, compatibility/contract preservation, regression tests for failures, no
+> new broad exception handlers, green `tools/run_cpu_checks.py`/purity/ratchet/
+> task lint; `gpuq` for live GPU/model runs).
+
 Date: 2026-12-22
 Scope: public output from `hadrian-labs` (New Zealand AI lab; GitHub/Hugging Face/hadrianlabs.ai). A different company, Hadrian Security (`hadrian.io` / `hadriansecurity`), is noted separately at the end.
 

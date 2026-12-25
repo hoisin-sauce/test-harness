@@ -3,6 +3,10 @@
 How harness defects are classified, reproduced, fixed, and verified without
 GPU/model reruns as the primary proof.
 
+> **Quality standard:** follow `AGENTS.md` and `CODE_QUALITY.md` for every
+> change. This document is the failure-classification/replay workflow companion
+> to the generic-harness rule in `HARNESS_DECOUPLING.md`.
+
 ## 1. Classify the failure
 
 Inspect the journal, events, gate tail, and preflight errors and record which
@@ -18,7 +22,10 @@ class the failure belongs to:
 
 Only harness defects change core `tools/` behavior. Model-quality failures get
 generic, evidence-driven deterministic repair or stronger generic tests, never
-task-specific branches or plugins. Task data stays under
+task-specific branches or plugins. Near-specific heuristics/literals/defaults in
+generic-named code, prompt examples, or docstrings are also harness defects:
+derive specifics from AST/SQL/visible-test/oracle evidence and prove the fix
+with non-scenario-name regression tests. Task data stays under
 `buildchain/longscope/<task>/`.
 
 ## 2. Record a replayable failure fixture
@@ -79,16 +86,33 @@ requires a GPU.
 ## 4. Verify and escalate
 
 - Add/adjust regression tests alongside each fix (`tools/test_failure_replay.py`,
-  `tools/test_hardening_contracts.py`, etc.).
-- Run the fast harness suite (purity, contract repair, hardening, gates,
-  two-agent audit, edit guards).
-- Only after offline replay + tests pass, run checkpoint-resume on GPU to verify
+  `tools/test_hardening_contracts.py`, `tools/test_contract_repair.py`, etc.)
+  using deliberately different generic names where possible.
+- Run the mandatory fast CPU harness gate:
+  ```powershell
+  & '..\whack-26\.venv\Scripts\python.exe' tools\run_cpu_checks.py
+  ```
+  This includes `tools/test_harness_purity.py`, the ratchet test
+  (`tools/harness/quality_ratchet.py`), task bundle linter
+  (`tools/harness/runner/task_lint.py`), gates, failure replay, contract repair,
+  runner/core, and refactor suites. Also run the relevant audit and
+  probe/model-failure suites from `CODE_QUALITY.md` §3.2; GUI changes use
+  `buildchain\gui-venv\Scripts\python.exe`.
+- Keep the broad-exception ratchet non-increasing; do not add new `except
+  Exception`/bare handlers. Preserve compatibility facades and external
+  CLI/env/result schemas.
+- Only after offline replay + tests pass, and red/reference task checks pass
+  for task changes, run checkpoint-resume on GPU (via `gpuq`) to verify
   integration and `success_verified`, then rerun the full sweep.
 - Append the mistake/rule to `HARNESS_MISTAKES.md` with the regression fixture
-  that prevents recurrence.
+  that prevents recurrence. Keep docs (`HARNESS_DECOUPLING.md`,
+  `HARNESS_REFACTOR_PLAN.md`, subsystem docs) updated with behavior changes.
 
 ## 5. Keep the harness generic
 
-Run `tools/test_harness_purity.py` continuously. `failure_replay.py` is part of
-the purity-checked core import graph; fixtures may contain scenario symbols, but
-core modules must not.
+Run `tools/test_harness_purity.py` continuously and review diffs for
+near-specific wording/literals/defaults that purity tokens do not catch.
+`failure_replay.py` is part of the purity-checked core import graph; fixtures
+may contain scenario symbols, but core modules, prompts, comments, docstrings,
+and generic-named heuristics must not. See `CODE_QUALITY.md` §1-2 for the full
+rule set.

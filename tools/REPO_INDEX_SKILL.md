@@ -1,5 +1,12 @@
 # Repo skeleton / symbol index skill
 
+> **Engineering standard:** the harness integration and `tools/repo_index.py`
+> follow `AGENTS.md` / `CODE_QUALITY.md` (generic-only core, compatibility
+> contracts, regression tests, no new broad exception handlers, green
+> `tools/run_cpu_checks.py`/purity/ratchet/task lint, `gpuq` for live runs).
+> Keep this skill's examples generic; task data stays under
+> `buildchain/longscope/<task>/`.
+
 A compact deterministic skeleton + symbol index replaces the full-repository
 source pack in the cached shared prefix. It is generated locally with Python's
 `ast` module only (no LLM, no network, no embeddings, no GPU).

@@ -4,6 +4,14 @@ A running record of mistakes made while designing/fixing the harness, so the
 same mistakes are not repeated. Add an entry whenever a harness design choice
 turns out to be wrong, rejected, or causes a regression.
 
+> **Current quality standard:** `AGENTS.md` + `CODE_QUALITY.md` are canonical;
+> `HARNESS_DECOUPLING.md` is the purity rule and `HARNESS_IMPROVEMENT.md` is the
+> failure-replay/verification workflow. Every future agent must keep
+> `tools/run_cpu_checks.py`, `tools/test_harness_purity.py`,
+> `tools/harness/quality_ratchet.py`, and `tools/harness/runner/task_lint.py`
+> green, preserve compatibility facades/contracts, and add regression tests for
+> every failure.
+
 ## Rules derived from past mistakes
 
 1. **Never fix a task failure with task-specific harness code or task-side plugins.**
@@ -503,6 +511,46 @@ turns out to be wrong, rejected, or causes a regression.
     - Fix: relaxed gs1 hidden overconstraints (removed ambiguous cases, allowed
       extra `revisions` key in empty export), re-verified 96 collected/96 passed
       against reference. Resume v33 passed all phases, final visible/hidden 0.
+41. **Near-task specifics survived in generic-named repair code and prompts.**
+    - Failure/audit: purity tokens were clean, but core code still had
+      task-shaped defaults/docstrings/comments/prompt examples and
+      generic-named fixers with hardcoded literals (`cache_key`, capability
+      keyword, `Adapter` suffix, `register_` prefix, record field `tags`,
+      default invariant, SQL/frozen-dataclass prompt hints). Generic code also
+      assumed exact registrar/argument names instead of deriving them from
+      workspace AST/signature/DDL/evidence.
+    - Fix: generalized e2e-reachable repairs by inferring registrar keyword and
+      target class from AST, parsing balanced SQL DDL + table/column primary keys,
+      deriving changed record fields from usage, generic identifier token
+      matching, broader evidence/delay detection, generic prompt/doc wording,
+      and registry metadata/order (`phase_applied_fixers()`) with the hardcoded
+      executor chains removed. Added regression tests using non-scenario names,
+      kinds, keywords, tables, and fields.
+    - Rule: purity token checks are necessary but not sufficient; review diffs
+      for near-specific heuristics/literals/comments/prompt examples and prove
+      generic behavior with deliberately different names.
+42. **Fixer orchestration was duplicated in the phase executor.**
+    - Failure: `harness/phase/executor.py` repeated long explicit fixer call,
+      logging, preflight-refresh, and attempt-record blocks per scenario-derived
+      fixer, so adding a generic fixer required editing orchestration in multiple
+      places and encouraged task-shaped ordering.
+    - Fix: fixer metadata (`attempt_key`, `log_label`, `phase_scope`) and phase
+      ordering live in `contract_repair/registry.py`; the executor iterates
+      `phase_applied_fixers()` preserving order, labels, and attempt keys.
+    - Rule: new fixers register metadata/ordering in the registry and preserve
+      legacy exports/facades; do not add per-fixer call chains in phase code.
+43. **Engineering standards were spread across historical plans/logs and drifted.**
+    - Failure risk: guidance lived across refactor/hardening/review/mistakes docs
+      with stale layout/verification references, so new agents could miss
+      purity, ratchet, linter, compatibility, or regression-test rules.
+    - Fix: added `AGENTS.md` (entrypoint) and `CODE_QUALITY.md` (canonical
+      standard/gates checklists), cross-linked all root harness/agent docs and
+      subsystem guides, updated verification commands to `run_cpu_checks.py` +
+      purity/ratchet/task-lint/audit/probe/GUI suites, and recorded code-quality
+      rules in `README`/`ARCHITECTURE`/`HARNESS_*` docs.
+    - Rule: docs are part of done; update canonical + relevant companion docs
+      in the same change and never let historical docs contradict current
+      requirements.
 
 ## Log entry template
 

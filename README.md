@@ -3,19 +3,35 @@
 Artifacts for designing and validating a fully local multi-model agent stack
 for a 322-file / 1,506-test Python repo. No cloud LLM or embedding inference.
 
-> **Harness code layout (2026-12-25 refactor):** the longscope harness is being
-> migrated into `tools/harness/` (`config`, `context`, `compat`, `runtime/`,
-> `prompting/`, `analysis`, `editing`, `repair/`, `phase/`, `runner/`), with
-> legacy top-level modules (`longscope_twoagent.py`, `longscope_task.py`,
+> **New agents start here:** read `AGENTS.md` for the entrypoint checklist and
+> `CODE_QUALITY.md` for the canonical engineering standard and required quality
+> gates. All harness changes must stay generic, preserve compatibility facades,
+> pass `tools/run_cpu_checks.py`, keep the purity test and broad-exception
+> ratchet green, and update docs with behavior changes.
+
+> **Harness code layout (2026-12-25 refactor):** the longscope harness is
+> implemented under `tools/harness/` (`config`, `context`, `compat`, `runtime/`,
+> `prompting/`, `analysis`, `editing`, `repair/`, `phase/`, `runner/`, `gui/`,
+> `design/`), with legacy top-level modules (`longscope_twoagent.py`,
+> `longscope_task.py`, `design.py`, `harness_gui.py`, `gui_config.py`,
 > `contract_repair`) kept as compatibility facades. See
 > `HARNESS_REFACTOR_PLAN.md` for the layout, completed phases, and verification
-> commands (`tools/run_cpu_checks.py`). The GUI and design subsystems are split
-> into `tools/harness/{gui,design}/`; the invariant generator is intentionally
+> commands (`tools/run_cpu_checks.py`). Quality gates and agent standards are in
+> `CODE_QUALITY.md` / `AGENTS.md`; the invariant generator is intentionally
 > deferred until requested.
 
+- `AGENTS.md` — agent entrypoint rules and required verification commands.
+- `CODE_QUALITY.md` — canonical quality standard, architecture map, quality
+  gates, review checklist, and definition of done.
+- `HARNESS_DECOUPLING.md` — generic-harness/purity rule and enforcement.
+- `HARNESS_IMPROVEMENT.md` — failure classification, offline replay, and
+  verification workflow.
+- `HARNESS_MISTAKES.md` — running log of harness mistakes and derived rules.
+- `HARNESS_REFACTOR_PLAN.md` — package layout, completed phases, verification
+  history.
 - `PROFILE.md` — target repo scale, cloud baseline, constraints.
 - `ARCHITECTURE.md` — roles, routing, context/indexing, patch/test loop,
-  orchestration, swapping, fine-tuning, acceptance.
+  orchestration, swapping, fine-tuning, acceptance, and current-harness pointer.
 - `MODELS.md` — measured model/quant matrix, serving configs, fine-tune
   feasibility, checked-but-rejected candidates.
 - `RESULTS.md` — commands and measured evidence.

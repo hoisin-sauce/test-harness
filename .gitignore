@@ -1,0 +1,31 @@
+# Refactor baseline .gitignore: track harness source/docs/task bundles only.
+# Heavy models, runtime builds, logs, and experiment artifacts stay untracked.
+
+# Model weights and old research outputs
+models/
+results/
+agent/
+finetune/
+
+# Runtime/buildchain artifacts (keep task bundles + top-level benchmark sources)
+buildchain/*
+!buildchain/*.py
+!buildchain/longscope/
+!buildchain/longscope/**
+!buildchain/failure_fixtures/
+!buildchain/adaptive_plan_probe/
+!buildchain/adaptive_plan_probe/*.md
+
+# Vendored trees / caches
+tools/llama.cpp/
+tools/llama-b13077-rocm/
+tools/.pytest_cache/
+tools/__pycache__/
+**/__pycache__/
+**/.pytest_cache/
+*.pyc
+*.pyo
+
+# Local misc
+.pytest_cache/
+.mypy_cache/

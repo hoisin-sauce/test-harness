@@ -1,0 +1,57 @@
+{
+ "id": "ls3",
+ "title": "Cache schema versioning, TTL and prefix invalidation (stateful)",
+ "difficulty": "hard",
+ "why_long_scope": "Cache keys, the persisted rows, the pipeline write path and the schema version must move together; a schema bump that is not applied to keys leaves stale hits, which only a later run can detect.",
+ "required_files": [
+  "whack26/research/cache.py",
+  "whack26/research/pipeline.py"
+ ],
+ "spec": [
+  "Add a schema namespace inside ResearchCache: the constructor takes schema=... and get/put apply it, so instances with different schema values never see each other's rows (this must hold at the get/put level, not only in cache_key).",
+  "Honour TTL on read (entries older than ttl_seconds are misses and are removed or ignored).",
+  "Add ResearchCache.invalidate(prefix=None) that deletes matching keys only.",
+  "Wire the pipeline to pass the schema version so a bump misses old entries."
+ ],
+ "phases": [
+  {
+   "id": 1,
+   "goal": "schema + TTL in the cache",
+   "files": [
+    "whack26/research/cache.py"
+   ]
+  },
+  {
+   "id": 2,
+   "goal": "prefix invalidation",
+   "files": [
+    "whack26/research/cache.py"
+   ],
+   "depends_on": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "goal": "pipeline wiring",
+   "files": [
+    "whack26/research/pipeline.py"
+   ],
+   "depends_on": [
+    1
+   ]
+  }
+ ],
+ "visible": true,
+ "hidden": true,
+ "relations": "relations.py",
+ "corpus": "corpus.json",
+ "phase_tests": [
+  "tests/test_ls_visible_test_ls3_api.py",
+  "tests/test_research_base.py"
+ ],
+ "oracle_allow_error_delta": true,
+ "repo": "whack-26",
+ "package": "whack26",
+ "gui_default": true
+}

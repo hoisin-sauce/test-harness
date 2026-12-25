@@ -1,0 +1,393 @@
+# Longscope Harness Refactor Plan
+
+Status: proposed (not started)
+Date: 2026-12-25
+Root: `Z:\ivy-harness\research\bench\whack-arch`
+Scope: the longscope harness (`tools/` + `buildchain/longscope/`), with
+follow-up workstreams for the GUI, design stage, and invariant generator.
+
+## Goals
+
+Turn the longscope harness into a codebase that is:
+
+- easy to navigate and modify without editing multi-thousand-line functions;
+- testable without a GPU or live llama-server;
+- has one configuration layer instead of scattered environment reads;
+- preserves all external contracts: CLI flags, `HARNESS_*` env vars, result/event/journal/summary schemas, task bundle format, import names used by scripts/tests;
+- respects existing operating rules (single-writer files, no task changes
+  during queued/running sweeps, GPU work only through `gpuq`).
+
+Non-goals for this refactor:
+
+- changing task semantics, hidden/visible tests, or scoring contracts;
+- rewriting the two-agent engine from scratch;
+- removing `HARNESS_*` flags during the migration (deprecate later);
+- refactoring GUI, design, invariant generator, model builds, or research
+  probe scripts in the core stream.
+
+## Baseline measurements (2026-12-25)
+
+- `tools/longscope_twoagent.py`: ~14,100 physical lines, 390 functions,
+  86 `HARNESS_*` env vars, 145 broad `except Exception`/bare handlers;
+  `run()` at line 9389 spans 4,404 lines; nested `execute_phase()` at line
+  9836 spans 3,522 lines; `repair_once()` 320 lines; hardcoded
+  `ROOT = Path(r"Z:\ivy-harness\research\bench\whack-arch")`.
+- `tools/longscope_task.py`: ~2,300 lines, 63 functions, 34 broad handlers;
+  `_run_attempt_impl()` 614 lines, `main()` 232, `run_gates()` 214.
+- `tools/contract_repair.py`: ~3,800 lines, 72 functions, 20 public fixers,
+  23 broad handlers.
+- `tools/design.py`: ~1,845 lines; `run_design_stage()` 708 lines.
+- `tools/harness_gui.py`: ~3,700 lines.
+- `tools/`: 271 `.py` files; 81 test files with ~1,468 test functions;
+  ~103 one-off `*_probe.py` / `bench_*` / `record_*` / `write_*` / `patch_*`
+  scripts; vendored `tools/llama.cpp` tree.
+- Selected CPU suites (purity, hardening, edit guards, gates, failure replay,
+  oracle, contract repair, task runner, harness core, support modules, CLI
+  scripts) passed 659 tests in ~40s.
+- `pytest tools` collection currently fails on `tools/llama.cpp` tests
+  (missing `appium`, `torch`, `requests`).
+- Workspace is not under git; contains large runtime/model artifact trees
+  (`buildchain/build-hip-*`, `resume-*`, `all_tasks_e2e_test_*`, venvs,
+  models). Do not archive/delete unrelated work without owner approval.
+
+## Strategy
+
+Use a strangler-fig extraction, leaf-first and center-last:
+
+1. Freeze behavior with contracts and characterization tests.
+2. Clear repository hygiene so the real harness surface is visible.
+3. Centralize configuration and run context.
+4. Extract cohesive leaf modules from `longscope_twoagent.py`.
+5. Split the repair-fixer monolith into a registry package.
+6. Extract `longscope_task.py` runner modules behind its CLI.
+7. Split `run()` / `execute_phase()` last with explicit state objects.
+8. Retire compatibility facades, then tighten guardrails and clean dead code.
+9. Treat GUI, design, and invariant generator as separate follow-up workstreams.
+
+Keep old module paths exporting legacy names until all tests/scripts are
+migrated. Every extraction must keep the required CPU suites and golden
+integration snapshots green.
+
+## Phase 0 — Safety net and contracts
+
+1. Initialize git or take a tagged snapshot; commit/branch per phase. Keep
+   large generated artifacts ignored via `.gitignore` and/or separate artifact
+   storage.
+2. Inventory external contracts:
+   - CLI args/flags/exit codes for `longscope_task.py`, `ls_e2e_bench.py`;
+   - every `HARNESS_*` env var name/default/precedence;
+   - result JSON, summary, events JSONL, agent-log JSONL/MD, journal formats;
+   - task bundle layout (`task.json`, visible/hidden/reference, relations,
+     corpus);
+   - module import names used by scripts/tests (`longscope_task`,
+     `longscope_twoagent`, helper modules imported via `sys.path`).
+3. Add deterministic fake-model integration tests around
+   `longscope_task.py` + `longscope_twoagent.run()` using scripted chat
+   responses and tiny temporary workspaces. Snapshot normalized
+   result/events/journal for:
+   - clean single/multi-phase success;
+   - phase gate failure -> repair success;
+   - rejected edit/rollback;
+   - tamper / `unsafe_invalid`;
+   - oracle failure;
+   - hidden gate leakage safety;
+   - parallel branch conflict/merge/deletion;
+   - timeout process-tree kill;
+   - checkpoint resume/journal replay.
+4. Add `pyproject.toml`/pytest config:
+   - `norecursedirs` for `tools/llama.cpp`, `buildchain`, `models`, venvs;
+   - markers `unit`, `integration`, `gui`, `gpu`;
+   - a single `tools/run_cpu_checks.py` (or CI script) running required CPU
+     checks: purity, hardening contracts, contract repair, failure replay,
+     gates, runner/core suites.
+5. Record baseline ratchets: module line count, max function length, broad
+   handler count, env read count, test count/duration.
+
+Exit criteria: baseline tests green; fake-model golden snapshots recorded;
+pytest no longer collides with vendored code; external contract inventory
+committed.
+
+## Phase 1 — Repository hygiene (low risk)
+
+- Move vendored `tools/llama.cpp` to `vendor/llama.cpp` (or exclude from
+  collection if move is disruptive; update any path references).
+- Move one-off probes/benchmarks/records/writes/patch scripts out of `tools/`
+  to `scripts/research/` (or `tools/legacy/` if references are hard-coded).
+  Keep files referenced by tests/imports working via thin shims until migrated.
+- Keep tests and real core modules in `tools/`; add clear groups (entrypoints,
+  verification/safety, repair/context, runner/UI, tests).
+- Add a short `tools/README.md` index if helpful.
+
+Exit criteria: `pytest` collects cleanly without environment errors;
+`tools/` top level reflects core harness + tests + explicitly named utilities.
+
+## Phase 2 — Configuration and run context
+
+Create `tools/harness/config.py` and `tools/harness/context.py`:
+
+- `HarnessConfig` dataclass with typed fields grouped as `server`,
+  `execution`, `repair`, `parallel`, `prompting`, `paths`, `logging`.
+- `HarnessConfig.from_env()` is the only place parsing `HARNESS_*`; preserve
+  existing env names/defaults/precedence. Add `to_public_dict()` and
+  generated env documentation.
+- Path discovery: replace hardcoded `Z:\ivy-harness\...` roots in
+  `longscope_twoagent.py`, `longscope_task.py`, `oracle.py` with
+  repo-relative `Path(__file__).resolve()` defaults plus env overrides.
+- `RunContext` carrying config, workspace path, task, event/log sinks, clock
+  and deadline, cancellation token; `PhaseContext` carrying explicit phase
+  identity (formalizing current thread-local active phase).
+- Pass context explicitly into extracted runtime/prompt/phase functions.
+- Keep existing `gui_config.py` env keys working; source defaults/definitions
+  from the config metadata where feasible.
+- Update all config tests and add tests for every field default/parsing.
+
+Exit criteria: core modules do not call `os.environ` for `HARNESS_*` directly;
+old env names behave identically; hardcoded machine root removed.
+
+## Phase 3 — Split `contract_repair` into a package + fixer registry
+
+Replace monolithic `tools/contract_repair.py` (3,798 lines) with
+`tools/contract_repair/`:
+
+- submodules by concern: `imports.py`, `names.py`, `containers.py`,
+  `storage.py`, `dataclasses.py`, `api_contracts.py`;
+- `registry.py` with `FixerSpec(id, applies_to, fn, metadata)` list;
+- `__init__.py` preserving all legacy public names;
+- replace the long hardcoded fixer call chain in
+  `apply_gate_deterministic_fixes()` with registry iteration, applying scope,
+  provenance/journaling (`harness_authored`) and convergence consistently;
+- keep a temporary `tools/contract_repair.py` facade if needed for imports.
+
+Exit criteria: adding a fixer requires only implementing/registering it + test;
+existing fixer tests and offline replay converge unchanged; broad-handler count
+does not increase.
+
+## Phase 4 — Extract leaf modules from `longscope_twoagent.py`
+
+Order by coupling/risk (pure/leaf first):
+
+### 4a. Prompting and context (`tools/harness/prompting/`)
+- file context: `current_files`, `live_files`, `live_files_for_phase`,
+  `baseline_diff_for_task`, `hint_files`, `read_files`, `pack`, numbered file
+  blocks, grep/api index helpers;
+- common context/skeleton builders: `module_manifest`,
+  `build_skeleton_common`, `build_common_context`, `task_phases_text`;
+- prompts/tool protocol: `required_symbols_text`, `phase_contract_text`,
+  `repair_prompt_prefix`, `chat_messages_with_tools`, `chat_with_reads`,
+  `explain_error_origin`, `oracle_missing_module_context`,
+  `inline_unknowns_context`.
+
+### 4b. Editing and workspace operations (`tools/harness/editing/`)
+- edit normalization/salvage/template-echo: `salvage_edits`,
+  `is_template_echo_edit`, `_structured_edit`, `_fuzzy_replace`,
+  `_normalized_replace`, `parse_unified_diff`, `apply_unified_diff`;
+- application/guards: `apply_edits`, `_validate_new_source`,
+  `classify_rejection`, `doc_audit`, `doc_check_file`, dup-def/assignment
+  guards, `_diff_summary`;
+- checkpoints/revert: `snapshot_workspace_checkpoint`,
+  `restore_workspace_checkpoint`, `cleanup_workspace_checkpoint`,
+  `parse_revert_directive`, `apply_revert_directive`;
+- branching: `branch_snapshot`, `merge_branch_changes`, `validate_merged_tree`.
+
+### 4c. Static analysis, preflight, and fixers (`tools/harness/analysis/`)
+- symbol inventory/undefined analysis: `required_symbol_inventory`,
+  `extract_required_symbols`, `_undefined_*`, `_collect_*`,
+  `lost_symbols_against_baseline`, public headers;
+- type checks/mypy helpers;
+- `ast_contract_preflight`, `applied_preflight_paths`, `existing_api_hints`,
+  `phase_contract_text`;
+- move `longscope_twoagent`-local fixers into the fixer registry package:
+  `fix_undefined_default_constants`, `fix_missing_local_imports`,
+  `fix_bad_import_names`, `fix_missing_module_exports`,
+  `fix_duplicate_top_assignments`, `fix_undefined_local_references`,
+  `apply_preflight_import_fixes`, `fix_decorator_imports_static`,
+  `fix_wrong_sibling_package_imports`, `fix_missing_self_methods`,
+  `insert_missing_method_stub`, convergence helpers;
+- move `task_plugin*` handling out/deleted (decoupled harness no longer allows
+  task plugins; see `HARNESS_DECOUPLING.md`).
+
+### 4d. Runtime/server/transport (`tools/harness/runtime/`)
+- server command/start/warmup/slot actions/context fork/delete;
+- `SlotPool`, `StageGate`, `AttemptPhaseSync`, `RequestBroker`,
+  `SharedRuntime`, prefetch job lifecycle;
+- HTTP/chat/stream/JSON scanners, `_post*`, `_native_chat`,
+  `chat_reasoning`, `chat_raw_transcript`, `chat_for_design`,
+  `json_obj_lenient`, safe reply wrappers.
+
+### 4e. Repair orchestration support (`tools/harness/repair/`)
+- `repair_once`, strategies/messages, failure hint builders,
+  `parse_self_review`, `stub_failure_related`, prefetch helpers.
+
+During extraction:
+- keep `tools/longscope_twoagent.py` as a facade re-exporting legacy names;
+- where tests monkeypatch module globals (e.g. `chat`) update tests and call
+  sites in the same commit, or retain a call-through shim during transition;
+- add characterization tests before moving each cluster.
+
+Exit criteria: `longscope_twoagent.py` contains only `run()`/`execute_phase()`
+orchestration plus facade exports; each extracted module has focused tests;
+golden snapshots unchanged.
+
+## Phase 5 — Split `run()` / `execute_phase()` (high risk, do last)
+
+Introduce `tools/harness/phase/{planner,executor}.py`:
+
+- `run(ws, task, log, ...)` becomes a ~100-line composition root creating
+  `RunContext`/`RunState` and delegating;
+- replace nested closures with explicit `RunState` fields/methods:
+  timing buckets, event/journal/log sinks, cancellation token, deadline,
+  model/slot pool, prefetch jobs, branch/merge state, phase results, repair
+  state;
+- split `execute_phase` into steps:
+  - phase preparation/base context and agent-test reuse;
+  - action loop / model turn / tool call handling;
+  - edit apply + deterministic/preflight fixes;
+  - phase gate + hidden gate;
+  - repair loop (attempt budget, strategy, rollback, stall detection);
+  - oracle/corpus evaluation and merge/branch handling;
+  - observability/logging/finalization.
+- keep exact behavior: ordering, deadlines, env flags respected via config,
+  branch conflict semantics, thread-local -> explicit `PhaseContext` for
+  parallel branches.
+
+Exit criteria: no function in `harness/phase/` above ~200 lines; golden
+fake-model integration cases identical (normalized result/events/journal);
+existing single-writer rule respected while editing.
+
+## Phase 6 — Split `longscope_task.py` into runner modules
+
+Create `tools/harness/runner/`:
+
+- `task_loader.py`: `load_task`, task schema/lint validation, `seed_workspace`,
+  `copy_tests`, `overlay_reference`, reference tree/corpus loading;
+- `process.py`: env/timeout helpers, gpuq helpers if retained, `_run_to_file`,
+  process-tree kill, pytest runner/coverage modes;
+- `gates.py`: `check_plan`, auto targets, `_phase_gate_targets`, focus node
+  validation, `run_phase_gate`, `run_phase_hidden_gate`, active phase context,
+  `run_task_phase_gate`, `run_gates`, fingerprinting;
+- `attempts.py`: unresolved-phase extraction, attempt path/deadline helpers,
+  `_run_attempt_impl` split into lifecycle helpers;
+- `cli.py`: argparse + `main()`; `tools/longscope_task.py` keeps `main()` thin
+  wrapper.
+
+Add a task-bundle linter/schema test run in CI:
+- declared visible/hidden/reference exist and non-empty;
+- phase ids/deps/order valid; required files exist;
+- `phase_tests`/`phase_hidden_tests` paths exist;
+- relations file has expected-kind coverage;
+- corpus tasks have matching `corpus.golden.json`.
+
+Exit criteria: all 11 bundles lint; `--mode red`/`--mode reference` behavior
+unchanged; runner tests/golden cases green; `longscope_task.py` is CLI wrapper.
+
+## Phase 7 — Cross-cutting hardening, cleanup, docs
+
+- **Error-handling policy**:
+  - boundary code (`main`, attempt runner, subprocess/HTTP, loader edges)
+    catches specific exceptions and converts to structured failure/outcome;
+  - internal helpers stop catching broad `Exception`;
+  - add a ratchet test/script reporting per-module broad-handler counts and
+    failing if a module increases; drive counts down during extraction;
+  - remove silent swallows (e.g. plugin loader returning None).
+- **Architecture guardrails**:
+  - extend `test_harness_purity.py` to recursively discover imports through
+    package layout;
+  - import-boundary tests (runtime/transport must not import phase/runner; GUI
+    not imported by core; task bundles only read by loader);
+  - module size/function length limits as warnings then hard checks.
+- **Deprecations**:
+  - remove dead compatibility hooks and obsolete aliases after deprecation
+    window;
+  - generate env var docs from config metadata; update `ARCHITECTURE.md`,
+    `README.md`, `POLICIES.md`, and mark historical sections of
+    `HARNESS_HARDENING_PLAN.md`.
+- **Observability**:
+  - maintain exact JSON/JSONL/journal schemas; add schema snapshot tests;
+  - explicit sinks in `RunContext`; keep legacy module APIs for tools.
+
+Exit criteria: guardrail tests active in CI; docs match layout; dead shims
+removed only after external callers migrated.
+
+## Phase 8 — Separate workstreams (after core stabilizes)
+
+- **GUI**: split `harness_gui.py` into controller/service layer and widgets;
+  UI calls harness runner API rather than embedding orchestration; add
+  headless controller tests; PySide6 tests optional/skipped when unavailable.
+- **Design stage**: split `design.py` (`run_design_stage` 708 lines) into
+  pipeline stages; keep `design_contract.py` contract validation separate.
+- **Invariant generator**: package `invariant_tests.py` + 16 support modules;
+  move experimental arms to `benchmarks/`/`research/` or mark deprecated; keep
+  gold fixtures and methodology guards.
+- **Benchmarks/scripts**: optionally formalize benchmark CLIs/registries;
+  keep task data semantics untouched.
+
+## Target directory layout (after core phases)
+
+```text
+tools/
+├─ longscope_task.py            # thin CLI wrapper
+├─ longscope_twoagent.py        # temporary facade (removed later)
+├─ harness/
+│  ├─ config.py                 # HarnessConfig / env parsing / path discovery
+│  ├─ context.py                # RunContext, PhaseContext, RunState, typed results
+│  ├─ runtime/                  # server, slots, concurrency, transport
+│  ├─ prompting/                # file context, context pack, prompts, tool protocol
+│  ├─ editing/                  # edits, apply, checkpoint, branching
+│  ├─ analysis/                 # symbols, preflight, static types, fixers registry
+│  ├─ repair/                   # orchestrator, strategies, repair prompts
+│  ├─ phase/                    # planner, executor, agent tests, repair loop
+│  ├─ runner/                   # task loader, process, gates, attempts, cli
+│  └─ services/                 # outcome, oracle, integrity, workspace_guard,
+│                               # mutation, repo_index, replay, journal, events
+├─ contract_repair/             # package with registry + concern submodules
+├─ test_*.py / tests/           # existing suites + new package integration tests
+├─ failure_fixtures/
+└─ legacy/ or scripts/research/ # one-off probe/bench/record/write scripts
+
+vendor/llama.cpp/               # moved out of tools/
+```
+
+## Guardrails / definition of done
+
+- All required CPU checks green after every phase:
+  - purity, hardening contracts, edit guards, gates, failure replay, oracle,
+    contract repair, task runner, harness core, support modules, CLI scripts;
+  - new fake-model golden integration cases unchanged;
+  - task bundle lint + red/reference checks on a representative task set.
+- No core module >~1,000 lines; no orchestration function >~200 lines
+  (target, enforced for new/moved code first).
+- Config reads centralized in `harness/config.py`; core code uses
+  `RunContext`/`PhaseContext`.
+- Broad exception handler count reduced and ratcheted non-increasing.
+- External contracts preserved: CLI, env names, JSON/JSONL/journal formats,
+  task bundle layout, import facades.
+- Docs updated; historical experiments archived or clearly marked.
+
+## Suggested first commit sequence
+
+1. Git/tag baseline snapshot + `.gitignore`; add `pyproject.toml` pytest config
+   and CPU check script.
+2. Move vendored tree and one-off scripts; fix references/collection.
+3. Add fake-model golden integration tests + snapshots.
+4. Add `harness/config.py` + `harness/context.py` with tests; remove hardcoded
+   machine root.
+5. Extract `contract_repair/` package + registry.
+6. Extract prompting/context and editing modules from
+   `longscope_twoagent.py`; keep facade.
+7. Extract `longscope_task` runner modules; thin CLI.
+8. Decompose `run()`/`execute_phase()` one stage at a time.
+
+## Risks and mitigations
+
+- **Behavior regressions from moving monkeypatched globals**: update tests to
+  new module paths in same commit or keep call-through facades; characterization
+  snapshots catch drift.
+- **Refactor conflicts with active sweeps / other writers**: do not refactor
+  during queued/running full sweeps; respect single-writer rule for
+  `longscope_twoagent.py` and `longscope_task.py`; serialize merges.
+- **Config drift / missing env var**: centralize parsing once with exhaustive
+  test over old names/defaults; keep old names working.
+- **Scope creep into GUI/design/invariant/algorithm changes**: enforce
+  behavior-preserving refactor only; push feature changes to separate branches.
+- **Huge workspace without VCS**: establish snapshot/git and artifact policy
+  before moving files.

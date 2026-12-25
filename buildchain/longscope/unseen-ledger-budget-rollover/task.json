@@ -1,0 +1,41 @@
+{
+ "id": "unseen-ledger-budget-rollover",
+ "title": "Roll unspent budget between months",
+ "difficulty": "medium",
+ "repo": "unseen-ledger",
+ "why_long_scope": "Budget status spans months and must recurse through earlier rollover budgets while keeping non-rollover output unchanged.",
+ "required_files": [
+  "ledger/budgets.py"
+ ],
+ "spec": [
+  "BudgetService.status(month) must honour Budget.rollover: when a budget has rollover=True, carry unspent funds from the immediately previous month's budget for the same category into the current month.",
+  "The carry amount is max(0, previous effective limit - previous month spending), where the previous effective limit recurses through earlier rollover budgets and is just limit_cents for a non-rollover budget. If there is no budget for the previous month, carry is 0.",
+  "For rollover=True rows, status must include rollover_cents and effective_limit_cents and compute remaining_cents and over_budget from effective_limit_cents = limit_cents + rollover_cents.",
+  "For rollover=False rows, keep the existing status keys and behaviour unchanged (limit_cents, spent_cents, remaining_cents, over_budget, no rollover keys)."
+ ],
+ "phases": [
+  {
+   "id": 1,
+   "goal": "compute rollover-aware budget status",
+   "files": [
+    "ledger/budgets.py"
+   ]
+  },
+  {
+   "id": 2,
+   "goal": "verify chain and non-rollover behaviour",
+   "files": [
+    "ledger/budgets.py"
+   ],
+   "depends_on": [
+    1
+   ]
+  }
+ ],
+ "visible": true,
+ "hidden": true,
+ "phase_tests": [
+  "tests/test_ls_visible_test_unseen_ledger_budget_rollover.py"
+ ],
+ "package": "ledger"
+}

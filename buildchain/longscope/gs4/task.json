@@ -1,0 +1,65 @@
+{
+ "id": "gs4",
+ "title": "Safe logarithmic regression transform path on election-style data (whack26)",
+ "difficulty": "hard",
+ "why_long_scope": "whack26 exposes target/feature transform vocabularies from research extraction and candidate generation into model_search fit/select/report; a logarithmic transform chosen for election-style data must be valid, fit safely and never crash the run.",
+ "required_files": [
+  "whack26/model_search/types.py",
+  "whack26/model_search/fit.py",
+  "whack26/model_search/candidates.py",
+  "whack26/research/to_model.py"
+ ],
+ "spec": [
+  "Phase 1: support natural-log target and feature transforms ('log') consistently in model_search ModelSpec validation, apply_target_transform/inverse_target_transform and _feature_transform. Edit BOTH whack26/model_search/types.py (ModelSpec target_transform Literal accepts 'log') AND whack26/model_search/fit.py (do not edit only types.py): add 'log' to _TARGET_TRANSFORMS and _FEATURE_TRANSFORMS; apply_target_transform(values,'log') rejects non-finite or non-positive values (<=0) with FitError and returns np.log(values); inverse_target_transform(values,'log') returns finite np.exp(np.clip(values, -700, 700)); _feature_transform(values,'log') safely handles non-positive values by clipping to a tiny positive floor and returns finite np.log(clipped); unknown transform still raises FitError; ensure finite positive predictions and existing none/log1p/sqrt behavior unchanged.",
+  "Phase 2: generate deterministic deduplicated 'log' target-transform linear candidates only when the target column is strictly positive (any zero or negative target omits it); fit all generated candidates with candidate failures isolated via FitError (never crash); report rendering labels target transform '(y log)'; ResearchModelSpec target_transform='log' remains accepted by to_model extraction."
+ ],
+ "phases": [
+  {
+   "id": 1,
+   "goal": "log target/feature transforms in ModelSpec and fit",
+   "files": [
+    "whack26/model_search/types.py",
+    "whack26/model_search/fit.py"
+   ]
+  },
+  {
+   "id": 2,
+   "goal": "positive-only log candidate generation and safe pipeline fitting",
+   "files": [
+    "whack26/model_search/candidates.py",
+    "whack26/research/to_model.py"
+   ],
+   "depends_on": [
+    1
+   ]
+  }
+ ],
+ "visible": true,
+ "hidden": true,
+ "phase_tests": [
+  "tests/test_model_search_fit.py",
+  "tests/test_model_search_candidates.py"
+ ],
+ "phase_hidden_tests": {
+  "1": [
+   "hidden/phase1/test_p1.py"
+  ],
+  "2": [
+   "hidden/phase2/test_p2.py"
+  ]
+ },
+ "repo": "whack-26",
+ "package": "whack26",
+ "phase_tests_by_phase": {
+  "1": [
+   "tests/test_ls_visible_test_phase1_probes.py",
+   "tests/test_model_search_fit.py",
+   "tests/test_model_search_candidates.py"
+  ],
+  "2": [
+   "tests/test_ls_visible_test_phase2_probes.py",
+   "tests/test_model_search_fit.py",
+   "tests/test_model_search_candidates.py"
+  ]
+ }
+}

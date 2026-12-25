@@ -1,0 +1,62 @@
+{
+ "id": "ls2",
+ "title": "Retry policy with per-source overrides (cross-cutting behaviour)",
+ "difficulty": "hard",
+ "why_long_scope": "A new policy module, an override table, the shared HTTP helper and the metrics surface must all agree; the per-source override only shows up when a source is exercised through the shared helper, so a per-file edit that looks right still fails the invariant tests.",
+ "required_files": [
+  "whack26/research/retry.py",
+  "whack26/research/base.py",
+  "whack26/research/metrics.py"
+ ],
+ "spec": [
+  "Create whack26/research/retry.py with RetryPolicy(attempts, backoff, retry_statuses), DEFAULT_RETRY (attempts=3, backoff=(1.0, 4.0)), SOURCE_RETRY overrides, policy_for(source) and with_retry(fn, *, source, sleep). backoff is an indexable tuple/sequence of delays, not a scalar float.",
+  "Route base.request_with_retries through the policy so the retry count and backoff come from retry.policy_for(source); the websearch override must use a different attempts/backoff sequence (e.g. attempts=3, backoff=(0.5, 1.0)) and the slept delays must start with policy.backoff[0]. Keep the existing retry semantics intact: transport errors and retryable HTTP statuses (429/5xx) are retried up to the policy attempts, 4xx responses are returned immediately without retry, a persistent retryable status raises SourceError after the last attempt, and a retryable response is never returned as a success (delegating to with_retry is fine only if it preserves these semantics).",
+  "Add module-level RETRY_COUNTS: dict[str, int], record_retry(source: str, n: int = 1) that increments RETRY_COUNTS[source] by n, and retry_counts() -> dict[str, int] returning a copy to whack26/research/metrics.py (keep existing metrics helpers intact), and expose retry_counts in the pipeline result. Wire it in base.request_with_retries: call metrics.record_retry(source) once for every retry (transport errors and retryable statuses) so metrics.retry_counts() reports the number of retries per source; a success on the first attempt records zero retries.",
+  "429 and 5xx retried, 4xx not retried, success records zero retries."
+ ],
+ "phases": [
+  {
+   "id": 1,
+   "goal": "policy module",
+   "files": [
+    "whack26/research/retry.py"
+   ]
+  },
+  {
+   "id": 2,
+   "goal": "route the HTTP helper",
+   "files": [
+    "whack26/research/base.py"
+   ],
+   "depends_on": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "goal": "metrics surface",
+   "files": [
+    "whack26/research/metrics.py"
+   ],
+   "depends_on": [
+    2
+   ]
+  }
+ ],
+ "visible": true,
+ "hidden": true,
+ "relations": "relations.py",
+ "oracle_allow_error_delta": true,
+ "extra_context": [
+  "tests/test_research_base.py"
+ ],
+ "phase_tests": [
+  "tests/test_ls_visible_test_ls2_api.py",
+  "tests/test_research_base.py",
+  "tests/test_research_pipeline.py",
+  "tests/test_research_metrics_plumbing.py",
+  "tests/test_research_metrics_enrichment.py"
+ ],
+ "repo": "whack-26",
+ "package": "whack26"
+}

@@ -1,0 +1,79 @@
+{
+ "id": "gs2",
+ "title": "Note query engine, stable cursor paging and audit chain (large scope)",
+ "difficulty": "hard",
+ "why_long_scope": "Query parsing, paging cursors and audit chain semantics span three modules and must agree with store mutations and deterministic ordering.",
+ "required_files": [
+  "notes/query.py",
+  "notes/pages.py",
+  "notes/audit.py",
+  "notes/store.py"
+ ],
+ "spec": [
+  "Phase 1: add notes/query.py filter_notes(notes, expr) supporting space-separated tag:<name>, pinned:true|false and body:<text> filters (all AND, filter prefixes must be exact lowercase tag/pinned/body so uppercase prefixes like TAG:x are unknown and raise ValueError, case-insensitive tag/body values, empty expr returns all, filter_notes preserves input note order and MUST return its filtered result list, never the original input collection; unknown prefix, token missing colon, or pinned value not exactly true/false case-insensitively (e.g. pinned:maybe) MUST raise ValueError before filtering) and sort_notes(notes, key='id'|'title'|'pinned', reverse=False) returns a new list without mutating input, deterministic ties by id using exactly these ascending keys: key='id' -> (note.id,), key='title' -> (note.title.lower(), note.id), key='pinned' -> (bool(note.pinned), note.id) so unpinned False comes before pinned True ascending (do NOT use (not note.pinned, ...)); unknown key raises ValueError.",
+  "Phase 2: add notes/pages.py page_notes(store, expr='', limit=2, cursor=None, sort='id', reverse=False) returning (list[Note], next_cursor|None); cursor is last returned id string and only notes with id>cursor are considered (notes sorted by sort/reverse then cursor filters id>cursor or paging order as appropriate for default id sort); next_cursor is None when no more rows; expr filter applies before paging; invalid cursor (must be None or nonempty all-digit string with int(cursor)>0; values like 'bad' or '-1' raise ValueError), bad sort, or limit<=0 raises ValueError.",
+  "Phase 3: add notes/audit.py record_event, audit_log, verify_chain; store events in NoteStore._audit as a list initialized in __init__; record_event(store, kind, data=None) returns sequence number starting at 1; events are dicts with keys seq, kind, data (default {}), prev (first event prev is 64 zero hex chars '0'*64, each next prev is previous hash), hash (sha256 hex of canonical json {seq,kind,data,prev} using json.dumps(..., sort_keys=True, separators=(',',':'))); audit_log(store) returns independent copies so mutating returned events/list does not affect store; verify_chain(store) returns True for empty chain, and checks required keys exist, seq sequence, prev links and recomputed hashes, returning False on any tampering or missing key."
+ ],
+ "phases": [
+  {
+   "id": 1,
+   "goal": "query filters and deterministic sort",
+   "files": [
+    "notes/query.py"
+   ]
+  },
+  {
+   "id": 2,
+   "goal": "stable cursor pagination",
+   "files": [
+    "notes/pages.py"
+   ],
+   "depends_on": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "goal": "tamper-evident audit chain",
+   "files": [
+    "notes/audit.py"
+   ],
+   "depends_on": [
+    1,
+    2
+   ]
+  }
+ ],
+ "visible": true,
+ "hidden": true,
+ "phase_tests": [
+  "tests/test_store.py"
+ ],
+ "phase_hidden_tests": {
+  "1": [
+   "hidden/phase1/test_p1.py"
+  ],
+  "2": [
+   "hidden/phase2/test_p2.py"
+  ],
+  "3": [
+   "hidden/phase3/test_p3.py"
+  ]
+ },
+ "repo": "unseen-notes",
+ "package": "notes",
+ "phase_tests_by_phase": {
+  "1": [
+   "tests/test_ls_visible_test_phase1_probes.py",
+   "tests/test_store.py"
+  ],
+  "2": [
+   "tests/test_ls_visible_test_phase2_probes.py",
+   "tests/test_store.py"
+  ],
+  "3": [
+   "tests/test_ls_visible_test_phase3_probes.py",
+   "tests/test_store.py"
+  ]
+ }
+}

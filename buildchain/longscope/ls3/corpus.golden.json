@@ -1,0 +1,138 @@
+{
+ "version": 1,
+ "boundary": "whack26.research.cache.ResearchCache",
+ "spec": {
+  "boundary": "whack26.research.cache.ResearchCache",
+  "mask": [
+   "key"
+  ],
+  "steps": [
+   {
+    "op": "call",
+    "module": "whack26.research.cache",
+    "name": "cache_key",
+    "args": [
+     "ds",
+     "arxiv",
+     "A  Q"
+    ],
+    "as": "k1"
+   },
+   {
+    "op": "call",
+    "module": "whack26.research.cache",
+    "name": "cache_key",
+    "args": [
+     "ds",
+     "zenodo",
+     "z"
+    ],
+    "as": "k2"
+   },
+   {
+    "op": "construct",
+    "module": "whack26.research.cache",
+    "name": "ResearchCache",
+    "args": [
+     "{tmp}/c.db"
+    ],
+    "as": "c"
+   },
+   {
+    "op": "method",
+    "on": "c",
+    "name": "put",
+    "args": [
+     "{k1}"
+    ],
+    "kwargs": {
+     "dataset_id": "ds",
+     "source": "arxiv",
+     "query": "A  Q",
+     "status": 200,
+     "body": "{\"a\": 1}",
+     "ttl_seconds": 600,
+     "headers": {
+      "X-Test": "1"
+     }
+    }
+   },
+   {
+    "op": "method",
+    "on": "c",
+    "name": "get",
+    "args": [
+     "{k1}"
+    ],
+    "capture": true,
+    "case": "get-hit"
+   },
+   {
+    "op": "method",
+    "on": "c",
+    "name": "get",
+    "args": [
+     "{k2}"
+    ],
+    "capture": true,
+    "case": "get-miss"
+   },
+   {
+    "op": "method",
+    "on": "c",
+    "name": "stats",
+    "capture": true,
+    "case": "stats"
+   },
+   {
+    "op": "method",
+    "on": "c",
+    "name": "close",
+    "args": []
+   }
+  ]
+ },
+ "cases": [
+  {
+   "case": "get-hit",
+   "status": "ok",
+   "output": {
+    "body": "{\"a\": 1}",
+    "dataset_id": "ds",
+    "fetched_at": "<ts>",
+    "headers": {
+     "X-Test": "1"
+    },
+    "key": "<masked>",
+    "query": "a q",
+    "source": "arxiv",
+    "stale": false,
+    "status": 200,
+    "ttl_seconds": 600
+   }
+  },
+  {
+   "case": "get-miss",
+   "status": "ok",
+   "output": null
+  },
+  {
+   "case": "stats",
+   "status": "ok",
+   "output": {
+    "hit_rate": 0.5,
+    "hits": 1,
+    "misses": 1,
+    "stale_hits": 0,
+    "writes": 1
+   }
+  }
+ ],
+ "setup_error": null,
+ "meta": {
+  "rc": 0,
+  "timed_out": false,
+  "tail": []
+ },
+ "ok": true
+}

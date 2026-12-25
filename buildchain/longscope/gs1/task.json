@@ -1,0 +1,121 @@
+{
+ "id": "gs1",
+ "title": "Transactional note graph, hierarchical tags, revisions and export (large scope)",
+ "difficulty": "hard",
+ "why_long_scope": "Four stateful modules across note graph links, hierarchical tags, revision history and deterministic export/import must agree on deletion, normalization and ordering.",
+ "required_files": [
+  "notes/links.py",
+  "notes/tags.py",
+  "notes/revisions.py",
+  "notes/export.py",
+  "notes/store.py",
+  "notes/__init__.py"
+ ],
+ "spec": [
+  "Phase 1: add notes/links.py with link, unlink, outlinks, backlinks and cascade edge removal in NoteStore.delete; raise ValueError for self links or unknown note ids; duplicate link/unlink/delete return False; outlinks/backlinks return sorted tuples and empty tuple for unknown ids; all operations idempotent. Keep link state in NoteStore (a simple set[tuple[int,int]] such as self._links = set() is sufficient), and never assume per-node containers already exist: linking newly added notes must create any needed entry lazily (e.g. setdefault) and must not raise KeyError. NoteStore.delete removes the note and prunes every link edge touching it in both directions, but MUST NOT delete linked notes or recursively delete notes that become unreachable; it must use the same link-storage attributes defined in __init__.",
+  "Phase 2: add notes/tags.py with normalize_tag(tag), add_tag(store, note_id, tag), remove_tag(store, note_id, tag); slash-separated hierarchical tags are lowercased and whitespace around the whole string and around each slash-separated segment is stripped (e.g. 'A/B' and 'Work / Urgent' -> 'a/b' and 'work/urgent'); any empty segment including leading/trailing slash or double slash (e.g. '/', 'A/B/', 'a//b') and empty/whitespace strings raise ValueError; add/remove_tag unknown note raises ValueError; adding an existing normalized tag or removing a missing tag leaves state unchanged (idempotent, no exception); the return value is not constrained, observable state is via store.get(note_id).tags.",
+  "Phase 3: extend notes/tags.py with by_tag(store, parent) and rename_tag(store, old, new); by_tag normalizes parent and returns a sorted tuple of matching note id integers for the exact parent tag or any descendant parent/... (empty tuple if none); rename_tag normalizes both names, rewrites exact old tag and every descendant old/<suffix> to new and new/<suffix> on exact slash boundary only (sibling prefix like workx is unaffected), MUST update both each affected Note's tags tuple via dataclasses.replace and store._notes[note_id] AND rebuild the store._tags index (updating only the index is insufficient), and returns number of notes changed (0 if none). NoteStore exposes add/get/list/delete and private dicts store._notes / store._tags; it has no items()/keys()/pop() mapping methods on the store itself and is not a dict: always operate on store._notes or store._tags explicitly. Iterate store._notes.items() or store.list(). Note is a frozen dataclass: update notes via store._notes[note_id] = dataclasses.replace(note, tags=...) and rebuild store._tags; never assign a Note object into store._tags.",
+  "Phase 4: add notes/revisions.py with update_note, history, restore; store revision snapshots in NoteStore._revisions as dict[int, list[dict]] (initialize in __init__; use NoteStore._notes for notes; do NOT invent _tasks/tasks attributes). update_note(store, note_id, *, title=None, body=None, tags=None, pinned=None) updates provided fields using dataclasses.replace on the frozen Note, snapshots the previous note as dict {\"title\":\"...\",\"body\":\"...\",\"tags\": list(note.tags), \"pinned\": note.pinned} into store._revisions[note_id], and returns the updated Note (not the store); unknown note id raises ValueError and failed updates leave state/history unchanged. history(store, note_id) raises ValueError when note_id not in store._notes, otherwise returns oldest-first list of independent deep-copied snapshot dicts (empty list when none), so mutating returned dict/list does not affect stored history. restore(store, note_id, index) raises ValueError for unknown note in store._notes and IndexError for out-of-range index, rebuilds the note with dataclasses.replace using snapshot title/body/tuple(tags)/pinned, stores it in store._notes[note_id], and returns the restored Note (not None); failed restores leave state/history unchanged.",
+  "Phase 5: add notes/export.py with to_json, from_json, to_markdown; to_json(store) returns a deterministic JSON STRING (same string on repeated calls) whose object has version 1, notes sorted by id (each entry id,title,body,tags list,pinned) and links as a sorted list of [src,dst] pairs, and it includes revision history losslessly from store._revisions (per-note or top-level revisions mapping is fine); from_json(text: str) parses that JSON string and reconstructs a NoteStore losslessly including ids,tags,links and revision history, raising ValueError for invalid JSON, non-object, wrong version, duplicate/bad ids; to_markdown(store) returns deterministic markdown string sorted by id containing each note's title and body string (never append ints); notes/__init__.py must re-export all public helpers: Note, NoteStore, search_notes, link, unlink, outlinks, backlinks, normalize_tag, add_tag, remove_tag, rename_tag, by_tag, update_note, history, restore, to_json, from_json, to_markdown."
+ ],
+ "phases": [
+  {
+   "id": 1,
+   "goal": "note link graph with cascade delete",
+   "files": [
+    "notes/links.py",
+    "notes/store.py"
+   ]
+  },
+  {
+   "id": 2,
+   "goal": "tag normalization and add/remove",
+   "files": [
+    "notes/tags.py",
+    "notes/store.py"
+   ],
+   "depends_on": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "goal": "hierarchical tag queries and rename",
+   "files": [
+    "notes/tags.py",
+    "notes/store.py"
+   ],
+   "depends_on": [
+    2
+   ]
+  },
+  {
+   "id": 4,
+   "goal": "note revision history and restore",
+   "files": [
+    "notes/revisions.py",
+    "notes/store.py"
+   ],
+   "depends_on": [
+    3
+   ]
+  },
+  {
+   "id": 5,
+   "goal": "deterministic export/import and package exports",
+   "files": [
+    "notes/export.py",
+    "notes/__init__.py"
+   ],
+   "depends_on": [
+    4
+   ]
+  }
+ ],
+ "visible": true,
+ "hidden": true,
+ "phase_tests": [
+  "tests/test_store.py"
+ ],
+ "phase_hidden_tests": {
+  "1": [
+   "hidden/phase1/test_p1.py"
+  ],
+  "2": [
+   "hidden/phase2/test_p2.py"
+  ],
+  "3": [
+   "hidden/phase3/test_p3.py"
+  ],
+  "4": [
+   "hidden/phase4/test_p4.py"
+  ],
+  "5": [
+   "hidden/phase5/test_p5.py"
+  ]
+ },
+ "repo": "unseen-notes",
+ "package": "notes",
+ "phase_tests_by_phase": {
+  "1": [
+   "tests/test_ls_visible_test_phase1_probes.py",
+   "tests/test_store.py"
+  ],
+  "2": [
+   "tests/test_ls_visible_test_phase2_probes.py",
+   "tests/test_store.py"
+  ],
+  "3": [
+   "tests/test_ls_visible_test_phase3_probes.py",
+   "tests/test_store.py"
+  ],
+  "4": [
+   "tests/test_ls_visible_test_phase4_probes.py",
+   "tests/test_store.py"
+  ],
+  "5": [
+   "tests/test_ls_visible_test_phase5_probes.py",
+   "tests/test_store.py"
+  ]
+ }
+}

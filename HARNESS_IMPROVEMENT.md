@@ -1,0 +1,94 @@
+# Harness improvement workflow
+
+How harness defects are classified, reproduced, fixed, and verified without
+GPU/model reruns as the primary proof.
+
+## 1. Classify the failure
+
+Inspect the journal, events, gate tail, and preflight errors and record which
+class the failure belongs to:
+
+- **harness defect** — preflight, gate wrapper, oracle, journal/resume,
+  deterministic fixer, integrity, or harness observability bug.
+- **model edit quality** — syntax errors, drifted module-local names, missing
+  public API symbols, duplicate definitions.
+- **task/spec ambiguity** — visible tests/spec disagree or a contract is
+  unexpressed.
+- **infrastructure** — shared GPU queue, model server startup, timeout.
+
+Only harness defects change core `tools/` behavior. Model-quality failures get
+generic, evidence-driven deterministic repair or stronger generic tests, never
+task-specific branches or plugins. Task data stays under
+`buildchain/longscope/<task>/`.
+
+## 2. Record a replayable failure fixture
+
+Every real failure is added under `tools/failure_fixtures/<name>.json` with:
+
+- `targets` — visible/phase test files;
+- `preflight_files` — files edited by the failing trajectory (optional);
+- `files` — baseline/edited workspace files needed to reproduce;
+- expected post-repair result is validated by the replay runner.
+
+Run it offline on CPU:
+
+```powershell
+python tools/failure_replay.py --all
+python tools/failure_replay.py --workspace <failed-workspace> \
+    --targets tests/<visible_test>.py --phase 1 --hidden-targets tests/<hidden>.py \
+    --result-out <out.json>
+python tools/failure_replay.py --journal <run.journal.jsonl> \
+    --stop-after <action-seq> --task-id <task> --phase 1 --result-out <out.json>
+```
+
+`--workspace` replays a failed workspace copy; `--journal` restores the
+recorded checkpoint via `replay_journal.replay` (exact action replay) and then
+applies the same offline repair pipeline. The replay runs
+`ast_contract_preflight` + `apply_preflight_import_fixes`, then
+`converge_gate_deterministic_fixes` until the phase gate is green or no fix
+applies, then any supplied hidden/held-out targets (or task
+`phase_hidden_tests` for the active phase). Semantic hidden failures keep
+`ok=false` even when visible tests pass via synthesized stubs. Output records
+failure categories, deterministic fixes, `synthetic_contract_stubs`, and
+`hidden_skipped` so semantic gaps are visible. It never calls the model or
+requires a GPU.
+
+## 3. Make deterministic repair converge and respect kinds
+
+- Phase gates can run phase-specific visible probes declared in task metadata
+  `phase_tests_by_phase` (keyed by declared phase id), while hidden held-out
+  tests still run in isolated copies and failure details stay non-leaking.
+  Per-phase visible probes give the model actionable contract feedback during
+  repair without exposing held-out assertions.
+- Gate fixers run through `converge_gate_deterministic_fixes`: convergence is
+  keyed on workspace fingerprint + fixer output, each round reruns the gate and
+  fixers see the new failing-test evidence, stop reasons (`gate_green`,
+  `no_fix`, `duplicate_no_progress`, `max_rounds`, `gate_error`) are recorded
+  in `gate_fix_diagnostics`, and every applied fix is added to
+  `harness_authored` provenance (synthesized stubs marked `contract_stub`).
+- Gate/preflight/repair events carry `failure_classes` from the generic
+  `failure_replay.classify_failure` taxonomy.
+- API contract fixers respect expected kinds: a `callable`/`callable_dict`
+  contract is never aliased to a `dict`/constant with the same tokens, and
+  `callable_dict` contracts are not aliased to unknown-return-shape callables;
+  they are synthesized as a callable returning `{}` instead.
+- Synthetic stubs are marked (`kind=stub_*` / `action=synth_*`) and surfaced in
+  replay output (`synthetic_contract_stubs`). They only satisfy presence/type
+  contracts; hidden/oracle relations must prove actual behavior.
+
+## 4. Verify and escalate
+
+- Add/adjust regression tests alongside each fix (`tools/test_failure_replay.py`,
+  `tools/test_hardening_contracts.py`, etc.).
+- Run the fast harness suite (purity, contract repair, hardening, gates,
+  two-agent audit, edit guards).
+- Only after offline replay + tests pass, run checkpoint-resume on GPU to verify
+  integration and `success_verified`, then rerun the full sweep.
+- Append the mistake/rule to `HARNESS_MISTAKES.md` with the regression fixture
+  that prevents recurrence.
+
+## 5. Keep the harness generic
+
+Run `tools/test_harness_purity.py` continuously. `failure_replay.py` is part of
+the purity-checked core import graph; fixtures may contain scenario symbols, but
+core modules must not.

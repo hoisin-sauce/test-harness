@@ -1,0 +1,42 @@
+{
+ "id": "unseen-ledger-tag-retag",
+ "title": "Rename or remove a tag across transactions",
+ "difficulty": "easy",
+ "repo": "unseen-ledger",
+ "why_long_scope": "Tag renaming must normalise both names, deduplicate when the target tag already exists, persist through the service and be reachable from the CLI.",
+ "required_files": [
+  "ledger/transactions.py",
+  "ledger/cli.py"
+ ],
+ "spec": [
+  "Add TransactionService.rename_tag(old, new) -> int that normalises both names with the same tag rules as transactions (trim, lowercase).",
+  "Every transaction containing the old tag must replace it with the new tag (or remove it when new is blank), deduplicating tags and preserving order-independent sorted tuples; return the number of transactions changed.",
+  "If old is blank raise ValueError; if old and new normalise to the same tag return 0; tags not present return 0.",
+  "Add a CLI subcommand 'tx retag OLD NEW' that calls the service and prints 'retagged N transactions'."
+ ],
+ "phases": [
+  {
+   "id": 1,
+   "goal": "add TransactionService.rename_tag",
+   "files": [
+    "ledger/transactions.py"
+   ]
+  },
+  {
+   "id": 2,
+   "goal": "wire tx retag CLI command",
+   "files": [
+    "ledger/cli.py"
+   ],
+   "depends_on": [
+    1
+   ]
+  }
+ ],
+ "visible": true,
+ "hidden": true,
+ "phase_tests": [
+  "tests/test_ls_visible_test_unseen_ledger_tag_retag.py"
+ ],
+ "package": "ledger"
+}

@@ -1,0 +1,77 @@
+{
+ "id": "ls1",
+ "title": "Source capability registry (cross-file invariant)",
+ "difficulty": "hard",
+ "why_long_scope": "A new registry must exist before the adapters can register, the adapters must all agree with it, and base.PAPER_SOURCES/DATASET_SOURCES must become derived rather than hardcoded; a mistake in any adapter only shows up in the final cross-file consistency test.",
+ "required_files": [
+  "whack26/research/registry.py",
+  "whack26/research/base.py",
+  "whack26/research/pipeline.py",
+  "whack26/research/arxiv.py",
+  "whack26/research/openalex.py",
+  "whack26/research/zenodo.py"
+ ],
+ "spec": [
+  "Create whack26/research/registry.py with: frozen dataclass SourceSpec(name, kind, capabilities) where capabilities is a frozenset; SOURCE_REGISTRY dict; register_source(name, kind, capabilities=()) decorator that rejects duplicate names at call time (raises ValueError immediately when the name is already in SOURCE_REGISTRY, even if the returned decorator is never applied); sources_by_kind(kind) -> sorted tuple (must be correct even before adapters import, e.g. from a static KINDS table); source_catalog() -> {name: kind}.",
+  "Every adapter module registers itself at import with @register_source(name, kind, capabilities=...) using exactly: paper = openalex, arxiv, semantic_scholar each with capabilities=(\"year_filter\",); dataset = huggingface, zenodo, kaggle, dataverse, openml, datagov, datacite with no extra capabilities; web = wikipedia, websearch each with capabilities=(\"query_only\",); meta = catalog with no extra capabilities.",
+  "base.PAPER_SOURCES and base.DATASET_SOURCES must be derived from the registry, not hardcoded, and must already equal the expected paper/dataset sets when base is imported (even before adapter modules are imported).",
+  "pipeline.source_catalog() must return the registry mapping {name: kind} and be non-empty.",
+  "All existing tests must keep passing."
+ ],
+ "phases": [
+  {
+   "id": 1,
+   "goal": "create the registry API",
+   "files": [
+    "whack26/research/registry.py"
+   ]
+  },
+  {
+   "id": 2,
+   "goal": "register every adapter",
+   "files": [
+    "whack26/research/arxiv.py",
+    "whack26/research/openalex.py",
+    "whack26/research/zenodo.py"
+   ],
+   "depends_on": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "goal": "derive the source sets and expose the catalog",
+   "files": [
+    "whack26/research/base.py",
+    "whack26/research/pipeline.py"
+   ],
+   "depends_on": [
+    2
+   ]
+  }
+ ],
+ "visible": true,
+ "hidden": true,
+ "relations": "relations.py",
+ "oracle_allow_error_delta": true,
+ "phase_tests": [
+  "tests/test_research_base.py",
+  "tests/test_research_pipeline.py",
+  "tests/test_research_openalex.py",
+  "tests/test_research_openalex_metrics.py",
+  "tests/test_research_arxiv.py",
+  "tests/test_research_zenodo.py",
+  "tests/test_research_datacite.py",
+  "tests/test_research_datagov.py",
+  "tests/test_research_dataverse.py",
+  "tests/test_research_huggingface.py",
+  "tests/test_research_kaggle.py",
+  "tests/test_research_openml.py",
+  "tests/test_research_semantic_scholar.py",
+  "tests/test_research_websearch.py",
+  "tests/test_research_wikipedia.py",
+  "tests/test_research_catalog.py"
+ ],
+ "repo": "whack-26",
+ "package": "whack26"
+}

@@ -1,0 +1,42 @@
+{
+ "id": "unseen-tags",
+ "title": "Normalise note tags and expose tag listing",
+ "difficulty": "easy",
+ "repo": "unseen-notes",
+ "why_long_scope": "Tag normalisation must be shared by the store, listing and search paths.",
+ "required_files": [
+  "notes/store.py",
+  "notes/search.py"
+ ],
+ "spec": [
+  "Normalise note tags in NoteStore.add: trim whitespace, lowercase, drop blanks and deduplicate into a sorted tuple.",
+  "NoteStore.list(tag=None) must filter by normalised tag (case-insensitive tag argument).",
+  "Add NoteStore.tags() returning the sorted tuple of unique normalised tags across all notes.",
+  "search_notes(store, query, tag=None) must use the store's normalised tag filtering."
+ ],
+ "phases": [
+  {
+   "id": 1,
+   "goal": "normalise tags and add tags() in the store",
+   "files": [
+    "notes/store.py"
+   ]
+  },
+  {
+   "id": 2,
+   "goal": "route search tag filtering through the store",
+   "files": [
+    "notes/search.py"
+   ],
+   "depends_on": [
+    1
+   ]
+  }
+ ],
+ "visible": true,
+ "hidden": true,
+ "phase_tests": [
+  "tests/test_ls_visible_test_unseen_tags.py"
+ ],
+ "package": "notes"
+}

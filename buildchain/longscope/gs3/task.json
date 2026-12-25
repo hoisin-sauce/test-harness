@@ -1,0 +1,78 @@
+{
+ "id": "gs3",
+ "title": "Atomic note batches, snapshots and three-way merge (large scope)",
+ "difficulty": "hard",
+ "why_long_scope": "Bulk transactions, state snapshots/diffs and three-way conflict-aware merge span three modules and must preserve store invariants and rollback guarantees.",
+ "required_files": [
+  "notes/batch.py",
+  "notes/snapshot.py",
+  "notes/merge.py",
+  "notes/store.py"
+ ],
+ "spec": [
+  "Phase 1: add notes/batch.py apply_batch(store, ops) where ops is a list of dict ops {'op':'add','title':...,'body':...,'tags':...,'pinned':..., optional 'id':...}, {'op':'update','id':...,'title'/'body'/'tags'/'pinned':...} or {'op':'delete','id':...}; validate the whole batch before mutating: non-list ops, non-dict op, unknown op, add missing title, unknown update/delete id, duplicate id within batch, bad non-positive/non-int id, or add explicit id that ALREADY EXISTS in store._notes must raise ValueError leaving store._notes/_next_id untouched; returns list of affected note ids in op order; tags are stripped strings (no case normalization) sorted lexicographically; explicit add id respected and advances id counter.",
+  "Phase 2: add notes/snapshot.py snapshot(store) deterministic JSON-serializable dict {'version':1,'notes':[...]} with notes sorted by id, each note dict having id,title,body,tags(list sorted),pinned and copies not aliases; restore(store, snap) replaces state losslessly and sets next id past max id, rejects non-dict/invalid version/duplicate or non-positive ids with ValueError and leaves target untouched; diff_snapshots(a,b) returns {'added':[ids sorted],'removed':[ids sorted],'changed':[ids sorted]}.",
+  "Phase 3: add notes/merge.py merge_snapshots(base, local, remote) returning {'state': snapshot-like version 1 sorted notes, 'conflicts':[...], 'applied':[...]} implementing 3-way merge per note id. Handle additions (base lacks id, b is None) FIRST: if only local has id, include local with NO conflict; if only remote has id, include remote with NO conflict; if both have same note content, include it with NO conflict; if both have same id but differing content, record conflict and include local. When base HAS the note (b not None): if local == base AND remote == base (unchanged on both sides), RETAIN the base note in merged state (never drop unchanged notes); edits present only on one side apply; when BOTH local and remote differ from base but local equals remote (identical same change on both sides), include it with NO conflict (check equality BEFORE the conflict branch); differing simultaneous changes conflict keeping local. Delete-vs-modify when base has note (CHECK l is None and r is None branches BEFORE any equality/inequality comparisons, because None != base note dict; never add None to merged state): if local deleted it (l is None) and remote equals base (r == b), local deletion applies NO conflict; if local deleted (l is None) and remote modified (r != b), conflict and KEEP LOCAL DELETION so id is ABSENT from merged state; if remote deleted (r is None) and local equals base (l == b), deletion applies NO conflict; if remote deleted (r is None) and local modified (l != b), conflict and keep local modified note; both deleted (l and r None) applies NO conflict. `applied` is ALWAYS a list of affected note ids (append ids; never assign a boolean); no mutation of input dicts and merged notes list is a fresh copy; merged state roundtrips through restore."
+ ],
+ "phases": [
+  {
+   "id": 1,
+   "goal": "atomic batch operations",
+   "files": [
+    "notes/batch.py"
+   ]
+  },
+  {
+   "id": 2,
+   "goal": "deterministic snapshots and diffs",
+   "files": [
+    "notes/snapshot.py"
+   ],
+   "depends_on": [
+    1
+   ]
+  },
+  {
+   "id": 3,
+   "goal": "three-way snapshot merge with conflicts",
+   "files": [
+    "notes/merge.py"
+   ],
+   "depends_on": [
+    2
+   ]
+  }
+ ],
+ "visible": true,
+ "hidden": true,
+ "phase_tests": [
+  "tests/test_store.py"
+ ],
+ "phase_hidden_tests": {
+  "1": [
+   "hidden/phase1/test_p1.py"
+  ],
+  "2": [
+   "hidden/phase2/test_p2.py"
+  ],
+  "3": [
+   "hidden/phase3/test_p3.py"
+  ]
+ },
+ "repo": "unseen-notes",
+ "package": "notes",
+ "phase_tests_by_phase": {
+  "1": [
+   "tests/test_ls_visible_test_phase1_probes.py",
+   "tests/test_store.py"
+  ],
+  "2": [
+   "tests/test_ls_visible_test_phase2_probes.py",
+   "tests/test_store.py"
+  ],
+  "3": [
+   "tests/test_ls_visible_test_phase3_probes.py",
+   "tests/test_store.py"
+  ]
+ }
+}

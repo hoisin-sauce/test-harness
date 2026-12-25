@@ -1,0 +1,42 @@
+{
+ "id": "unseen-export",
+ "title": "Add note export helpers",
+ "difficulty": "easy",
+ "repo": "unseen-notes",
+ "why_long_scope": "A new export module and package-level re-export must agree on ordering and tag filtering.",
+ "required_files": [
+  "notes/export.py",
+  "notes/__init__.py"
+ ],
+ "spec": [
+  "Create notes/export.py with to_markdown(store, tag=None) -> str and to_json(store, tag=None) -> str.",
+  "to_markdown renders each note as '# <title>\\n\\n<body>\\n' separated by a blank line, in store.list(tag=tag) order.",
+  "to_json returns a JSON list of note dicts (id, title, body, tags, pinned) in store.list(tag=tag) order.",
+  "Re-export to_markdown and to_json from notes/__init__.py."
+ ],
+ "phases": [
+  {
+   "id": 1,
+   "goal": "create the notes/export.py helpers",
+   "files": [
+    "notes/export.py"
+   ]
+  },
+  {
+   "id": 2,
+   "goal": "re-export helpers from notes/__init__.py",
+   "files": [
+    "notes/__init__.py"
+   ],
+   "depends_on": [
+    1
+   ]
+  }
+ ],
+ "visible": true,
+ "hidden": true,
+ "phase_tests": [
+  "tests/test_ls_visible_test_unseen_export.py"
+ ],
+ "package": "notes"
+}

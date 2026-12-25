@@ -1,6 +1,6 @@
 # Longscope Harness Refactor Plan
 
-Status: in progress (phases 0-3, 4a/4b/4c/4d/4e, 5, 6 partial implemented)
+Status: implemented through phase 8 (GUI/design split); invariant-generator port intentionally deferred by user request
 Date: 2026-12-25
 Root: `Z:\ivy-harness\research\bench\whack-arch`
 Scope: the longscope harness (`tools/` + `buildchain/longscope/`), with
@@ -488,14 +488,18 @@ Verification run (2026-12-25):
 # 1763 tests collected in 0.69s (no collection errors)
 ```
 
-Remaining work (next phases):
+Deferred / follow-up work:
 
-- Phase 6 remainder: extract task runner `process`/`gates`/`attempts`/`cli`
-  modules, add task-bundle schema linter CI.
-- Phase 7: remove dead structured task-plugin loader/call sites in
-  `longscope_twoagent.py`, clean stale purity-test docstring, continue
-  broad-exception ratchet and docs sync (`ARCHITECTURE.md`/`README.md`).
-- Phase 8: split GUI/design/invariant-generator subsystems separately.
+- Phase 8 invariant-generator port: intentionally deferred per user request
+  ("do not port the invariant generator yet as part of stage 8"). It remains
+  in `tools/invariant*.py` unchanged.
+- Optional GUI follow-up: `harness_gui.py` still contains the Qt MainWindow
+  widget class; phase 8 split its headless config/preview/diff service layer
+  into `harness/gui/{config,controller}.py` with `gui_config.py` facade. Full
+  widget decomposition is left for the pending GUI overhaul (PySide6 not
+  installed in the CPU environment).
+- Optional future ratchets: module-size targets, further broad-exception
+  reduction (baseline ratchet is now enforced).
 
 ## Implementation log addendum (2026-12-25, Phase 4a/4d)
 
@@ -643,4 +647,80 @@ Verification run (2026-12-25, after phase 5):
   tools\test_harness_refactor.py tools\test_harness_core_extra.py `
   tools\test_harness_repairs.py -q --no-header -p no:cacheprovider
 # 107 passed in 27.95s
+```
+
+## Implementation log addendum (2026-12-25, Phases 6-8)
+
+Phase 6 (runner extraction + task-bundle linter):
+
+- Moved task-runner functions out of `tools/longscope_task.py` (now ~287
+  lines, globals/constants + facades + task_loader wrappers):
+  - `tools/harness/runner/process.py` (~330 lines): env/gpuq helpers, xdist
+    detection, process-tree kill, `_run_to_file`, `run_pytest`.
+  - `tools/harness/runner/gates.py` (~884 lines): plan validation, gate cache
+    fingerprint, auto targets, phase/hidden/task gates, `run_gates`.
+  - `tools/harness/runner/attempts.py` (~830 lines): phase-unresolved
+    wrappers, deadline helper, attempt lifecycle and `_run_attempt_impl`.
+  - `tools/harness/runner/cli.py` (~275 lines): `main()` CLI implementation.
+  - `tools/harness/runner/task_loader.py` (~195 lines): task loading, seeding,
+    copy tests, reference overlay/build, corpus loading.
+  - `tools/harness/runner/task_lint.py`: task-bundle schema linter validating
+    task.json fields, phases/deps/cycles, visible/hidden/reference assets,
+    phase test maps, relations EXPECTED_KIND coverage, and corpus golden
+    captures; all 11 existing bundles pass.
+- Added `CallProxy` `legacy_name` support in `harness/compat.py` and
+  `_sync_lt_globals` sync for legacy monkeypatch compatibility; registered a
+  task-bundle linter regression test.
+
+Phase 7 (cleanup / ratchet / docs):
+
+- Removed legacy task-plugin loader and all `task_plugin*` helpers/call sites
+  from `longscope_twoagent.py`, `harness/phase/executor.py`,
+  `harness/runner/attempts.py`, `harness/runner/cli.py`,
+  `longscope_task.py`, `task_loader.py`, and `replay_workspace.py`;
+  updated `HARNESS_DECOUPLING.md` and purity-test docs.
+- Added `tools/harness/quality_ratchet.py`: per-module broad-exception
+  baseline ratchet + regression test.
+- Synced `README.md` and `ARCHITECTURE.md` to the new `tools/harness/` layout
+  and pointed historical architecture notes to `HARNESS_REFACTOR_PLAN.md`.
+
+Phase 8 (subsystem splits; invariant generator intentionally deferred):
+
+- Design: moved design-stage functions from `tools/design.py` into
+  `tools/harness/design/stage.py` (~1,790 lines, 28 functions) with
+  legacy globals sync + compatibility facades; `tools/design.py` now holds
+  constants/prompt metadata + facades.
+- GUI: moved headless GUI config/preview/diff functions from
+  `tools/gui_config.py` into `tools/harness/gui/config.py` (~1,025 lines, 42
+  functions) with legacy sync + facades; added
+  `tools/harness/gui/controller.py` headless controller layer and tests.
+  `harness_gui.py` Qt widget class retained for the pending GUI overhaul;
+  `invariant*.py` intentionally not ported yet per user instruction.
+- Added Phase 8 regression tests in `tools/test_harness_refactor.py`.
+
+Verification (2026-12-25, final state):
+
+```powershell
+& '..\whack-26\.venv\Scripts\python.exe' tools\run_cpu_checks.py
+# 636 passed in 63.69s; CPU checks finished in 64.0s rc=0
+
+& '..\whack-26\.venv\Scripts\python.exe' -m pytest `
+  tools\test_audit_core_safety.py tools\test_audit_runtime_pipeline.py `
+  tools\test_audit_twoagent.py tools\test_contract_roundtrips.py `
+  tools\test_all_tasks_smoke.py -q --no-header -p no:cacheprovider
+# 101 passed in 4.32s
+
+& '..\whack-26\.venv\Scripts\python.exe' -m pytest `
+  tools\test_probe_scripts.py tools\test_model_failures_twoagent.py `
+  -q --no-header -p no:cacheprovider
+# 310 passed in 22.82s
+
+& '..\whack-26\.venv\Scripts\python.exe' -m pytest `
+  tools\test_design.py tools\test_design_contract_codesign.py `
+  tools\test_harness_refactor.py tools\test_audit_design_gui.py `
+  -q --no-header -p no:cacheprovider
+# 96 passed in 16.40s
+
+& '..\whack-26\.venv\Scripts\python.exe' tools\harness\runner\task_lint.py
+# "ok": true, 11 task bundles, errors []
 ```

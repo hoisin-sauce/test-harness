@@ -4,6 +4,14 @@ Status: MVP measured on the RX 9060 XT. Local-only: no cloud LLM or embedding
 calls. The product's `LLMClient` seam now has a local llama.cpp adapter and
 local `model2vec` embeddings; the coding-agent path is a separate harness.
 
+> **Current harness architecture:** this file describes the earlier local-model
+> product architecture. The maintained longscope harness layout and refactor
+> state are documented in `HARNESS_REFACTOR_PLAN.md`; code lives under
+> `tools/harness/` (`config`, `context`, `compat`, `runtime/`, `prompting/`,
+> `analysis`, `editing`, `repair/`, `phase/`, `runner/`) with legacy facades in
+> `longscope_twoagent.py` / `longscope_task.py`. Keep changes in the new package
+> layout and treat this document as background/provenance only.
+
 ## 1. Roles and measured routing
 
 | Role | Primary | Why | Measured |

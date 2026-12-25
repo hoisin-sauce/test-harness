@@ -11,9 +11,10 @@ fixes are not permitted anywhere in the harness or as task-side plugins.
 ## Rule
 
 Core harness modules (the runtime/GUI entrypoints under `tools/` and the local
-modules they import, such as `longscope_task.py`, `longscope_twoagent.py`,
-`gui_config.py`, `harness_gui.py`, `design.py`, `oracle.py`, `mutation.py`,
-`run_all_e2e_tasks.py`, `workspace_guard.py`, etc.) must not contain:
+modules they import, including `tools/harness/` subpackages, `longscope_task.py`,
+`longscope_twoagent.py`, `gui_config.py`, `harness_gui.py`, `design.py`,
+`oracle.py`, `mutation.py`, `run_all_e2e_tasks.py`, `workspace_guard.py`, etc.)
+must not contain:
 
 - task/scenario ids (`buildchain/longscope/<task>` directory names),
 - scenario-specific repository/package names,
@@ -34,8 +35,9 @@ part of the core harness import graph.
 `tools/test_harness_purity.py` discovers the core harness modules from the
 runtime entrypoints and fails if any of them mentions a task id or
 scenario-specific symbol. It also fails if any task directory configures or
-ships a task-specific `harness_plugin`. Run it with the normal tools test
-suite:
+ships a task-specific `harness_plugin`. The legacy task-plugin loader was
+removed from `longscope_twoagent.py` in the phase 7 refactor cleanup. Run it
+with the normal tools test suite:
 
 ```powershell
 python -m pytest tools/test_harness_purity.py -q

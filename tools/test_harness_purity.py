@@ -1,10 +1,12 @@
 """Architecture guard: core harness code must not reference test scenarios.
 
 Task-specific behavior belongs beside the task data under
-``buildchain/longscope/<task>/`` (task.json metadata, harness_plugin.py, tests,
-reference material) or in benchmark/dev scripts.  Core harness modules are
-discovered from the runtime entrypoints and their local imports; any mention of
-a task id or scenario-specific domain symbol fails this test.
+``buildchain/longscope/<task>/`` (task.json metadata, tests, reference
+material) or in benchmark/dev scripts; task-owned harness plugins are
+forbidden (see HARNESS_DECOUPLING.md).  Core harness modules are discovered
+from the runtime entrypoints and their local imports (including package
+submodules); any mention of a task id or scenario-specific domain symbol fails
+this test.
 """
 from __future__ import annotations
 
@@ -215,7 +217,7 @@ def test_core_harness_has_no_benchmark_scenario_references():
         + "\n".join(violations[:40]))
 
 
-def test_task_plugins_are_loaded_from_task_metadata():
+def test_task_plugins_are_forbidden():
     import longscope_task as lt
     offenders = []
     for td in _task_dirs():

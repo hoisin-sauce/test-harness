@@ -1752,9 +1752,6 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
         if not oracle_verdict.get("ok", True):
             _ov_text = (json.dumps(oracle_verdict, default=str)
                         + oracle_relation_api_hint(ws, oracle, oracle_verdict))
-            fixed_plugin = task_plugin_oracle_fixes(
-                task, ws, _ov_text, oracle=oracle,
-                verdict=oracle_verdict, phase=ph.get("id")) or []
             fixed_contract = _contract.fix_visible_contract(
                 ws, _ov_text, task=task) or []
             fixed_counter = _contract.fix_counter_recording(
@@ -1764,25 +1761,11 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
             fixed_imp2 = (_local_imp_fix
                           + _local_export_fix
                           + list(fixed_counter or [])
-                          + list(fixed_plugin or [])
                           + list(fixed_contract or []))
-            _non_plugin_oracle_fixes = (
-                _local_imp_fix + _local_export_fix
-                + list(fixed_counter or [])
-                + list(fixed_contract or []))
-            if _non_plugin_oracle_fixes:
+            if fixed_imp2:
                 local_harness_authored.extend(
                     fix_provenance(f, phase=ph.get("id"))
-                    for f in _non_plugin_oracle_fixes)
-            if fixed_plugin:
-                _events.emit("deterministic_fix", phase=ph.get("id"),
-                             fixes=fixed_plugin)
-                local_harness_authored.extend(
-                    {"kind": "task_plugin",
-                     "path": f.get("path"),
-                     "detail": str(f.get("action") or f.get("name")
-                                   or f.get("mode") or "")}
-                    for f in fixed_plugin)
+                    for f in fixed_imp2)
             if fixed_imp2:
                 _agent_log.log_action(
                     "executor",
@@ -3321,11 +3304,6 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                                                   default=str)
                                         + oracle_relation_api_hint(
                                             ws, oracle, oracle_verdict))
-                        _plugin_fix_r = task_plugin_oracle_fixes(
-                            task, ws, _wiring_ev_r, oracle=oracle,
-                            verdict=oracle_verdict,
-                            phase=ph.get("id"),
-                            on_before_write=_ensure_attempt_ckpt) or []
                         _contract_fix_r = (
                             list(_contract.fix_visible_contract(
                                 ws, _wiring_ev_r, task=task,
@@ -3338,16 +3316,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                             local_harness_authored.extend(
                                 fix_provenance(f, phase=ph.get("id"))
                                 for f in _contract_fix_r)
-                        if _plugin_fix_r:
-                            attempt_record["plugin_fixes"] = _plugin_fix_r
-                            local_harness_authored.extend(
-                                {"kind": "task_plugin",
-                                 "path": f.get("path"),
-                                 "detail": str(f.get("action") or f.get("name")
-                                               or f.get("mode") or "")}
-                                for f in _plugin_fix_r)
-                        _combined_oracle_fix_r = (
-                            list(_plugin_fix_r) + list(_contract_fix_r))
+                        _combined_oracle_fix_r = list(_contract_fix_r)
                         if _combined_oracle_fix_r:
                             _events.emit("deterministic_fix", phase=ph.get("id"),
                                          fixes=_combined_oracle_fix_r)

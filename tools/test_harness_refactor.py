@@ -5,6 +5,7 @@ repair package registry/legacy API, and extracted editing module facades.
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -183,6 +184,67 @@ def test_editing_extraction_preserves_legacy_facades(tmp_path):
                                        "def f(a, b):\n    pass\n")
     assert problems == []
     assert ta._strip_dot_slash("./a/b.py") == "a/b.py"
+
+
+def test_phase8_design_and_gui_packages_and_headless_controller():
+    import design
+    import gui_config as gc
+    from harness.design import stage as design_stage
+    from harness.gui import config as gui_cfg
+    from harness.gui import controller
+
+    assert design.norm_kind("White_Box") == "white"
+    assert design_stage.norm_oracle("metamorphic") == "relation"
+    assert gc.default_config().get("HARNESS_EXEC_PORT") in (8091, "8091")
+    assert gui_cfg.available_tasks()  # linter/task tree is readable via facade
+    plan = controller.build_launch_plan({})
+    assert plan["args"] and plan["command"] and plan["preview"]
+    assert "HARNESS" in " ".join(plan["env"]) or plan["env"]
+    assert controller.summarize_result(ROOT / "missing-result.json") is None
+    assert controller.answers_for_questions(
+        [{"id": "q1", "text": "why?", "why": "w"}])["clarifications"][0]["id"] == "q1"
+
+
+def test_broad_exception_ratchet_does_not_regress():
+    from harness.quality_ratchet import check_ratchet
+    report = check_ratchet()
+    assert report["ok"] is True, report["violations"]
+    assert report["total"] <= sum(
+        __import__("harness.quality_ratchet", fromlist=["x"]).BROAD_EXCEPT_BASELINE.values())
+
+
+def test_task_bundle_linter_accepts_all_bundles_and_rejects_bad(tmp_path):
+    from harness.runner import task_lint
+
+    report = task_lint.lint_all(ROOT / "buildchain" / "longscope")
+    assert report["ok"] is True, report["errors"]
+    assert len(report["tasks"]) == 11
+    for rec in report["tasks"]:
+        assert rec["ok"] is True, rec
+        assert rec["errors"] == []
+
+    bad = tmp_path / "bad"
+    (bad / "visible").mkdir(parents=True)
+    (bad / "task.json").write_text(json.dumps({
+        "id": "wrong-id",
+        "title": "bad",
+        "spec": [],
+        "required_files": ["../escape.py"],
+        "phases": [
+            {"id": 1, "goal": "", "files": ["a.py"], "depends_on": [2]},
+            {"id": 2, "goal": "b", "files": ["b.py"], "depends_on": [1]},
+        ],
+        "visible": True,
+        "hidden": True,
+    }), encoding="utf-8")
+    res = task_lint.lint_task_bundle(bad)
+    assert res["ok"] is False
+    joined = "\n".join(res["errors"])
+    assert "does not match directory" in joined
+    assert "spec must be a non-empty list" in joined
+    assert "unsafe or invalid required_files" in joined
+    assert "hidden/ directory missing" in joined
+    assert "cycle" in joined
 
 
 def test_runtime_prompting_extraction_proxy_monkeypatch_compat(monkeypatch):

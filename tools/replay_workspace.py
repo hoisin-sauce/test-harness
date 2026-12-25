@@ -62,8 +62,6 @@ def _setup_task(tid: str) -> tuple[dict, Path]:
     try:
         task = lt.load_task(tid)
         task_dir = lt.TASKS / tid
-        if hasattr(lt, "attach_task_plugin"):
-            lt.attach_task_plugin(task, task_dir)
         # Rebuild the global allowlists from scratch so previous tasks do not
         # leak into this setup.
         lt.VISIBLE_TESTS.clear()

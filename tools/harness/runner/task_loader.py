@@ -22,15 +22,6 @@ def load_task(tid: str, *, tasks_dir: Path) -> dict:
     return json.loads(p.read_text(encoding="utf-8"))
 
 
-def attach_task_plugin(task: dict, task_dir: Path) -> None:
-    """Legacy no-op retained for compatibility.
-
-    HARNESS_DECOUPLING.md forbids task-owned harness plugins; no plugin is
-    attached or loaded anymore.
-    """
-    return None
-
-
 def copy_ignore(repo: Path):
     """Ignore build/runtime junk without dropping source packages named cache."""
     repo_res = Path(repo).resolve()

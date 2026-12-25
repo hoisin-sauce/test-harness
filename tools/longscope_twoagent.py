@@ -683,88 +683,18 @@ record_journal_change = _analysis._journal_change
 add_import_name = _analysis._add_import_name
 oracle_source_contract = _analysis._oracle_source_contract
 
-_TASK_PLUGIN_CACHE: dict[str, tuple[float, object]] = {}
 
 
-def task_plugin(task: dict | None):
-    """Load an optional task-owned hook module (``harness_plugin`` metadata).
-
-    Task-specific deterministic behavior lives beside the task data, not in
-    the generic harness.  The hook module may define ``gate_fixes`` and/or
-    ``oracle_fixes`` with the standard plugin signature.
-    """
-    if not isinstance(task, dict):
-        return None
-    raw = str(task.get("_task_plugin") or task.get("harness_plugin") or "").strip()
-    if not raw:
-        return None
-    p = Path(raw)
-    if not p.is_absolute():
-        td = str(task.get("_task_dir") or "").strip()
-        p = (Path(td) / p) if td else (ROOT / p)
-    try:
-        if not p.is_file():
-            return None
-        key = str(p.resolve())
-        mtime = p.stat().st_mtime
-        cached = _TASK_PLUGIN_CACHE.get(key)
-        if cached is not None and cached[0] == mtime:
-            return cached[1]
-        import importlib.util
-        mod_name = f"_task_plugin_{len(_TASK_PLUGIN_CACHE)}_{p.stem}"
-        spec = importlib.util.spec_from_file_location(mod_name, p)
-        if spec is None or spec.loader is None:
-            return None
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[mod_name] = mod
-        spec.loader.exec_module(mod)
-        _TASK_PLUGIN_CACHE[key] = (mtime, mod)
-        return mod
-    except Exception:
-        return None
 
 
-def _plugin_api() -> dict:
-    return {
-        "record_journal_change": _journal_change,
-        "add_import_name": _add_import_name,
-        "oracle_source_contract": _oracle_source_contract,
-    }
 
 
-def task_plugin_gate_fixes(task: dict | None, ws: Path, text: str, *,
-                           phase=None, on_before_write=None) -> list[dict]:
-    mod = task_plugin(task)
-    fn = getattr(mod, "gate_fixes", None) if mod is not None else None
-    if fn is None:
-        return []
-    try:
-        return list(fn(ws, text or "", phase=phase, api=_plugin_api(),
-                        on_before_write=on_before_write) or [])
-    except Exception:
-        return []
-
-
-def task_plugin_oracle_fixes(task: dict | None, ws: Path, text: str, *,
-                             oracle: dict | None = None,
-                             verdict: dict | None = None, phase=None,
-                             on_before_write=None) -> list[dict]:
-    mod = task_plugin(task)
-    fn = getattr(mod, "oracle_fixes", None) if mod is not None else None
-    if fn is None:
-        return []
-    try:
-        return list(fn(ws, text or "", oracle=oracle, verdict=verdict,
-                        phase=phase, api=_plugin_api(),
-                        on_before_write=on_before_write) or [])
-    except Exception:
-        return []
 
 
 def apply_gate_deterministic_fixes(ws: Path, g: dict | None, *,
                                    phase=None, task: dict | None = None,
                                    on_before_write=None) -> list[dict]:
-    """Run generic + task-plugin deterministic fixers on a failed gate result."""
+    """Run generic deterministic fixers on a failed gate result."""
     if not isinstance(g, dict) or g.get("exit", 0) == 0:
         return []
     fix_text = "\n".join(str(x) for x in (g.get("tail") or []))
@@ -799,9 +729,6 @@ def apply_gate_deterministic_fixes(ws: Path, g: dict | None, *,
              + list(_contract.run_named_fixers(
                  ws, ["fix_nonpositive_id_validation"],
                  context={"paths": None},
-                 on_before_write=on_before_write) or [])
-             + list(task_plugin_gate_fixes(
-                 task, ws, fix_text, phase=phase,
                  on_before_write=on_before_write) or [])
              + list(fix_missing_local_imports(ws, fix_text) or [])
              + list(fix_undefined_local_references(ws, fix_text) or [])

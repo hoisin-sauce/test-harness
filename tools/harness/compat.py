@@ -18,11 +18,12 @@ def legacy_module():
 
 
 class CallProxy:
-    """Late-bound callable that honours monkeypatches on longscope_twoagent."""
+    """Late-bound callable that honours monkeypatches on a legacy module."""
 
-    def __init__(self, name: str, impl):
+    def __init__(self, name: str, impl, legacy_name: str = "longscope_twoagent"):
         self.name = name
         self.impl = impl
+        self.legacy_name = legacy_name
         self.__name__ = getattr(impl, "__name__", name)
         self.__doc__ = getattr(impl, "__doc__", None)
         self.__qualname__ = getattr(impl, "__qualname__", name)
@@ -30,7 +31,7 @@ class CallProxy:
         self.__wrapped__ = impl
 
     def resolve(self):
-        legacy = legacy_module()
+        legacy = sys.modules.get(self.legacy_name)
         if legacy is None:
             return self.impl
         cand = getattr(legacy, self.name, None)

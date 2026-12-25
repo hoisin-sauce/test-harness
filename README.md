@@ -3,6 +3,16 @@
 Artifacts for designing and validating a fully local multi-model agent stack
 for a 322-file / 1,506-test Python repo. No cloud LLM or embedding inference.
 
+> **Harness code layout (2026-12-25 refactor):** the longscope harness is being
+> migrated into `tools/harness/` (`config`, `context`, `compat`, `runtime/`,
+> `prompting/`, `analysis`, `editing`, `repair/`, `phase/`, `runner/`), with
+> legacy top-level modules (`longscope_twoagent.py`, `longscope_task.py`,
+> `contract_repair`) kept as compatibility facades. See
+> `HARNESS_REFACTOR_PLAN.md` for the layout, completed phases, and verification
+> commands (`tools/run_cpu_checks.py`). The GUI and design subsystems are being
+> split separately; the invariant generator is intentionally deferred until
+> requested.
+
 - `PROFILE.md` — target repo scale, cloud baseline, constraints.
 - `ARCHITECTURE.md` — roles, routing, context/indexing, patch/test loop,
   orchestration, swapping, fine-tuning, acceptance.

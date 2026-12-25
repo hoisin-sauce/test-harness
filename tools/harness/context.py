@@ -80,6 +80,8 @@ class RunState:
     started_at: float = field(default_factory=time.time)
     timings: dict[str, float] = field(default_factory=dict)
     extras: dict[str, Any] = field(default_factory=dict)
+    shared: dict[str, Any] = field(default_factory=dict)
+    phase_contexts: dict[Any, "PhaseContext"] = field(default_factory=dict)
 
 
 @dataclass

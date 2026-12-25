@@ -1,6 +1,6 @@
 # Longscope Harness Refactor Plan
 
-Status: in progress (phases 0-3, 4a/4b/4c/4d/4e, 6 partial implemented)
+Status: in progress (phases 0-3, 4a/4b/4c/4d/4e, 5, 6 partial implemented)
 Date: 2026-12-25
 Root: `Z:\ivy-harness\research\bench\whack-arch`
 Scope: the longscope harness (`tools/` + `buildchain/longscope/`), with
@@ -490,9 +490,6 @@ Verification run (2026-12-25):
 
 Remaining work (next phases):
 
-- Phase 5: split `run()`/`execute_phase()` into `harness/phase/` using
-  explicit `RunState`/`PhaseContext`; dependent on careful fake-model golden
-  tests.
 - Phase 6 remainder: extract task runner `process`/`gates`/`attempts`/`cli`
   modules, add task-bundle schema linter CI.
 - Phase 7: remove dead structured task-plugin loader/call sites in
@@ -600,4 +597,50 @@ Verification run (2026-12-25, after phase 4e):
   tools\test_probe_scripts.py tools\test_model_failures_twoagent.py `
   -q --no-header -p no:cacheprovider
 # 310 passed in 20.61s
+```
+
+## Implementation log addendum (2026-12-25, Phase 5)
+
+`run()` and nested `execute_phase()` extracted into `tools/harness/phase/`:
+
+- Extended `harness.context.RunState` with explicit `shared` state mapping and
+  `phase_contexts`; `RunState`/`RunContext` were already available from
+  phase 2.
+- Added `tools/harness/phase/runner.py` (~972 lines): public `run()` entrypoint.
+  It now creates explicit `RunState`/`RunContext` at entry, records config,
+  and delegates every phase to the executor through a small local adapter that
+  constructs a `PhaseContext` and passes `run_state`/`phase_ctx`.
+  Legacy module globals are synchronized at run entry for monkeypatch
+  compatibility during the incremental migration.
+- Added `tools/harness/phase/executor.py` (~3,594 lines): top-level
+  `execute_phase(...)` implementation with explicit keyword-only
+  `run_state: RunState` and `phase_ctx: PhaseContext`. Free variables from the
+  former closure are bound from `RunState.shared`; mutated `bad_path_seen`
+  state is written back to shared state before return; `PhaseContext` is
+  recorded in `run_state.phase_contexts`.
+- Added `tools/harness/phase/__init__.py`.
+- `tools/longscope_twoagent.py` reduced from ~7,092 to ~2,692 physical lines;
+  `run` is exposed through a `_legacy_facade` compatibility alias.
+
+Verification run (2026-12-25, after phase 5):
+
+```powershell
+& '..\whack-26\.venv\Scripts\python.exe' tools\run_cpu_checks.py
+# 633 passed in 68.87s; CPU checks finished in 69.7s rc=0
+
+& '..\whack-26\.venv\Scripts\python.exe' -m pytest `
+  tools\test_audit_core_safety.py tools\test_audit_runtime_pipeline.py `
+  tools\test_audit_twoagent.py tools\test_contract_roundtrips.py `
+  tools\test_all_tasks_smoke.py -q --no-header -p no:cacheprovider
+# 101 passed in 6.35s
+
+& '..\whack-26\.venv\Scripts\python.exe' -m pytest `
+  tools\test_probe_scripts.py tools\test_model_failures_twoagent.py `
+  -q --no-header -p no:cacheprovider
+# 310 passed in 26.52s
+
+& '..\whack-26\.venv\Scripts\python.exe' -m pytest `
+  tools\test_harness_refactor.py tools\test_harness_core_extra.py `
+  tools\test_harness_repairs.py -q --no-header -p no:cacheprovider
+# 107 passed in 27.95s
 ```

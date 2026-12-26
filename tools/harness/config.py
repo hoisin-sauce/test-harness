@@ -40,6 +40,8 @@ ENV_GROUP_EXECUTION = (
     "HARNESS_REPAIR_DEBUG_REASONING_BUDGET",
     "HARNESS_REPAIR_DEBUG_REASONING_MESSAGE",
     "HARNESS_REPAIR_DEBUG_ROUNDS",
+    "HARNESS_REPAIR_ESCALATE", "HARNESS_REPAIR_ESCALATE_RAW_ATTEMPTS",
+    "HARNESS_REPAIR_ESCALATE_THINKING_ATTEMPTS",
     "HARNESS_DEADLINE_TS", "HARNESS_STOP_AT_JSON",
 )
 ENV_GROUP_PROMPT = (
@@ -159,6 +161,9 @@ class ExecutionConfig:
     repair_debug_reasoning_budget: int = 4096
     repair_debug_reasoning_message: str = ""
     repair_debug_rounds: int = 4
+    repair_escalate: bool = False
+    repair_escalate_raw_attempts: int = 1
+    repair_escalate_thinking_attempts: int = 1
     deadline_ts: float | None = None
 
 
@@ -293,6 +298,14 @@ class HarnessConfig:
                     "HARNESS_REPAIR_DEBUG_REASONING_MESSAGE", ""),
                 repair_debug_rounds=get_int(
                     "HARNESS_REPAIR_DEBUG_ROUNDS", 4, minimum=0, env=src),
+                repair_escalate=get_bool(
+                    "HARNESS_REPAIR_ESCALATE", False, src),
+                repair_escalate_raw_attempts=get_int(
+                    "HARNESS_REPAIR_ESCALATE_RAW_ATTEMPTS", 1,
+                    minimum=0, env=src),
+                repair_escalate_thinking_attempts=get_int(
+                    "HARNESS_REPAIR_ESCALATE_THINKING_ATTEMPTS", 1,
+                    minimum=0, env=src),
                 deadline_ts=deadline,
             ),
             prompt=PromptConfig(

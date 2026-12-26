@@ -519,3 +519,177 @@ def test_executor_debug_plan_executes_and_carries_plan_to_next_attempt(
     assert rec["repair_debug_plan"]["edits"] == 1
     assert rec["repair_debug_plan"]["executable"] is True
 
+
+def test_repair_escalation_config_defaults_and_parsing(monkeypatch):
+    for key in ("HARNESS_REPAIR_ESCALATE",
+                "HARNESS_REPAIR_ESCALATE_RAW_ATTEMPTS",
+                "HARNESS_REPAIR_ESCALATE_THINKING_ATTEMPTS"):
+        monkeypatch.delenv(key, raising=False)
+    ex = HarnessConfig.from_env().execution
+    assert ex.repair_escalate is False
+    assert ex.repair_escalate_raw_attempts == 1
+    assert ex.repair_escalate_thinking_attempts == 1
+    state = RepairDebugState.from_env()
+    assert state.escalation is False and state.enabled is False
+    monkeypatch.setenv("HARNESS_REPAIR_ESCALATE", "1")
+    monkeypatch.setenv("HARNESS_REPAIR_ESCALATE_RAW_ATTEMPTS", "2")
+    monkeypatch.setenv("HARNESS_REPAIR_ESCALATE_THINKING_ATTEMPTS", "1")
+    ex2 = HarnessConfig.from_env().execution
+    assert ex2.repair_escalate is True
+    assert ex2.repair_escalate_raw_attempts == 2
+    assert ex2.repair_escalate_thinking_attempts == 1
+    state2 = RepairDebugState.from_env()
+    assert state2.escalation is True and state2.enabled is True
+    assert (state2.raw_attempts, state2.thinking_attempts) == (2, 1)
+
+
+def test_repair_escalation_guards_tier_progression_and_deferral():
+    state = RepairDebugState.from_env({
+        "HARNESS_REPAIR_ESCALATE": "1",
+        "HARNESS_REPAIR_ESCALATE_RAW_ATTEMPTS": "1",
+        "HARNESS_REPAIR_ESCALATE_THINKING_ATTEMPTS": "1",
+    })
+    recs: list[dict] = [{}]
+    assert state.begin_attempt(1, recs) is False
+    assert state.current_tier == "raw"
+    assert recs[-1]["repair_tier"] == "raw"
+    assert recs[-1]["repair_reasoning"] is False
+    # Guard: a pure edit-format failure without an exhausted retry cycle
+    # stays raw instead of escalating.
+    recs[-1].update({"categories": ["find0"],
+                     "rejected": [{"why": "find occurs 0x"}],
+                     "needs_fix": True})
+    recs.append({})
+    assert state.begin_attempt(2, recs) is False
+    assert state.current_tier == "raw"
+    assert recs[-1]["escalation_trigger"].startswith("guard:")
+    assert recs[-1]["repair_tier"] == "raw"
+
+    # Applied raw edit + failing gate escalates to small-thinking turn.
+    state2 = RepairDebugState.from_env({
+        "HARNESS_REPAIR_ESCALATE": "1"})
+    recs2: list[dict] = [{}]
+    assert state2.begin_attempt(1, recs2) is False
+    recs2[-1].update({"applied": ["pkg/a.py"], "needs_fix": True})
+    recs2.append({})
+    assert state2.begin_attempt(2, recs2) is True
+    assert state2.current_tier == "thinking"
+    assert recs2[-1]["repair_reasoning"] is True
+    assert recs2[-1]["escalation_trigger"] == (
+        "previous_attempt_applied_edits")
+    # Thinking attempt still leaves the gate failing -> guarded debug tier.
+    recs2[-1].update({"applied": ["pkg/a.py"], "needs_fix": True})
+    recs2.append({})
+    assert state2.begin_attempt(3, recs2) is False
+    assert state2.current_tier == "debug"
+    assert recs2[-1]["repair_tier"] == "debug"
+    assert recs2[-1]["repair_reasoning"] is False
+    state2.done = True
+    recs2.append({})
+    assert state2.begin_attempt(4, recs2) is False
+    assert state2.current_tier == "raw"
+    assert recs2[-1]["escalation_trigger"] == "post_debug_raw"
+
+    # Exhausted retry cycle also allows escalation; pure rejection without
+    # retry exhaustion deferred debug escalation on attempt 3.
+    state3 = RepairDebugState.from_env({"HARNESS_REPAIR_ESCALATE": "1"})
+    recs3: list[dict] = [{}]
+    state3.begin_attempt(1, recs3)
+    recs3[-1].update({"retry_attempted": True, "needs_fix": True})
+    recs3.append({})
+    assert state3.begin_attempt(2, recs3) is True
+    assert state3.current_tier == "thinking"
+    recs3[-1].update({"categories": ["find0"],
+                      "rejected": [{"why": "find occurs 0x"}],
+                      "needs_fix": True})
+    recs3.append({})
+    assert state3.begin_attempt(3, recs3) is False
+    assert state3.current_tier == "raw"
+    assert recs3[-1]["escalation_trigger"].startswith("guard:")
+    assert state3.current_tier != "debug"
+    assert state3.debug_run == 0
+
+
+def test_executor_escalation_raw_then_thinking_then_debug_plan(
+        tmp_path, monkeypatch):
+    from test_harness_repairs import (_FakeRuntime, _PostScript, _run_ws,
+                                      _setup_run_env, _value_gate)
+    script = _PostScript(mode="fixed")
+    _setup_run_env(monkeypatch, tmp_path, script, prefetch="0",
+                   repair_attempts=4)
+    monkeypatch.setenv("HARNESS_PARALLEL_REPAIR", "0")
+    monkeypatch.setenv("HARNESS_MUTATION", "0")
+    monkeypatch.setenv("HARNESS_SKELETON", "0")
+    monkeypatch.setenv("HARNESS_REPAIR_REASONING", "0")
+    monkeypatch.setenv("HARNESS_REPAIR_DEBUG_PLAN", "0")
+    monkeypatch.setenv("HARNESS_REPAIR_ESCALATE", "1")
+    monkeypatch.setenv("HARNESS_REPAIR_ESCALATE_RAW_ATTEMPTS", "1")
+    monkeypatch.setenv("HARNESS_REPAIR_ESCALATE_THINKING_ATTEMPTS", "1")
+    monkeypatch.setenv("HARNESS_REPAIR_DEBUG_N", "1500")
+    monkeypatch.setenv("HARNESS_REPAIR_DEBUG_REASONING_BUDGET", "4096")
+    monkeypatch.setenv("HARNESS_REPAIR_DEBUG_ROUNDS", "1")
+    ws, task = _run_ws(tmp_path)
+    ph = dict(task["phases"][0])
+    ph["_resume_skip_initial"] = True
+    ph["_resume_unknowns"] = []
+    ph["_resume_directives"] = ["set value to 3"]
+    task["_resume_phases"] = [ph]
+    task["_resume_invariants"] = ["x"]
+    calls = []
+
+    def fake_chat_with_reads(ws_arg, port, system, msg, n_predict, **kw):
+        stage = str(kw.get("stage") or "")
+        calls.append({"stage": stage, "reasoning": kw.get("reasoning"),
+                      "budget": kw.get("reasoning_budget_tokens"),
+                      "msg": msg})
+        if stage == "Phase 1 repair attempt 1":
+            return {"content": json.dumps({"edits": [{
+                "path": "whack26/value.py", "find": "VALUE = 0",
+                "replace": "VALUE = 1"}]}), "reasoning": "", "timings": {}}
+        if stage == "Phase 1 repair attempt 2":
+            return {"content": json.dumps({"edits": [{
+                "path": "whack26/value.py", "find": "VALUE = 1",
+                "replace": "VALUE = 2"}]}), "reasoning": "small thought",
+                "timings": {}}
+        if stage == "Phase 1 debug plan":
+            return {"content": json.dumps({
+                "diagnosis": "raise value to 3",
+                "plan": ["final edit to 3"],
+                "edits": [{"path": "whack26/value.py", "find": "VALUE = 2",
+                           "replace": "VALUE = 3"}],
+            }), "reasoning": "debug thought", "timings": {}}
+        if "agent tests" in stage:
+            return {"content": json.dumps({"edits": []}), "timings": {}}
+        return {"content": json.dumps({"edits": []}), "timings": {}}
+
+    monkeypatch.setattr(ta, "chat_with_reads", fake_chat_with_reads)
+    rt = _FakeRuntime(npar=3, save_dir=tmp_path / "slots")
+    gate, _ = _value_gate()
+    try:
+        out = ta.run(ws, task, tmp_path / "run", max_phases=1,
+                     gate=gate, runtime=rt, protocol="resume")
+    finally:
+        ta._agent_log.reset()
+        ta._events.configure(None, None)
+    stages = [c["stage"] for c in calls]
+    assert stages.index("Phase 1 repair attempt 1") < stages.index(
+        "Phase 1 repair attempt 2") < stages.index("Phase 1 debug plan")
+    repair1 = next(c for c in calls if c["stage"] == "Phase 1 repair attempt 1")
+    repair2 = next(c for c in calls if c["stage"] == "Phase 1 repair attempt 2")
+    dbg = next(c for c in calls if c["stage"] == "Phase 1 debug plan")
+    assert repair1["reasoning"] is False
+    assert repair2["reasoning"] is True
+    assert dbg["reasoning"] is True and dbg["budget"] == 4096
+    assert "Phase 1 repair attempt 3" not in stages
+    rec = out["phases"][0]
+    assert rec["gate"]["exit"] == 0, rec
+    assert rec["repair_attempts"] == 3
+    tiers = [r["repair_tier"] for r in rec["repair_attempt_records"]]
+    assert tiers == ["raw", "thinking", "debug"]
+    assert rec["repair_debug_plan"]["diagnosis"] == "raise value to 3"
+    assert rec["repair_escalation"]["enabled"] is True
+    assert rec["repair_escalation"]["raw_run"] == 1
+    assert rec["repair_escalation"]["thinking_run"] == 1
+    assert rec["repair_escalation"]["debug_run"] == 1
+
+

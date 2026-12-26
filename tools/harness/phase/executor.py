@@ -15,7 +15,6 @@ from harness.phase.rejection import RejectionState
 from harness.phase.scope import phase_visible_test_paths
 from harness.prompting.failures import (failing_location_context,
                                         phase_has_truncated_files)
-from harness.prompting.reasoning import repair_reasoning_enabled
 from harness.phase.debug_plan import RepairDebugState, run_repair_debug_round
 
 _OWN_NAMES = {
@@ -1827,7 +1826,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
     t_repair_block = time.time()
     attempts = 0
     repair_budget = repair_max_attempts()
-    repair_reasoning = repair_reasoning_enabled()
+    debug_state = RepairDebugState.from_env()
     repair_rejections: list[str] = []
     rej_state = RejectionState(
         find0_limit=os.environ.get("HARNESS_FIND0_LIMIT_PER_FILE", "1") or "1",
@@ -1910,7 +1909,6 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
     needs_fix = ((g is not None and g.get("exit", 0) != 0)
                  or (oracle_verdict is not None and not oracle_verdict.get("ok", True))
                  or bool(agent_test_failure_hint))
-    debug_state = RepairDebugState.from_env()
 
     def _extract_missing_symbol(why: str) -> str:
         m = re.search(r"symbol\s+['\"]?([A-Za-z_][A-Za-z0-9_.]*)['\"]?", why)
@@ -2008,6 +2006,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                                 "strategy": strategy_state["strategy"],
                                 "parallel_candidates": []}
         repair_attempt_records.append(attempt_record)
+        repair_reasoning = debug_state.begin_attempt(attempts, repair_attempt_records)
         tx_prev_g = g
         tx_prev_oracle = oracle_verdict
         tx_prev_preflight = list(preflight_errors or [])
@@ -2665,6 +2664,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                 _agent_log.log_action(
                     "validator", f"Phase {ph.get('id')} repair attempt {attempts} rejected",
                     text=why, phase=ph.get("id"))
+                attempt_record["retry_attempted"] = True
                 retry_strategy = strategy_state["strategy"]
                 live_retry = live_files_for_phase(ws, ph, task, hint=hint,
                                                   rejected=r3j)
@@ -3368,6 +3368,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                     "auto_reverts": auto_revert_records,
                     "error_origins": error_origins,
                     "repair_debug_plan": debug_state.info,
+                    "repair_escalation": debug_state.escalation_summary(),
                     "prefetch": {k: pt.get(k) for k in (
                         "prefetch_mode", "prefetch_s", "prefetch_wait_s",
                         "prefetch_cancelled", "prefetch_fork_ok",

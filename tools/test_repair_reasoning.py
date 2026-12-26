@@ -693,3 +693,151 @@ def test_executor_escalation_raw_then_thinking_then_debug_plan(
     assert rec["repair_escalation"]["debug_run"] == 1
 
 
+def test_semantic_gate_config_defaults_and_parsing(monkeypatch):
+    for key in ("HARNESS_SEMANTIC_GATE", "HARNESS_SEMANTIC_GATE_N",
+                "HARNESS_SEMANTIC_GATE_REASONING",
+                "HARNESS_SEMANTIC_GATE_REASONING_BUDGET",
+                "HARNESS_SEMANTIC_GATE_MAX_PROBES"):
+        monkeypatch.delenv(key, raising=False)
+    ex = HarnessConfig.from_env().execution
+    assert ex.semantic_gate is False
+    assert ex.semantic_gate_n == 2000
+    assert ex.semantic_gate_reasoning is True
+    assert ex.semantic_gate_reasoning_budget == 1600
+    assert ex.semantic_gate_max_probes == 8
+    monkeypatch.setenv("HARNESS_SEMANTIC_GATE", "1")
+    monkeypatch.setenv("HARNESS_SEMANTIC_GATE_N", "1800")
+    monkeypatch.setenv("HARNESS_SEMANTIC_GATE_REASONING", "0")
+    monkeypatch.setenv("HARNESS_SEMANTIC_GATE_REASONING_BUDGET", "2200")
+    monkeypatch.setenv("HARNESS_SEMANTIC_GATE_MAX_PROBES", "5")
+    ex2 = HarnessConfig.from_env().execution
+    assert ex2.semantic_gate is True
+    assert (ex2.semantic_gate_n, ex2.semantic_gate_reasoning,
+            ex2.semantic_gate_reasoning_budget,
+            ex2.semantic_gate_max_probes) == (1800, False, 2200, 5)
+
+
+def test_semantic_probe_extraction_and_file_isolation(tmp_path, monkeypatch):
+    from harness.phase import semantic_gate as sg
+    content = json.dumps({"tests": [
+        {"name": "test_a", "source": "```python\ndef test_a():\n"
+                                    "    assert 1 + 1 == 2\n```"},
+        {"name": "test_bad", "source": "def broken(:\n    pass\n"},
+        {"name": "test_no_fn", "source": "x = 1\n"},
+        "def test_b():\n    assert True\n",
+        {"name": "test_dup", "source": "def test_a():\n    assert True\n"},
+        {"name": "test_c", "source": "def test_c():\n    assert 2 * 2 == 4\n"},
+    ]})
+    blocks = sg._extract_probes(content, 5)
+    assert len(blocks) == 3
+    assert blocks[0].startswith("def test_a")
+    assert "def test_b()" in blocks[1]
+    assert "def test_c()" in blocks[2]
+    file_src = sg._probe_file_source(blocks)
+    assert "import pytest" in file_src and "def test_a()" in file_src
+
+    ws = tmp_path / "ws"
+    (ws / "pkg").mkdir(parents=True)
+    (ws / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+    (ws / "pkg" / "mod.py").write_text("def value():\n    return 2\n",
+                                       encoding="utf-8")
+    good = ("def test_value():\n    from pkg.mod import value\n"
+            "    assert value() == 2\n")
+    bad = ("def test_value():\n    from pkg.mod import value\n"
+           "    assert value() == 3\n")
+    rel = "tests/test_semantic_phase1.py"
+    ok = sg.run_probe_file(ws, good, rel)
+    assert ok["exit"] == 0, ok
+    fail = sg.run_probe_file(ws, bad, rel)
+    assert fail["exit"] != 0
+    assert any("assert" in ln.lower() for ln in fail["tail"]), fail
+    # Probe execution happens in an isolated copy, not the live workspace.
+    assert not (ws / rel).exists()
+
+
+def test_executor_semantic_gate_blocks_visible_green_and_repairs(
+        tmp_path, monkeypatch):
+    from test_harness_repairs import (_FakeRuntime, _PostScript, _run_ws,
+                                      _setup_run_env, _value_gate)
+    from harness.phase import semantic_gate as sg
+    script = _PostScript(mode="fixed")
+    _setup_run_env(monkeypatch, tmp_path, script, prefetch="0",
+                   repair_attempts=2)
+    monkeypatch.setenv("HARNESS_PARALLEL_REPAIR", "0")
+    monkeypatch.setenv("HARNESS_MUTATION", "0")
+    monkeypatch.setenv("HARNESS_SKELETON", "0")
+    monkeypatch.setenv("HARNESS_REPAIR_REASONING", "0")
+    monkeypatch.setenv("HARNESS_SEMANTIC_GATE", "1")
+    monkeypatch.setenv("HARNESS_SEMANTIC_GATE_N", "1200")
+    monkeypatch.setenv("HARNESS_SEMANTIC_GATE_REASONING_BUDGET", "600")
+    monkeypatch.setenv("HARNESS_SEMANTIC_GATE_MAX_PROBES", "3")
+    ws, task = _run_ws(tmp_path)
+    (ws / "whack26" / "value.py").write_text("VALUE = 3\n", encoding="utf-8")
+    ph = dict(task["phases"][0])
+    ph["_resume_skip_initial"] = True
+    ph["_resume_unknowns"] = []
+    ph["_resume_directives"] = ["make VALUE four"]
+    task["_resume_phases"] = [ph]
+    task["_resume_invariants"] = ["x"]
+    calls = []
+
+    def fake_chat_with_reads(ws_arg, port, system, msg, n_predict, **kw):
+        stage = str(kw.get("stage") or "")
+        calls.append({"stage": stage, "msg": msg, "kw": kw})
+        if stage == "Phase 1 semantic tests":
+            return {"content": json.dumps({"tests": [{
+                "name": "test_value_four",
+                "source": "def test_value_four():\n"
+                          "    from whack26.value import VALUE\n"
+                          "    assert VALUE == 4\n"}]}),
+                "reasoning": "edge case probe", "timings": {}}
+        if stage == "Phase 1 repair attempt 1":
+            return {"content": json.dumps({"edits": [{
+                "path": "whack26/value.py", "find": "VALUE = 3",
+                "replace": "VALUE = 4"}]}), "reasoning": "", "timings": {}}
+        if "agent tests" in stage:
+            return {"content": json.dumps({"edits": []}), "timings": {}}
+        return {"content": json.dumps({"edits": []}), "timings": {}}
+
+    def fake_probe_file(ws_arg, source, rel, py_gate=None):
+        txt = (Path(ws_arg) / "whack26" / "value.py").read_text(
+            encoding="utf-8")
+        if "VALUE = 4" in txt:
+            return {"exit": 0, "tail": ["1 passed"], "last": "1 passed"}
+        return {"exit": 1,
+                "tail": ["E       assert 3 == 4",
+                         "tests/test_semantic_phase1.py:3: AssertionError"],
+                "last": "1 failed"}
+
+    monkeypatch.setattr(sg, "run_probe_file", fake_probe_file)
+    monkeypatch.setattr(ta, "chat_with_reads", fake_chat_with_reads)
+    rt = _FakeRuntime(npar=3, save_dir=tmp_path / "slots")
+    gate, _ = _value_gate()
+    try:
+        out = ta.run(ws, task, tmp_path / "run", max_phases=1,
+                     gate=gate, runtime=rt, protocol="resume")
+    finally:
+        ta._agent_log.reset()
+        ta._events.configure(None, None)
+    sem_calls = [c for c in calls if c["stage"] == "Phase 1 semantic tests"]
+    repair_calls = [c for c in calls
+                    if str(c["stage"] or "").startswith("Phase 1 repair")]
+    assert len(sem_calls) == 1
+    sem_kw = sem_calls[0]["kw"]
+    assert sem_kw.get("reasoning") is True
+    assert sem_kw.get("reasoning_budget_tokens") == 600
+    assert len(repair_calls) == 1
+    assert "SEMANTIC GATE FAILED" in repair_calls[0]["msg"]
+    assert "assert VALUE == 4" in repair_calls[0]["msg"]
+    rec = out["phases"][0]
+    assert rec["gate"]["exit"] == 0, rec
+    assert rec["repair_attempts"] == 1
+    assert rec["unresolved"] is False
+    assert rec["semantic_gate"]["enabled"] is True
+    assert rec["semantic_gate"]["passed"] is True
+    assert rec["semantic_gate"]["generated"] is True
+    assert rec["semantic_gate"]["probes"] == 1
+    assert rec["semantic_gate"]["probe_runs"] == 2
+
+
+

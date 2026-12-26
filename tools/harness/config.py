@@ -42,6 +42,10 @@ ENV_GROUP_EXECUTION = (
     "HARNESS_REPAIR_DEBUG_ROUNDS",
     "HARNESS_REPAIR_ESCALATE", "HARNESS_REPAIR_ESCALATE_RAW_ATTEMPTS",
     "HARNESS_REPAIR_ESCALATE_THINKING_ATTEMPTS",
+    "HARNESS_SEMANTIC_GATE", "HARNESS_SEMANTIC_GATE_N",
+    "HARNESS_SEMANTIC_GATE_REASONING",
+    "HARNESS_SEMANTIC_GATE_REASONING_BUDGET",
+    "HARNESS_SEMANTIC_GATE_MAX_PROBES",
     "HARNESS_DEADLINE_TS", "HARNESS_STOP_AT_JSON",
 )
 ENV_GROUP_PROMPT = (
@@ -164,6 +168,11 @@ class ExecutionConfig:
     repair_escalate: bool = False
     repair_escalate_raw_attempts: int = 1
     repair_escalate_thinking_attempts: int = 1
+    semantic_gate: bool = False
+    semantic_gate_n: int = 2000
+    semantic_gate_reasoning: bool = True
+    semantic_gate_reasoning_budget: int = 1600
+    semantic_gate_max_probes: int = 8
     deadline_ts: float | None = None
 
 
@@ -306,6 +315,18 @@ class HarnessConfig:
                 repair_escalate_thinking_attempts=get_int(
                     "HARNESS_REPAIR_ESCALATE_THINKING_ATTEMPTS", 1,
                     minimum=0, env=src),
+                semantic_gate=get_bool(
+                    "HARNESS_SEMANTIC_GATE", False, src),
+                semantic_gate_n=get_int(
+                    "HARNESS_SEMANTIC_GATE_N", 2000, minimum=1, env=src),
+                semantic_gate_reasoning=get_bool(
+                    "HARNESS_SEMANTIC_GATE_REASONING", True, src),
+                semantic_gate_reasoning_budget=get_int(
+                    "HARNESS_SEMANTIC_GATE_REASONING_BUDGET", 1600,
+                    minimum=0, env=src),
+                semantic_gate_max_probes=get_int(
+                    "HARNESS_SEMANTIC_GATE_MAX_PROBES", 8,
+                    minimum=1, env=src),
                 deadline_ts=deadline,
             ),
             prompt=PromptConfig(

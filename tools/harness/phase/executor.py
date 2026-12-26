@@ -16,6 +16,7 @@ from harness.phase.scope import phase_visible_test_paths
 from harness.prompting.failures import (failing_location_context,
                                         phase_has_truncated_files)
 from harness.phase.debug_plan import RepairDebugState, run_repair_debug_round
+from harness.phase.semantic_gate import SemanticGateState
 
 _OWN_NAMES = {
     "execute_phase", "_sync_legacy_globals", "PhaseContext", "RunState",
@@ -1827,6 +1828,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
     attempts = 0
     repair_budget = repair_max_attempts()
     debug_state = RepairDebugState.from_env()
+    semantic_state = SemanticGateState.from_env(ws, task, ph, base, base_snap, port, exec_slot, chat_with_reads)
     repair_rejections: list[str] = []
     rej_state = RejectionState(
         find0_limit=os.environ.get("HARNESS_FIND0_LIMIT_PER_FILE", "1") or "1",
@@ -1909,6 +1911,9 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
     needs_fix = ((g is not None and g.get("exit", 0) != 0)
                  or (oracle_verdict is not None and not oracle_verdict.get("ok", True))
                  or bool(agent_test_failure_hint))
+    if not needs_fix:
+        agent_test_failure_hint = semantic_state.check()
+        needs_fix = bool(agent_test_failure_hint)
 
     def _extract_missing_symbol(why: str) -> str:
         m = re.search(r"symbol\s+['\"]?([A-Za-z_][A-Za-z0-9_.]*)['\"]?", why)
@@ -3220,6 +3225,8 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                     local_agent_tests.append(cached)
             elif gate_ok_now and oracle_ok_now:
                 agent_test_failure_hint = ""
+            if gate_ok_now and oracle_ok_now and not agent_test_failure_hint:
+                agent_test_failure_hint = semantic_state.check()
             needs_fix = (not gate_ok_now) or (not oracle_ok_now)
             if gate_ok_now and oracle_ok_now and agent_test_failure_hint:
                 needs_fix = True
@@ -3369,6 +3376,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                     "error_origins": error_origins,
                     "repair_debug_plan": debug_state.info,
                     "repair_escalation": debug_state.escalation_summary(),
+                    "semantic_gate": semantic_state.summary(),
                     "prefetch": {k: pt.get(k) for k in (
                         "prefetch_mode", "prefetch_s", "prefetch_wait_s",
                         "prefetch_cancelled", "prefetch_fork_ok",

@@ -195,7 +195,9 @@ def chat_with_reads(ws: Path, port: int, system: str, msg: str, n_predict: int,
                     phase=None, slot: int | None = None,
                     cancel: CancelToken | None = None,
                     final_instruction: str | None = None,
-                    grammar=None, reasoning: bool = False) -> dict:
+                    grammar=None, reasoning: bool = False,
+                    reasoning_budget_tokens: int | None = None,
+                    reasoning_budget_message: str | None = None) -> dict:
     """Send a turn and honour read / grep / docs / find_symbol / read_range requests.
 
     The reply becomes part of the prompt (assistant turn), the tool result is the
@@ -210,11 +212,17 @@ def chat_with_reads(ws: Path, port: int, system: str, msg: str, n_predict: int,
                 {"role": "user",
                  "content": (msg.strip() + "\n\n" + follow).strip()}]
         live_index_holder: dict = {"index": None}
+
+        def _reason_call(messages):
+            return _safe_model_reply(
+                chat_reasoning_budget, port, messages, n_predict,
+                draft_n=draft_n, slot=slot, cancel=cancel,
+                reasoning_budget_tokens=reasoning_budget_tokens,
+                reasoning_budget_message=reasoning_budget_message)
+
         extra_r = {"tool_round": 0, "n_predict": n_predict,
                    "repair_reasoning": True}
-        reply = _safe_model_reply(
-            chat_reasoning_budget, port, msgs, n_predict,
-            draft_n=draft_n, slot=slot, cancel=cancel)
+        reply = _reason_call(msgs)
         extra_r["reasoning_budget_tokens"] = reply.get("reasoning_budget_tokens")
         _agent_log.log_model(
             role, stage, reply.get("content") or "",
@@ -241,9 +249,7 @@ def chat_with_reads(ws: Path, port: int, system: str, msg: str, n_predict: int,
                                     + "\n\n" + follow})
             extra_r = {"tool_round": round_i + 1, "n_predict": n_predict,
                        "repair_reasoning": True}
-            reply = _safe_model_reply(
-                chat_reasoning_budget, port, msgs, n_predict,
-                draft_n=draft_n, slot=slot, cancel=cancel)
+            reply = _reason_call(msgs)
             extra_r["reasoning_budget_tokens"] = reply.get(
                 "reasoning_budget_tokens")
             _agent_log.log_model(

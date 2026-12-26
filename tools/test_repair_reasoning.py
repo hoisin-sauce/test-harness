@@ -11,6 +11,8 @@ if str(TOOLS) not in sys.path:
 
 import longscope_twoagent as ta  # noqa: E402
 from harness.config import HarnessConfig  # noqa: E402
+from harness.phase.debug_plan import (  # noqa: E402
+    RepairDebugState, parse_debug_reply, run_repair_debug_round)
 from harness.prompting.reasoning import (  # noqa: E402
     DEFAULT_REPAIR_JSON_INSTRUCTION, DEFAULT_REPAIR_REASONING_MESSAGE,
     chat_reasoning_budget, repair_reasoning_plan)
@@ -319,3 +321,201 @@ def test_resume_repair_only_reads_phase_context_from_journal(
     # Only the first phase skips initial work; later phases still run normally.
     assert not sent["_resume_phases"][1].get("_resume_skip_initial")
     assert sent["_resume_phases"][1]["id"] == 2
+
+
+def test_repair_debug_plan_config_defaults_and_parsing(monkeypatch):
+    for key in ("HARNESS_REPAIR_DEBUG_PLAN", "HARNESS_REPAIR_DEBUG_N",
+                "HARNESS_REPAIR_DEBUG_REASONING_BUDGET",
+                "HARNESS_REPAIR_DEBUG_REASONING_MESSAGE",
+                "HARNESS_REPAIR_DEBUG_ROUNDS"):
+        monkeypatch.delenv(key, raising=False)
+    ex = HarnessConfig.from_env().execution
+    assert ex.repair_debug_plan is False
+    assert ex.repair_debug_n == 2500
+    assert ex.repair_debug_reasoning_budget == 4096
+    assert ex.repair_debug_reasoning_message == ""
+    assert ex.repair_debug_rounds == 4
+    state = RepairDebugState.from_env()
+    assert state.enabled is False and state.rounds == 4
+    monkeypatch.setenv("HARNESS_REPAIR_DEBUG_PLAN", "1")
+    monkeypatch.setenv("HARNESS_REPAIR_DEBUG_N", "1800")
+    monkeypatch.setenv("HARNESS_REPAIR_DEBUG_REASONING_BUDGET", "6000")
+    monkeypatch.setenv("HARNESS_REPAIR_DEBUG_REASONING_MESSAGE", "plan json now")
+    monkeypatch.setenv("HARNESS_REPAIR_DEBUG_ROUNDS", "5")
+    ex2 = HarnessConfig.from_env().execution
+    assert ex2.repair_debug_plan is True and ex2.repair_debug_n == 1800
+    assert ex2.repair_debug_reasoning_budget == 6000
+    assert ex2.repair_debug_reasoning_message == "plan json now"
+    assert ex2.repair_debug_rounds == 5
+    state2 = RepairDebugState.from_env()
+    assert (state2.enabled, state2.n_predict, state2.budget_tokens,
+            state2.rounds) == (True, 1800, 6000, 5)
+    assert state2.budget_message == "plan json now"
+
+
+def test_parse_debug_reply_plan_and_edits():
+    reply = {
+        "content": json.dumps({
+            "diagnosis": "tuple membership bug",
+            "plan": ["normalise tag to single string", "check membership"],
+            "edits": [{"path": "pkg/a.py", "symbol": "f",
+                       "replace": "def f(): return 1"}],
+        }),
+        "reasoning": "reasoning text", "timings": {"predicted_n": 10},
+    }
+    info, block, executable = parse_debug_reply(reply, wall_s=1.5)
+    assert executable is True and info["executable"] is True
+    assert info["diagnosis"] == "tuple membership bug"
+    assert info["plan"] == ["normalise tag to single string",
+                            "check membership"]
+    assert info["edits"] == 1 and info["reasoning_chars"] == 14
+    assert "DEBUG PLAN" in block and "tuple membership bug" in block
+    assert "step 2: check membership" in block
+    # A plan without executable edits is still carried as context.
+    info2, block2, executable2 = parse_debug_reply(
+        {"content": json.dumps({"diagnosis": "root", "plan": ["step"]})})
+    assert executable2 is False and info2["edits"] == 0
+    assert "DEBUG PLAN" in block2
+
+
+def test_debug_round_multiple_tool_calls_then_reasoning_plan(
+        tmp_path, monkeypatch):
+    _reasoning_env(monkeypatch)
+    monkeypatch.setenv("HARNESS_REPAIR_REASONING", "0")
+    monkeypatch.setenv("HARNESS_REPAIR_DEBUG_PLAN", "1")
+    monkeypatch.setenv("HARNESS_REPAIR_DEBUG_N", "1500")
+    monkeypatch.setenv("HARNESS_REPAIR_DEBUG_REASONING_BUDGET", "4096")
+    monkeypatch.setenv("HARNESS_REPAIR_DEBUG_REASONING_MESSAGE",
+                       "stop and emit plan")
+    monkeypatch.setenv("HARNESS_REPAIR_DEBUG_ROUNDS", "4")
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "mod.py").write_text("def value():\n    return 42\n",
+                               encoding="utf-8")
+    final_plan = json.dumps({
+        "diagnosis": "wrong return value",
+        "plan": ["inspect mod.py", "change return to 7"],
+        "edits": [{"path": "mod.py", "find": "return 42",
+                   "replace": "return 7"}],
+    })
+    seen = _capture_urlopen(monkeypatch, [
+        _chat_reply('{"read": ["mod.py"]}', "read source"),
+        _chat_reply('{"grep": "return"}', "check usage"),
+        _chat_reply(final_plan, "plan is ready"),
+    ])
+    import agent_log as alog
+    log_path = tmp_path / "debug.json"
+    alog.configure(log_path)
+    try:
+        state = RepairDebugState.from_env()
+        out = run_repair_debug_round(
+            state, ta.chat_with_reads, ws=ws, port=8091, system="SYS",
+            prefix_actual="PREFIX", repair_msg="REPAIR MSG", hint="HINT",
+            extra_live="", diff_txt="", small_guidance="",
+            stage="Phase 1 debug plan", phase=1, slot=3)
+    finally:
+        alog.reset()
+    assert len(seen) == 3
+    assert out["reply"] is not None
+    assert out["repair_msg"] == "REPAIR MSG"
+    assert state.info["diagnosis"] == "wrong return value"
+    assert state.info["plan"] == ["inspect mod.py", "change return to 7"]
+    assert state.info["edits"] == 1 and state.info["executable"] is True
+    assert state.info["reasoning_chars"] == len("plan is ready")
+    assert "DEBUG PLAN" in state.hint_prefix()
+    for idx, req in enumerate(seen):
+        body = req["body"]
+        assert req["url"].endswith("/v1/chat/completions")
+        assert body["chat_template_kwargs"] == {"enable_thinking": True}
+        assert body["max_tokens"] == 5596
+        assert body["reasoning_budget_tokens"] == 4096
+        assert body["reasoning_budget_message"] == "stop and emit plan"
+        assert body["messages"][1]["content"].endswith(
+            "The harness executes these edits immediately; no prose or markdown.")
+    # Later tool rounds keep the accumulated context and tool outputs.
+    third = seen[2]["body"]["messages"]
+    assert len(third) == 6
+    assert "def value()" in third[3]["content"]
+    assert "42" in third[3]["content"]
+    assert "return 42" in third[5]["content"]
+    entries = alog.read_entries(log_path.with_suffix(".agent_log.jsonl"))
+    assert any("Tool request" in e["title"] for e in entries)
+    assert any("Tool result" in e["title"] for e in entries)
+    assert any("debug plan" in e["title"] and e["kind"] == "thought"
+               for e in entries)
+
+
+def test_executor_debug_plan_executes_and_carries_plan_to_next_attempt(
+        tmp_path, monkeypatch):
+    from test_harness_repairs import (_FakeRuntime, _PostScript, _run_ws,
+                                      _setup_run_env, _value_gate)
+    script = _PostScript(mode="fixed")
+    _setup_run_env(monkeypatch, tmp_path, script, prefetch="0",
+                   repair_attempts=3)
+    monkeypatch.setenv("HARNESS_PARALLEL_REPAIR", "0")
+    monkeypatch.setenv("HARNESS_MUTATION", "0")
+    monkeypatch.setenv("HARNESS_SKELETON", "0")
+    monkeypatch.setenv("HARNESS_REPAIR_REASONING", "0")
+    monkeypatch.setenv("HARNESS_REPAIR_DEBUG_PLAN", "1")
+    monkeypatch.setenv("HARNESS_REPAIR_DEBUG_N", "1500")
+    monkeypatch.setenv("HARNESS_REPAIR_DEBUG_REASONING_BUDGET", "3000")
+    monkeypatch.setenv("HARNESS_REPAIR_DEBUG_ROUNDS", "1")
+    ws, task = _run_ws(tmp_path)
+    ph = dict(task["phases"][0])
+    ph["_resume_skip_initial"] = True
+    ph["_resume_unknowns"] = []
+    ph["_resume_directives"] = ["set value to 3"]
+    task["_resume_phases"] = [ph]
+    task["_resume_invariants"] = ["x"]
+    calls = []
+
+    def fake_chat_with_reads(ws_arg, port, system, msg, n_predict, **kw):
+        calls.append({"stage": kw.get("stage"), "reasoning": kw.get("reasoning"),
+                      "msg": msg, "budget": kw.get("reasoning_budget_tokens")})
+        stage = str(kw.get("stage") or "")
+        if stage == "Phase 1 debug plan":
+            return {"content": json.dumps({
+                "diagnosis": "value is 0, needs 3",
+                "plan": ["set value to 2 first", "then raise to 3"],
+                "edits": [{"path": "whack26/value.py",
+                           "find": "VALUE = 0",
+                           "replace": "VALUE = 2"}],
+            }), "reasoning": "debug thoughts", "timings": {}}
+        if "agent tests" in stage:
+            return {"content": json.dumps({"edits": []}), "timings": {}}
+        vals = __import__("re").findall(r"VALUE = (\d+)", msg)
+        cur = int(vals[-1]) if vals else 2
+        return {"content": json.dumps({"edits": [{
+            "path": "whack26/value.py", "find": f"VALUE = {cur}",
+            "replace": "VALUE = 3"}]}), "reasoning": "", "timings": {}}
+
+    monkeypatch.setattr(ta, "chat_with_reads", fake_chat_with_reads)
+    rt = _FakeRuntime(npar=3, save_dir=tmp_path / "slots")
+    gate, _ = _value_gate()
+    try:
+        out = ta.run(ws, task, tmp_path / "run", max_phases=1,
+                     gate=gate, runtime=rt, protocol="resume")
+    finally:
+        ta._agent_log.reset()
+        ta._events.configure(None, None)
+    debug_calls = [c for c in calls if c["stage"] == "Phase 1 debug plan"]
+    repair_calls = [c for c in calls
+                    if str(c["stage"] or "").startswith("Phase 1 repair")]
+    assert len(debug_calls) == 1
+    assert debug_calls[0]["reasoning"] is True
+    assert debug_calls[0]["budget"] == 3000
+    # Attempt 1 executes the debug plan edits; attempt 2 is a normal repair
+    # turn without per-turn reasoning, and sees the debug plan context.
+    assert len(repair_calls) == 1
+    assert repair_calls[0]["stage"] == "Phase 1 repair attempt 2"
+    assert repair_calls[0]["reasoning"] is False
+    assert "DEBUG PLAN" in repair_calls[0]["msg"]
+    assert "value is 0, needs 3" in repair_calls[0]["msg"]
+    assert "then raise to 3" in repair_calls[0]["msg"]
+    rec = out["phases"][0]
+    assert rec["gate"]["exit"] == 0, rec
+    assert rec["repair_attempts"] == 2
+    assert rec["repair_debug_plan"]["diagnosis"] == "value is 0, needs 3"
+    assert rec["repair_debug_plan"]["edits"] == 1
+    assert rec["repair_debug_plan"]["executable"] is True
+

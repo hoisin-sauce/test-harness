@@ -16,6 +16,7 @@ from harness.phase.scope import phase_visible_test_paths
 from harness.prompting.failures import (failing_location_context,
                                         phase_has_truncated_files)
 from harness.prompting.reasoning import repair_reasoning_enabled
+from harness.phase.debug_plan import RepairDebugState, run_repair_debug_round
 
 _OWN_NAMES = {
     "execute_phase", "_sync_legacy_globals", "PhaseContext", "RunState",
@@ -1909,6 +1910,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
     needs_fix = ((g is not None and g.get("exit", 0) != 0)
                  or (oracle_verdict is not None and not oracle_verdict.get("ok", True))
                  or bool(agent_test_failure_hint))
+    debug_state = RepairDebugState.from_env()
 
     def _extract_missing_symbol(why: str) -> str:
         m = re.search(r"symbol\s+['\"]?([A-Za-z_][A-Za-z0-9_.]*)['\"]?", why)
@@ -2140,6 +2142,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                     "directive said to skip it in this phase; the visible tests "
                     "require it. Return real Python code, not `...` or a docstring "
                     "placeholder.\n\n" + hint)
+        hint = debug_state.hint_prefix() + hint
         # Detect a repair that applied an edit but left the same failure:
         # repeating the same prompt/body wastes attempts. Escalate to a
         # behavior-focused strategy and put the directives next to the hint.
@@ -2322,10 +2325,17 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
         rr = None
         chosen_candidate = "single"
         alt_used_job = None
+        _dbg = run_repair_debug_round(
+            debug_state, chat_with_reads, ws=ws, port=port, system=EXECUTOR_SYS,
+            prefix_actual=prefix_actual, repair_msg=repair_msg, hint=hint,
+            extra_live=extra_live, diff_txt=diff_txt, small_guidance=_small_guidance,
+            stage=f"Phase {ph.get('id')} debug plan", phase=ph.get("id"),
+            slot=slot_for_repair)
+        repair_msg, rr = _dbg["repair_msg"], _dbg["reply"]
         prompt_versions = workspace_file_versions(ws)
         try:
             # parallel best-candidate repair on every attempt when a spare slot exists
-            if (runtime is not None
+            if (rr is None and runtime is not None
                     and os.environ.get("HARNESS_PARALLEL_REPAIR", "1") != "0"):
                 alt_lease = None
                 alt_job = prefetch_jobs_attempt.get("alt")
@@ -3357,6 +3367,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                     "model_reverts": model_revert_records,
                     "auto_reverts": auto_revert_records,
                     "error_origins": error_origins,
+                    "repair_debug_plan": debug_state.info,
                     "prefetch": {k: pt.get(k) for k in (
                         "prefetch_mode", "prefetch_s", "prefetch_wait_s",
                         "prefetch_cancelled", "prefetch_fork_ok",

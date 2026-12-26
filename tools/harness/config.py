@@ -36,6 +36,10 @@ ENV_GROUP_EXECUTION = (
     "HARNESS_REPAIR_REASONING", "HARNESS_REPAIR_REASONING_EXTRA",
     "HARNESS_REPAIR_REASONING_BUDGET",
     "HARNESS_REPAIR_REASONING_BUDGET_MESSAGE",
+    "HARNESS_REPAIR_DEBUG_PLAN", "HARNESS_REPAIR_DEBUG_N",
+    "HARNESS_REPAIR_DEBUG_REASONING_BUDGET",
+    "HARNESS_REPAIR_DEBUG_REASONING_MESSAGE",
+    "HARNESS_REPAIR_DEBUG_ROUNDS",
     "HARNESS_DEADLINE_TS", "HARNESS_STOP_AT_JSON",
 )
 ENV_GROUP_PROMPT = (
@@ -150,6 +154,11 @@ class ExecutionConfig:
     repair_reasoning_extra: int = 1600
     repair_reasoning_budget: int | None = None
     repair_reasoning_budget_message: str = ""
+    repair_debug_plan: bool = False
+    repair_debug_n: int = 2500
+    repair_debug_reasoning_budget: int = 4096
+    repair_debug_reasoning_message: str = ""
+    repair_debug_rounds: int = 4
     deadline_ts: float | None = None
 
 
@@ -273,6 +282,17 @@ class HarnessConfig:
                 repair_reasoning_budget=repair_reasoning_budget,
                 repair_reasoning_budget_message=s(
                     "HARNESS_REPAIR_REASONING_BUDGET_MESSAGE", ""),
+                repair_debug_plan=get_bool(
+                    "HARNESS_REPAIR_DEBUG_PLAN", False, src),
+                repair_debug_n=get_int(
+                    "HARNESS_REPAIR_DEBUG_N", 2500, minimum=1, env=src),
+                repair_debug_reasoning_budget=get_int(
+                    "HARNESS_REPAIR_DEBUG_REASONING_BUDGET", 4096,
+                    minimum=0, env=src),
+                repair_debug_reasoning_message=s(
+                    "HARNESS_REPAIR_DEBUG_REASONING_MESSAGE", ""),
+                repair_debug_rounds=get_int(
+                    "HARNESS_REPAIR_DEBUG_ROUNDS", 4, minimum=0, env=src),
                 deadline_ts=deadline,
             ),
             prompt=PromptConfig(

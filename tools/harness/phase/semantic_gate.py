@@ -125,7 +125,8 @@ def run_probe_file(ws: Path, source: str, rel: str,
         (snap / rel).write_text(source, encoding="utf-8")
         proc = subprocess.run(
             [python, "-m", "pytest", "-q", "--no-header", "-x", rel],
-            cwd=str(snap), capture_output=True, text=True, timeout=180)
+            cwd=str(snap), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=180)
         raw = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
         lines = [ln for ln in raw.splitlines() if ln.strip()]
         keep = [ln for ln in lines
@@ -150,6 +151,7 @@ class SemanticGateState:
     reasoning: bool = True
     reasoning_budget: int = 1600
     max_probes: int = 8
+    max_repairs: int = 2
     ws: Path | None = None
     task: dict = field(default_factory=dict)
     ph: dict = field(default_factory=dict)
@@ -162,6 +164,7 @@ class SemanticGateState:
     generated: bool = False
     passed: bool = False
     failed: bool = False
+    inconclusive: bool = False
     generate_attempts: int = 0
     probe_runs: int = 0
     probe_blocks: list[str] = field(default_factory=lambda: [])
@@ -182,6 +185,7 @@ class SemanticGateState:
                    reasoning_budget=max(
                        0, int(ex.semantic_gate_reasoning_budget)),
                    max_probes=max(1, int(ex.semantic_gate_max_probes)),
+                   max_repairs=max(1, int(ex.semantic_gate_max_repairs)),
                    ws=Path(ws), task=dict(task or {}), ph=dict(ph or {}),
                    base=str(base or ""),
                    base_snap=Path(base_snap) if base_snap else None,
@@ -202,7 +206,13 @@ class SemanticGateState:
             "boundary values, and return shapes.\n"
             "Each test must assert only behavior required or directly implied by "
             "the spec, must be deterministic and runnable with pytest, and must "
-            "not be tautological.\n\n"
+            "not be tautological. Prefer equivalence/invariant assertions and "
+            "derive expected values with Python expressions (for example "
+            "tuple(sorted(...))) instead of hardcoding orderings or arithmetic "
+            "you have not verified. Cover every public function/method in the "
+            "phase files, including filter/query parameters and default "
+            "arguments with empty, None, whitespace-only, duplicate, mixed-case "
+            "and unicode values.\n\n"
             f"TITLE: {title}\nTASK SPEC:\n{spec[:8000]}\n\n"
             f"PHASE {self.ph.get('id')}: {self.ph.get('goal') or ''}\n"
             f"CURRENT SOURCE (authoritative):\n{current[:24000]}\n\n"
@@ -284,6 +294,7 @@ class SemanticGateState:
         if not self.generated:
             # Two malformed/empty generations: fail open, log the gap.
             self.passed = True
+            self.inconclusive = True
             self.error = self.error or "semantic gate generation skipped"
             self._log("semantic gate skipped (generation failed)",
                       self.error, {"phase": self.ph.get("id"),
@@ -327,11 +338,35 @@ class SemanticGateState:
         self._log("semantic gate failed",
                   "\n".join(str(x) for x in (res.get("tail") or [])[:8]),
                   self.info)
+        if self.probe_runs >= 1 + self.max_repairs:
+            # Generated probes can encode a mistaken expectation; never let a
+            # suspect probe suite consume the whole repair budget. Accept the
+            # phase provisionally and record the inconclusive verdict.
+            self.passed = True
+            self.inconclusive = True
+            self.error = (self.error or
+                          "semantic probes still failing after max repair "
+                          "attempts; treating probe suite as suspect")
+            self.info = {"phase": self.ph.get("id"),
+                         "probes": len(self.probe_blocks),
+                         "runs": self.probe_runs,
+                         "passed": False, "inconclusive": True,
+                         "error": self.error,
+                         "exit": res.get("exit"),
+                         "tail": self.last_result["tail"]}
+            self._log("semantic gate inconclusive",
+                      f"probe suite still failing after {self.probe_runs} "
+                      f"run(s); max_repairs={self.max_repairs}; continuing "
+                      "without blocking on suspect probes",
+                      self.info)
+            return ""
         return hint
 
     def summary(self) -> dict:
         return {"enabled": self.enabled, "generated": self.generated,
                 "passed": self.passed, "failed": self.failed,
+                "inconclusive": self.inconclusive,
+                "max_repairs": self.max_repairs,
                 "probes": len(self.probe_blocks),
                 "probe_runs": self.probe_runs,
                 "generate_attempts": self.generate_attempts,

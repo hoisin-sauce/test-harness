@@ -46,6 +46,7 @@ ENV_GROUP_EXECUTION = (
     "HARNESS_SEMANTIC_GATE_REASONING",
     "HARNESS_SEMANTIC_GATE_REASONING_BUDGET",
     "HARNESS_SEMANTIC_GATE_MAX_PROBES",
+    "HARNESS_SEMANTIC_GATE_MAX_REPAIRS",
     "HARNESS_DEADLINE_TS", "HARNESS_STOP_AT_JSON",
 )
 ENV_GROUP_PROMPT = (
@@ -173,6 +174,7 @@ class ExecutionConfig:
     semantic_gate_reasoning: bool = True
     semantic_gate_reasoning_budget: int = 1600
     semantic_gate_max_probes: int = 8
+    semantic_gate_max_repairs: int = 2
     deadline_ts: float | None = None
 
 
@@ -326,6 +328,9 @@ class HarnessConfig:
                     minimum=0, env=src),
                 semantic_gate_max_probes=get_int(
                     "HARNESS_SEMANTIC_GATE_MAX_PROBES", 8,
+                    minimum=1, env=src),
+                semantic_gate_max_repairs=get_int(
+                    "HARNESS_SEMANTIC_GATE_MAX_REPAIRS", 2,
                     minimum=1, env=src),
                 deadline_ts=deadline,
             ),

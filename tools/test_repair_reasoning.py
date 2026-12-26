@@ -697,7 +697,8 @@ def test_semantic_gate_config_defaults_and_parsing(monkeypatch):
     for key in ("HARNESS_SEMANTIC_GATE", "HARNESS_SEMANTIC_GATE_N",
                 "HARNESS_SEMANTIC_GATE_REASONING",
                 "HARNESS_SEMANTIC_GATE_REASONING_BUDGET",
-                "HARNESS_SEMANTIC_GATE_MAX_PROBES"):
+                "HARNESS_SEMANTIC_GATE_MAX_PROBES",
+                "HARNESS_SEMANTIC_GATE_MAX_REPAIRS"):
         monkeypatch.delenv(key, raising=False)
     ex = HarnessConfig.from_env().execution
     assert ex.semantic_gate is False
@@ -705,16 +706,19 @@ def test_semantic_gate_config_defaults_and_parsing(monkeypatch):
     assert ex.semantic_gate_reasoning is True
     assert ex.semantic_gate_reasoning_budget == 1600
     assert ex.semantic_gate_max_probes == 8
+    assert ex.semantic_gate_max_repairs == 2
     monkeypatch.setenv("HARNESS_SEMANTIC_GATE", "1")
     monkeypatch.setenv("HARNESS_SEMANTIC_GATE_N", "1800")
     monkeypatch.setenv("HARNESS_SEMANTIC_GATE_REASONING", "0")
     monkeypatch.setenv("HARNESS_SEMANTIC_GATE_REASONING_BUDGET", "2200")
     monkeypatch.setenv("HARNESS_SEMANTIC_GATE_MAX_PROBES", "5")
+    monkeypatch.setenv("HARNESS_SEMANTIC_GATE_MAX_REPAIRS", "4")
     ex2 = HarnessConfig.from_env().execution
     assert ex2.semantic_gate is True
     assert (ex2.semantic_gate_n, ex2.semantic_gate_reasoning,
             ex2.semantic_gate_reasoning_budget,
-            ex2.semantic_gate_max_probes) == (1800, False, 2200, 5)
+            ex2.semantic_gate_max_probes,
+            ex2.semantic_gate_max_repairs) == (1800, False, 2200, 5, 4)
 
 
 def test_semantic_probe_extraction_and_file_isolation(tmp_path, monkeypatch):
@@ -838,6 +842,45 @@ def test_executor_semantic_gate_blocks_visible_green_and_repairs(
     assert rec["semantic_gate"]["generated"] is True
     assert rec["semantic_gate"]["probes"] == 1
     assert rec["semantic_gate"]["probe_runs"] == 2
+
+
+def test_semantic_gate_marks_suspect_probes_inconclusive_after_max_repairs(
+        tmp_path, monkeypatch):
+    from harness.phase import semantic_gate as sg
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "mod.py").write_text("VALUE = 1\n", encoding="utf-8")
+    import agent_log as alog
+    log_path = tmp_path / "sem.json"
+    alog.configure(log_path)
+    try:
+        state = sg.SemanticGateState(
+            enabled=True, ws=ws,
+            task={"spec": ["VALUE should be 2"], "title": "t"},
+            ph={"id": 1, "goal": "set value", "files": ["mod.py"]},
+            max_probes=2, max_repairs=1,
+            chat_fn=lambda *a, **k: {
+                "content": json.dumps({"tests": [{
+                    "name": "test_never",
+                    "source": "def test_never():\n"
+                              "    from mod import VALUE\n"
+                              "    assert VALUE == 999\n"}]}),
+                "reasoning": "", "timings": {}})
+        monkeypatch.setattr(sg, "run_probe_file", lambda *a, **k: {
+            "exit": 1, "tail": ["E assert 1 == 999"], "last": "1 failed"})
+        first = state.check()
+        assert first and "SEMANTIC GATE FAILED" in first
+        assert state.passed is False and state.inconclusive is False
+        assert state.probe_runs == 1
+        second = state.check()
+        assert second == ""
+        assert state.passed is True and state.inconclusive is True
+        assert state.probe_runs == 2
+        summary = state.summary()
+        assert summary["inconclusive"] is True
+        assert summary["max_repairs"] == 1
+    finally:
+        alog.reset()
 
 
 

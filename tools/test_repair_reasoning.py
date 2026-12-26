@@ -730,10 +730,14 @@ def test_semantic_probe_extraction_and_file_isolation(tmp_path, monkeypatch):
         {"name": "test_no_fn", "source": "x = 1\n"},
         "def test_b():\n    assert True\n",
         {"name": "test_dup", "source": "def test_a():\n    assert True\n"},
+        {"name": "test_missing",
+         "source": "def test_missing():\n    assert NoteStore() is None\n"},
         {"name": "test_c", "source": "def test_c():\n    assert 2 * 2 == 4\n"},
     ]})
     blocks = sg._extract_probes(content, 5)
     assert len(blocks) == 3
+    assert sg._undefined_probe_names(
+        "def test_x():\n    assert NoteStore() is None\n") == ["NoteStore"]
     assert blocks[0].startswith("def test_a")
     assert "def test_b()" in blocks[1]
     assert "def test_c()" in blocks[2]

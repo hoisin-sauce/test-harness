@@ -12,6 +12,7 @@ or the repair budget is exhausted.
 from __future__ import annotations
 
 import ast
+import builtins
 import json
 import shutil
 import subprocess
@@ -59,6 +60,50 @@ def _current_source(ws: Path, task: dict, ph: dict) -> str:
     return "\n\n".join(parts)
 
 
+def _undefined_probe_names(source: str) -> list[str]:
+    """Best-effort static undefined-name check so generated probes are usable."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return ["<syntax>"]
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.ImportFrom)
+                and any(a.name == "*" for a in node.names)):
+            return []
+    allowed = set(dir(builtins)) | {"pytest", "__name__", "__file__",
+                                    "__doc__"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                allowed.add(alias.asname or alias.name.split(".")[0])
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name != "*":
+                    allowed.add(alias.asname or alias.name)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            allowed.add(node.name)
+            args = (list(node.args.posonlyargs) + list(node.args.args)
+                    + list(node.args.kwonlyargs))
+            if node.args.vararg is not None:
+                allowed.add(node.args.vararg.arg)
+            if node.args.kwarg is not None:
+                allowed.add(node.args.kwarg.arg)
+            for arg in args:
+                allowed.add(arg.arg)
+        elif isinstance(node, ast.ClassDef):
+            allowed.add(node.name)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            allowed.add(node.name)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            allowed.add(node.id)
+    missing = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            if node.id not in allowed:
+                missing.add(node.id)
+    return sorted(missing)
+
+
 def _strip_fences(text: str) -> str:
     s = str(text or "").strip()
     if s.startswith("```"):
@@ -99,6 +144,8 @@ def _extract_probes(content: str, max_probes: int) -> list[str]:
                  if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
                  and n.name.startswith("test_")]
         if not funcs or any(name in names for name in funcs):
+            continue
+        if _undefined_probe_names(source):
             continue
         names.update(funcs)
         out.append(source)
@@ -211,7 +258,9 @@ class SemanticGateState:
             "boundary values, and return shapes.\n"
             "Each test must assert only behavior required or directly implied by "
             "the spec, must be deterministic and runnable with pytest, and must "
-            "not be tautological. Do not guess undocumented edge semantics; when "
+            "not be tautological. Each test source must be fully self-contained "
+            "and include every import it uses. Do not guess undocumented edge "
+            "semantics; when "
             "uncertain prefer relational/invariant assertions (for example "
             "cross-API equivalence) and derive expected values with Python "
             "expressions (for example tuple(sorted(...))) instead of hardcoding "
@@ -251,7 +300,9 @@ class SemanticGateState:
             "required or directly implied by the spec. Remove hardcoded literal "
             "expectations when the value is ambiguous or better computed in the "
             "test. Keep only tests that would pass for every correct "
-            "implementation of the spec and catch plausible wrong behavior.\n\n"
+            "implementation of the spec and catch plausible wrong behavior. "
+            "Ensure each kept test is self-contained and includes every "
+            "import it uses.\n\n"
             f"TITLE: {title}\nTASK SPEC:\n{spec[:8000]}\n\n"
             f"PHASE {self.ph.get('id')}: {self.ph.get('goal') or ''}\n"
             f"CURRENT SOURCE (authoritative):\n{current[:20000]}\n\n"

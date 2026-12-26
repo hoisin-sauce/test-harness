@@ -12,6 +12,7 @@ or the repair budget is exhausted.
 from __future__ import annotations
 
 import ast
+import json
 import shutil
 import subprocess
 import tempfile
@@ -32,6 +33,9 @@ DEFAULT_SEMANTIC_BUDGET_MESSAGE = (
 DEFAULT_SEMANTIC_JSON_INSTRUCTION = (
     "Return ONE JSON object with a non-empty \"tests\" list of runnable pytest "
     "functions now; no prose or markdown.")
+DEFAULT_SEMANTIC_VERIFY_INSTRUCTION = (
+    "Return ONE JSON object with the filtered \"tests\" list now; no prose or "
+    "markdown.")
 
 
 def _current_source(ws: Path, task: dict, ph: dict) -> str:
@@ -168,6 +172,7 @@ class SemanticGateState:
     generate_attempts: int = 0
     probe_runs: int = 0
     probe_blocks: list[str] = field(default_factory=lambda: [])
+    raw_probe_count: int = 0
     probe_source: str = ""
     error: str | None = None
     last_result: dict = field(default_factory=dict)
@@ -206,13 +211,15 @@ class SemanticGateState:
             "boundary values, and return shapes.\n"
             "Each test must assert only behavior required or directly implied by "
             "the spec, must be deterministic and runnable with pytest, and must "
-            "not be tautological. Prefer equivalence/invariant assertions and "
-            "derive expected values with Python expressions (for example "
-            "tuple(sorted(...))) instead of hardcoding orderings or arithmetic "
-            "you have not verified. Cover every public function/method in the "
-            "phase files, including filter/query parameters and default "
-            "arguments with empty, None, whitespace-only, duplicate, mixed-case "
-            "and unicode values.\n\n"
+            "not be tautological. Do not guess undocumented edge semantics; when "
+            "uncertain prefer relational/invariant assertions (for example "
+            "cross-API equivalence) and derive expected values with Python "
+            "expressions (for example tuple(sorted(...))) instead of hardcoding "
+            "orderings or arithmetic you have not verified. Cover every public "
+            "function/method in the phase files, including filter/query "
+            "parameters and default arguments with empty, None, whitespace-only, "
+            "duplicate, mixed-case and unicode values only where required or "
+            "directly implied by the spec.\n\n"
             f"TITLE: {title}\nTASK SPEC:\n{spec[:8000]}\n\n"
             f"PHASE {self.ph.get('id')}: {self.ph.get('goal') or ''}\n"
             f"CURRENT SOURCE (authoritative):\n{current[:24000]}\n\n"
@@ -230,6 +237,60 @@ class SemanticGateState:
             k: v for k, v in data.items()
             if k != "phase" and isinstance(
                 v, (str, int, float, bool, type(None)))})
+
+    def _verify_prompt(self, blocks: list[str]) -> str:
+        spec = "\n".join(str(x) for x in (self.task.get("spec") or []))
+        title = str(self.task.get("title") or "")
+        current = _current_source(self.ws, self.task, self.ph)
+        payload = json.dumps({"tests": blocks}, ensure_ascii=False)
+        return (
+            "You are reviewing candidate semantic tests for a coding harness. "
+            "Audit every test strictly against the task specification and "
+            "Python semantics; remove tests that are wrong, contradictory, "
+            "tautological, implementation-specific, or assert behavior not "
+            "required or directly implied by the spec. Remove hardcoded literal "
+            "expectations when the value is ambiguous or better computed in the "
+            "test. Keep only tests that would pass for every correct "
+            "implementation of the spec and catch plausible wrong behavior.\n\n"
+            f"TITLE: {title}\nTASK SPEC:\n{spec[:8000]}\n\n"
+            f"PHASE {self.ph.get('id')}: {self.ph.get('goal') or ''}\n"
+            f"CURRENT SOURCE (authoritative):\n{current[:20000]}\n\n"
+            f"CONTEXT SNAPSHOT:\n{self.base[:20000]}\n\n"
+            f"CANDIDATE TESTS:\n{payload[:30000]}\n\n"
+            "Return JSON {\"tests\":[{\"name\":\"test_...\","
+            "\"source\":\"def test_...():\\n    ...\"}]} containing only the "
+            "validated tests (possibly an empty list if none are valid)."
+        )
+
+    def _verify_probes(self, blocks: list[str]) -> tuple[list[str], dict]:
+        pid = self.ph.get("id")
+        t0 = time.time()
+        prompt = self._verify_prompt(blocks)
+        reply = _safe_model_reply(
+            self.chat_fn, self.ws, self.port, self.system, prompt,
+            self.n_predict, rounds=0,
+            stage=f"Phase {pid} semantic verification", phase=pid,
+            slot=self.slot,
+            final_instruction=DEFAULT_SEMANTIC_VERIFY_INSTRUCTION,
+            reasoning=self.reasoning,
+            reasoning_budget_tokens=(self.reasoning_budget
+                                     if self.reasoning else None),
+            reasoning_budget_message=(DEFAULT_SEMANTIC_BUDGET_MESSAGE
+                                      if self.reasoning else None))
+        err = reply.get("error")
+        verified = ([] if err else
+                    _extract_probes(reply.get("content") or "",
+                                    self.max_probes))
+        info = {
+            "phase": pid, "candidates": len(blocks),
+            "verified": len(verified),
+            "error": str(err)[:200] if err else None,
+            "reasoning_chars": len(reply.get("reasoning") or ""),
+            "timings": reply.get("timings") if isinstance(
+                reply.get("timings"), dict) else {},
+            "wall_s": round(time.time() - t0, 2),
+        }
+        return verified, info
 
     def _generate(self) -> None:
         self.generate_attempts += 1
@@ -258,14 +319,37 @@ class SemanticGateState:
             "wall_s": round(time.time() - t0, 2),
         }
         if blocks:
+            self.raw_probe_count = len(blocks)
+            verified, verify_info = self._verify_probes(blocks)
+            info["raw_probes"] = len(blocks)
+            info["verification"] = verify_info
+            if verified:
+                blocks = verified
+            else:
+                # Verification rejected every candidate (or errored): never
+                # gate on unverified generated expectations.
+                self.generated = True
+                self.passed = True
+                self.inconclusive = True
+                self.error = ("semantic verification rejected all probes"
+                              if not verify_info.get("error")
+                              else str(verify_info.get("error"))[:200])
+                info["probes"] = 0
+                info["error"] = self.error
+                self.info = info
+                self._log("semantic tests rejected by verifier",
+                          f"candidate probes={len(blocks)}; {self.error}",
+                          info)
+                return
             self.probe_blocks = blocks
             self.probe_source = _probe_file_source(blocks)
             self.generated = True
             self.error = None
+            info["probes"] = len(blocks)
             self.info = info
             self._log("semantic tests generated",
-                      f"generated {len(blocks)} independent semantic probes",
-                      info)
+                      f"generated {len(blocks)} verified independent "
+                      "semantic probes", info)
             return
         self.error = str(err or "no valid test probes parsed")[:200]
         info["error"] = self.error
@@ -367,6 +451,7 @@ class SemanticGateState:
                 "passed": self.passed, "failed": self.failed,
                 "inconclusive": self.inconclusive,
                 "max_repairs": self.max_repairs,
+                "raw_probes": self.raw_probe_count,
                 "probes": len(self.probe_blocks),
                 "probe_runs": self.probe_runs,
                 "generate_attempts": self.generate_attempts,

@@ -788,7 +788,8 @@ def test_executor_semantic_gate_blocks_visible_green_and_repairs(
     def fake_chat_with_reads(ws_arg, port, system, msg, n_predict, **kw):
         stage = str(kw.get("stage") or "")
         calls.append({"stage": stage, "msg": msg, "kw": kw})
-        if stage == "Phase 1 semantic tests":
+        if stage in ("Phase 1 semantic tests",
+                     "Phase 1 semantic verification"):
             return {"content": json.dumps({"tests": [{
                 "name": "test_value_four",
                 "source": "def test_value_four():\n"
@@ -879,6 +880,95 @@ def test_semantic_gate_marks_suspect_probes_inconclusive_after_max_repairs(
         summary = state.summary()
         assert summary["inconclusive"] is True
         assert summary["max_repairs"] == 1
+    finally:
+        alog.reset()
+
+
+def test_semantic_gate_verifier_filters_invalid_probes(tmp_path, monkeypatch):
+    from harness.phase import semantic_gate as sg
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "mod.py").write_text("VALUE = 1\n", encoding="utf-8")
+    import agent_log as alog
+    log_path = tmp_path / "semverify.json"
+    alog.configure(log_path)
+    calls = []
+
+    def fake_chat(ws_arg, port, system, msg, n_predict, **kw):
+        stage = str(kw.get("stage") or "")
+        calls.append(stage)
+        if stage == "Phase 1 semantic tests":
+            return {"content": json.dumps({"tests": [
+                {"name": "test_good",
+                 "source": "def test_good():\n    from mod import VALUE\n"
+                           "    assert VALUE == 1\n"},
+                {"name": "test_bad",
+                 "source": "def test_bad():\n    from mod import VALUE\n"
+                           "    assert VALUE == 999\n"},
+            ]}), "reasoning": "", "timings": {}}
+        if stage == "Phase 1 semantic verification":
+            return {"content": json.dumps({"tests": [
+                {"name": "test_good",
+                 "source": "def test_good():\n    from mod import VALUE\n"
+                           "    assert VALUE == 1\n"},
+            ]}), "reasoning": "reviewed", "timings": {}}
+        return {"content": json.dumps({"tests": []}), "timings": {}}
+
+    try:
+        state = sg.SemanticGateState(
+            enabled=True, ws=ws, task={"spec": ["VALUE is 1"]},
+            ph={"id": 1, "goal": "check value", "files": ["mod.py"]},
+            max_probes=4, max_repairs=2, chat_fn=fake_chat)
+        monkeypatch.setattr(sg, "run_probe_file", lambda *a, **k: {
+            "exit": 0, "tail": ["1 passed"], "last": "1 passed"})
+        assert state.check() == ""
+        assert calls == ["Phase 1 semantic tests",
+                         "Phase 1 semantic verification"]
+        assert state.raw_probe_count == 2
+        assert len(state.probe_blocks) == 1
+        assert "test_good" in state.probe_source
+        assert "test_bad" not in state.probe_source
+        assert state.passed is True
+        summary = state.summary()
+        assert summary["raw_probes"] == 2
+        assert summary["probes"] == 1
+    finally:
+        alog.reset()
+
+
+def test_semantic_gate_verifier_rejection_fails_open_inconclusive(
+        tmp_path):
+    from harness.phase import semantic_gate as sg
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "mod.py").write_text("VALUE = 1\n", encoding="utf-8")
+    import agent_log as alog
+    alog.configure(tmp_path / "semreject.json")
+    calls = []
+
+    def fake_chat(ws_arg, port, system, msg, n_predict, **kw):
+        stage = str(kw.get("stage") or "")
+        calls.append(stage)
+        if stage == "Phase 1 semantic tests":
+            return {"content": json.dumps({"tests": [{
+                "name": "test_bad",
+                "source": "def test_bad():\n    assert False\n"}]}),
+                "timings": {}}
+        if stage == "Phase 1 semantic verification":
+            return {"content": json.dumps({"tests": []}), "timings": {}}
+        return {"content": json.dumps({"tests": []}), "timings": {}}
+
+    try:
+        state = sg.SemanticGateState(
+            enabled=True, ws=ws, task={"spec": ["x"]},
+            ph={"id": 1, "goal": "g", "files": ["mod.py"]},
+            chat_fn=fake_chat)
+        assert state.check() == ""
+        assert calls == ["Phase 1 semantic tests",
+                         "Phase 1 semantic verification"]
+        assert state.passed is True and state.inconclusive is True
+        assert state.probe_blocks == []
+        assert "rejected all probes" in state.error
     finally:
         alog.reset()
 

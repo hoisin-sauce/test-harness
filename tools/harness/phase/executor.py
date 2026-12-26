@@ -15,6 +15,7 @@ from harness.phase.rejection import RejectionState
 from harness.phase.scope import phase_visible_test_paths
 from harness.prompting.failures import (failing_location_context,
                                         phase_has_truncated_files)
+from harness.prompting.reasoning import repair_reasoning_enabled
 
 _OWN_NAMES = {
     "execute_phase", "_sync_legacy_globals", "PhaseContext", "RunState",
@@ -248,6 +249,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
             pass
     phase_design_tests = ([test_by[str(t)] for t in (ph.get("tests") or [])
                            if str(t) in test_by] if design else None) or None
+    skip_initial = bool(protocol == "resume" and ph.get("_resume_skip_initial"))
     survey_slot = exec_slot
     handoff_job: PrefetchJob | None = None
     if (prefetched and prefetched.get("phase_id") == ph.get("id")
@@ -263,14 +265,19 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
             _discard_prefetch_job(cand_job, wait_grace=0.0)
     elif prefetched:
         _discard_prefetch_job(prefetched.get("job"), wait_grace=0.0)
-    if stage_gate is not None:
+    if stage_gate is not None and not skip_initial:
         stage_gate.wait("survey")
     t_survey = time.time()
-    r1 = _safe_model_reply(
-        chat, port,
-        [{"role": "system", "content": EXECUTOR_SYS},
-         {"role": "user", "content": base + "\nSURVEY: what do you need to know? JSON:"}],
-        n_survey, draft_n=draft_json, slot=survey_slot)
+    if skip_initial:
+        r1 = {"content": json.dumps(
+                  {"unknowns": list(ph.get("_resume_unknowns") or [])}),
+              "timings": {}}
+    else:
+        r1 = _safe_model_reply(
+            chat, port,
+            [{"role": "system", "content": EXECUTOR_SYS},
+             {"role": "user", "content": base + "\nSURVEY: what do you need to know? JSON:"}],
+            n_survey, draft_n=draft_json, slot=survey_slot)
     if handoff_job is not None:
         handoff_job.used = True
         handoff_job.erase_and_release()
@@ -314,17 +321,22 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
             text=f"inlined {len(unknowns_ctx)} chars from survey unknowns",
             phase=ph.get("id"), data={"unknowns": unknowns})
 
-    if stage_gate is not None:
+    if stage_gate is not None and not skip_initial:
         stage_gate.wait("plan")
     t_planner = time.time()
-    r2 = _safe_model_reply(
-        planner_call,
-        [{"role": "system", "content": PLAN_SYS},
-         {"role": "user", "content": f"TASK:\n{spec}\n\n{planned}PHASE {ph.get('id')}: {ph.get('goal')}\n\n"
-          "EXECUTOR QUESTIONS:\n" + ("\n".join(f"- {u}" for u in unknowns) or "- none")}],
-        n_plan, draft_n=draft_json, fallback_slot=exec_slot,
-        stage=f"Phase {ph.get('id')} planner directives",
-        role="planner", phase=ph.get("id"))
+    if skip_initial:
+        r2 = {"content": json.dumps(
+                  {"directives": list(ph.get("_resume_directives") or [])}),
+              "timings": {}}
+    else:
+        r2 = _safe_model_reply(
+            planner_call,
+            [{"role": "system", "content": PLAN_SYS},
+             {"role": "user", "content": f"TASK:\n{spec}\n\n{planned}PHASE {ph.get('id')}: {ph.get('goal')}\n\n"
+              "EXECUTOR QUESTIONS:\n" + ("\n".join(f"- {u}" for u in unknowns) or "- none")}],
+            n_plan, draft_n=draft_json, fallback_slot=exec_slot,
+            stage=f"Phase {ph.get('id')} planner directives",
+            role="planner", phase=ph.get("id"))
     pt["planner_s"] = round(_add_t("totals", "planner", time.time() - t_planner), 3)
     t2 = r2.get("timings", {})
     pl = _json_dict(r2.get("content") or "")
@@ -496,518 +508,520 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
             text=reason, phase=ph.get("id"), data=res)
         return res
 
-    if stage_gate is not None:
-        stage_gate.wait("act")
-    t_act = time.time()
-    r3 = _safe_model_reply(
-        chat_with_reads, ws, port, EXECUTOR_SYS, act_msg, phase_act_n,
-        stage=f"Phase {ph.get('id')} edits", phase=ph.get("id"),
-        slot=exec_slot, grammar=_path_grammar_now())
-    pt["act_s"] = round(_add_t("totals", "act", time.time() - t_act), 3)
-    t3 = r3.get("timings", {})
-    raw3 = r3.get("content") or ""
-    patch = _json_dict(raw3)
-    rev3 = _handle_model_revert(r3, "act", slot=exec_slot)
-    if rev3 and rev3.get("ok"):
-        edits3 = []
-    else:
-        edits3 = _edits_from_reply(raw3)
-    if _looks_truncated_json(raw3) and edits3:
-        _agent_log.log_action(
-            "validator",
-            f"Phase {ph.get('id')} executor reply JSON truncated; "
-            "recovered complete edits",
-            text=f"recovered {len(edits3)} complete edit(s) from a truncated reply",
-            phase=ph.get("id"))
-    reverted_initial = bool(rev3 and rev3.get("ok"))
-    if not edits3 and not reverted_initial:
-        if _reply_unknowns_only(r3):
+    applied, rejected, patch, doc_warns = [], [], {}, []
+    if not skip_initial:
+        if stage_gate is not None:
+            stage_gate.wait("act")
+        t_act = time.time()
+        r3 = _safe_model_reply(
+            chat_with_reads, ws, port, EXECUTOR_SYS, act_msg, phase_act_n,
+            stage=f"Phase {ph.get('id')} edits", phase=ph.get("id"),
+            slot=exec_slot, grammar=_path_grammar_now())
+        pt["act_s"] = round(_add_t("totals", "act", time.time() - t_act), 3)
+        t3 = r3.get("timings", {})
+        raw3 = r3.get("content") or ""
+        patch = _json_dict(raw3)
+        rev3 = _handle_model_revert(r3, "act", slot=exec_slot)
+        if rev3 and rev3.get("ok"):
+            edits3 = []
+        else:
+            edits3 = _edits_from_reply(raw3)
+        if _looks_truncated_json(raw3) and edits3:
             _agent_log.log_action(
                 "validator",
-                f"Phase {ph.get('id')} unknowns rejected on edit turn; asking again",
-                text=(r3.get("content") or "")[:300], phase=ph.get("id"))
-        _agent_log.log_action("validator", "No edits in executor reply; asking again",
-                              phase=ph.get("id"))
-        t_retry = time.time()
-        _trunc3 = _looks_truncated_json(raw3)
-        _trunc_txt = (
-            " Your previous reply JSON was truncated or incomplete; emit a "
-            "smaller batch (at most 2 edits) with shorter bodies and close the JSON."
-            if _trunc3 else "")
-        r3b = _safe_model_reply(
-            chat_with_reads, ws, port, EXECUTOR_SYS,
-            base + f"\nDIRECTIVES:\n{dirs_txt}\n\n{contract}" +
-            (("\n\n" + phase_api_hints) if phase_api_hints else "") +
-            (("\n\n" + phase_live) if phase_live else "") +
-            "\n\nYou emitted no edits. Emit at least one minimal edit now. "
-            "Do not return unknowns; you already completed SURVEY; reply with "
-            "edits or a read/grep/docs/find_symbol/read_range tool request."
-            + _trunc_txt + " JSON:",
-            phase_act_n, stage=f"Phase {ph.get('id')} edits retry (no edits emitted)",
-            phase=ph.get("id"), slot=exec_slot,
-            grammar=_path_grammar_now())
-        pt["act_retry_s"] = round(pt.get("act_retry_s", 0.0)
-                                  + _add_t("totals", "act_retry", time.time() - t_retry), 3)
-        _agent_log.log_model(
-            "executor", f"Phase {ph.get('id')} edits — retry (no edits emitted)",
-            r3b.get("content") or "", reasoning=r3b.get("reasoning") or "",
-            prompt_chars=len(EXECUTOR_SYS) + len(base), timings=r3b.get("timings") or {},
-            phase=ph.get("id"))
-        raw3b = r3b.get("content") or ""
-        rev3b = _handle_model_revert(r3b, "act_retry_no_edits", slot=exec_slot)
-        if rev3b and rev3b.get("ok"):
-            edits3 = []
-            reverted_initial = True
-        else:
-            patch = _json_dict(raw3b) or patch
-            edits3 = _edits_from_reply(raw3b)
-    t_apply = time.time()
-    for relb in phase_paths:
-        pb = _wg.resolve_workspace_path(ws, relb, allow_tests=True,
-                                        must_exist=True)
-        if pb is not None:
-            try:
-                before_edit_src[relb] = pb.read_text(encoding="utf-8",
-                                                     errors="replace")
-            except OSError:
-                pass
-    _capture_before_sources(edits3 or [])
-    phase_max_edits = max(16, min(64, 4 * max(1, len(phase_paths))))
-    if edits3:
-        _prepare_edit_batch(f"phase{ph.get('id')}-act")
-    applied, rejected = apply_edits(ws, edits3 or [],
-                                    stop_on_reject=False,
-                                    max_edits=phase_max_edits,
-                                    allow_create_paths=_allow_create_paths)
-    _note_applied(applied)
-    _note_rejections(rejected)
-    pt["apply_s"] = round(_add_t("totals", "apply", time.time() - t_apply), 3)
-    doc_warns = list(_doc_warnings())
-    _agent_log.log_action(
-        "executor", f"Phase {ph.get('id')} edit batch",
-        text=f"Applied: {applied}\nRejected: {rejected}",
-        phase=ph.get("id"),
-        data={"applied": applied, "rejected": rejected,
-              "documentation_warnings": doc_warns,
-              "notes": patch.get("notes", "")})
-    if doc_warns:
-        _agent_log.log_action("validator", "Documentation notes",
-                              text="\n".join(doc_warns), phase=ph.get("id"))
-    if rejected:
-        rej = "; ".join(format_rejection(r) for r in rejected[:4])
-        _agent_log.log_action("validator", "Edits rejected; asking executor to correct",
-                              text=rej, phase=ph.get("id"))
-        t_retry = time.time()
-        live_retry = live_files_for_phase(ws, ph, task, hint=rej,
-                                          rejected=rejected)
-        rej_paths = {str(r.get("path") or "").replace("\\", "/")
-                     for r in rejected if isinstance(r, dict)}
-        rej_edits = [e for e in edits3
-                     if isinstance(e, dict) and
-                     str(e.get("path") or "").replace("\\", "/") in rej_paths]
-        try:
-            rej_edits_txt = json.dumps(rej_edits, ensure_ascii=False)[:1800]
-        except Exception:
-            rej_edits_txt = "[]"
-        _bad_rej = [
-            r for r in (rejected or []) if isinstance(r, dict)
-            and classify_rejection(str(r.get("why", ""))) == "bad_path"]
-        _declared_txt = ""
-        if _bad_rej:
-            _declared_txt = (
-                "\nDECLARED TARGET FILES (valid edit paths; create missing "
-                "files with whole_file/content or find:\"\" + replace):\n"
-                + "\n".join(f"- {p}" for p in _declared_paths[:40]) + "\n")
-        retry_msg = (
-            base + f"\nDIRECTIVES:\n{dirs_txt}\n\n{contract}\n\n"
-            + (phase_api_hints + "\n\n" if phase_api_hints else "")
-            + (header_live + "\n\n" if header_live else "")
-            + f"YOUR PREVIOUS EDITS WERE REJECTED: {rej}\n"
-            + f"REJECTED EDIT(S) TO RE-ISSUE WITH A CORRECTED ANCHOR: {rej_edits_txt}\n"
-            + _declared_txt +
-            "Use the live CURRENT source below. Re-issue only the same intended change "
-            "with a corrected anchor; do not replace unrelated methods or symbols. Prefer "
-            "a symbol or line-range edit; otherwise copy the exact find text from CURRENT. "
-            "Return only the corrected edit(s), at most 6. JSON:"
-            + (("\n\n" + live_retry) if live_retry else "")
-        )
-        r4 = _safe_model_reply(
-            chat_with_reads, ws, port, EXECUTOR_SYS, retry_msg,
-            max(1500, phase_act_n // 2),
-            grammar=_path_grammar_now(),
-            stage=f"Phase {ph.get('id')} edits — retry after rejected edits",
-            phase=ph.get("id"), slot=exec_slot)
-        pt["act_retry_s"] = round(pt.get("act_retry_s", 0.0)
-                                  + _add_t("totals", "act_retry", time.time() - t_retry), 3)
-        _agent_log.log_model(
-            "executor", f"Phase {ph.get('id')} edits — retry after rejected edits",
-            r4.get("content") or "", reasoning=r4.get("reasoning") or "",
-            prompt_chars=len(EXECUTOR_SYS) + len(retry_msg),
-            timings=r4.get("timings") or {},
-            phase=ph.get("id"), extra={"rejected_previous": rejected})
-        rev4 = _handle_model_revert(r4, "act_retry_rejected", slot=exec_slot)
-        if rev4 and rev4.get("ok"):
-            p4_edits = []
-        else:
-            p4_edits = _edits_from_reply(r4.get("content") or "")
-        t_apply = time.time()
-        _capture_before_sources(p4_edits)
-        if p4_edits:
-            _prepare_edit_batch(f"phase{ph.get('id')}-act-retry")
-        a2, r2 = apply_edits(ws, p4_edits,
-                             stop_on_reject=False,
-                             max_edits=max(16, min(32, 2 * max(1, len(phase_paths)))),
-                             allow_create_paths=_allow_create_paths)
-        _note_applied(a2)
-        _note_rejections(r2)
-        pt["apply_s"] = round(pt.get("apply_s", 0.0)
-                              + _add_t("totals", "apply", time.time() - t_apply), 3)
-        applied = applied + a2
-        rejected = rejected + list(r2 or [])
-        _agent_log.log_action(
-            "executor", f"Phase {ph.get('id')} edit batch — corrected retry",
-            text=f"Applied: {a2}\nRejected: {r2}",
-            phase=ph.get("id"), data={"applied": a2, "rejected": r2})
-
-        local_calls.append({"stage": f"phase{ph.get('id')}-retry", "role": "executor",
-                             "prompt_n": (r4.get("timings") or {}).get("prompt_n"),
-                             "predicted_n": (r4.get("timings") or {}).get("predicted_n"),
-                             "applied": a2, "rejected": r2})
-    # Run deterministic static fixers before coverage rounds so a
-    # declared file that was already edited but only needed an import
-    # fix (or was fixed by the fixer itself) counts as covered.
-    _declared_paths = [x for i, x in enumerate(_declared_paths)
-                       if x and x not in _declared_paths[:i]]
-    if _declared_paths and not initial_batches:
-        _prepare_edit_batch(f"phase{ph.get('id')}-static-fix-pre")
-    _dec_fix = fix_decorator_imports_static(ws, _declared_paths)
-    if _dec_fix:
-        _agent_log.log_action(
-            "executor", f"Phase {ph.get('id')} static decorator import fix",
-            text=json.dumps(_dec_fix, default=str), phase=ph.get("id"))
-        _fix_paths = [f.get("path") for f in _dec_fix]
-        applied = list(applied) + _fix_paths
-        _note_applied(_fix_paths)
-    _wrong_imp_fix = fix_wrong_sibling_package_imports(ws, _declared_paths)
-    if _wrong_imp_fix:
-        _agent_log.log_action(
-            "executor", f"Phase {ph.get('id')} static sibling import fix",
-            text=json.dumps(_wrong_imp_fix, default=str), phase=ph.get("id"))
-        _fix_paths = [f.get("path") for f in _wrong_imp_fix]
-        applied = list(applied) + _fix_paths
-        _note_applied(_fix_paths)
-    # Many-file phase coverage: if the executor only touched a small
-    # subset of the declared phase files, ask once more for the rest
-    # using their exact import/class headers as anchors.
-    if (os.environ.get("HARNESS_ACT_CONTINUE", "1").strip().lower()
-            not in ("0", "false", "no")):
-        declared = []
-        for raw in ph.get("files") or []:
-            rel = _wg.normalize_rel_path(raw or "")
-            if rel and rel not in declared:
-                declared.append(rel)
-        touched = {_wg.normalize_rel_path(x or "")
-                   for x in (list(applied) or []) if str(x or "").strip()}
-        remaining = [
-            rel for rel in declared
-            if (rel not in touched
-                or _wg.resolve_workspace_path(ws, rel, allow_tests=True,
-                                              must_exist=True) is None)]
-        missing_decl = [
-            rel for rel in remaining
-            if _wg.resolve_workspace_path(ws, rel, allow_tests=True,
-                                          must_exist=True) is None]
-        if ((len(remaining) >= 2 and len(remaining) >= max(2, len(declared) // 2))
-                or missing_decl):
-            cont_headers = phase_import_sections(ws, {"files": remaining}, task)
-            cont_msg = (
-                base + f"\nDIRECTIVES:\n{dirs_txt}\n\n{contract}\n\n"
-                + (phase_api_hints + "\n\n" if phase_api_hints else "")
-                + f"INCOMPLETE PHASE: you have not edited these declared target files yet: "
-                f"{', '.join(remaining)}\n"
-                + ("These files do not exist yet: create each with a whole-file "
-                   'edit ({"path": ..., "find": "", "replace": "<full file>"} '
-                   'or {"path": ..., "content": "<full file>"}).\n'
-                   if missing_decl else "")
-                + "Apply the same directives to these remaining files now. Emit ONE edit "
-                "per change (no duplicate/alternate forms), preserving existing APIs. "
-                "Return ONE JSON object with edits for the remaining files. Do not return "
-                "unknowns; you already completed SURVEY; reply with edits or a "
-                "read/grep/docs/find_symbol/read_range tool request if source is missing."
-                + (("\n\n" + cont_headers) if cont_headers else "")
-                + "\n\nJSON:")
-            t_cont = time.time()
-            r_cont = _safe_model_reply(
-                chat_with_reads, ws, port, EXECUTOR_SYS, cont_msg,
-                min(10000, phase_act_n),
-                grammar=_path_grammar_now(),
-                stage=f"Phase {ph.get('id')} edits — remaining files",
-                phase=ph.get("id"), slot=exec_slot)
-            pt["act_continue_s"] = round(
-                float(pt.get("act_continue_s", 0.0))
-                + _add_t("totals", "act_continue", time.time() - t_cont), 3)
-            _agent_log.log_model(
-                "executor", f"Phase {ph.get('id')} edits — remaining files",
-                r_cont.get("content") or "", reasoning=r_cont.get("reasoning") or "",
-                prompt_chars=len(EXECUTOR_SYS) + len(cont_msg),
-                timings=r_cont.get("timings") or {}, phase=ph.get("id"))
-            rev_cont = _handle_model_revert(
-                r_cont, "act_continue", slot=exec_slot)
-            if rev_cont and rev_cont.get("ok"):
-                p_cont_edits = []
-            else:
-                p_cont_edits = _edits_from_reply(r_cont.get("content") or "")
-            if not p_cont_edits and _reply_unknowns_only(r_cont):
+                f"Phase {ph.get('id')} executor reply JSON truncated; "
+                "recovered complete edits",
+                text=f"recovered {len(edits3)} complete edit(s) from a truncated reply",
+                phase=ph.get("id"))
+        reverted_initial = bool(rev3 and rev3.get("ok"))
+        if not edits3 and not reverted_initial:
+            if _reply_unknowns_only(r3):
                 _agent_log.log_action(
                     "validator",
-                    f"Phase {ph.get('id')} unknowns rejected on continue turn; asking again",
-                    text=(r_cont.get("content") or "")[:300], phase=ph.get("id"))
-                t_cont2 = time.time()
-                r_cont2 = _safe_model_reply(
-                    chat_with_reads, ws, port, EXECUTOR_SYS,
-                    cont_msg.replace(
-                        "\n\nJSON:",
-                        "\n\nYou returned unknowns again. Do not return unknowns; "
-                        "emit edits now, or reply with a read/grep/docs/find_symbol/"
-                        "read_range tool request if source is missing. JSON:"),
-                    min(10000, phase_act_n),
-                    grammar=_path_grammar_now(),
-                    stage=f"Phase {ph.get('id')} edits — remaining files (unknowns rejected)",
-                    phase=ph.get("id"), slot=exec_slot)
-                pt["act_continue_s"] = round(
-                    float(pt.get("act_continue_s", 0.0))
-                    + _add_t("totals", "act_continue", time.time() - t_cont2), 3)
-                _agent_log.log_model(
-                    "executor",
-                    f"Phase {ph.get('id')} edits — remaining files (unknowns rejected)",
-                    r_cont2.get("content") or "",
-                    reasoning=r_cont2.get("reasoning") or "",
-                    prompt_chars=len(EXECUTOR_SYS) + len(cont_msg),
-                    timings=r_cont2.get("timings") or {}, phase=ph.get("id"))
-                r_cont = r_cont2
-                rev_cont2 = _handle_model_revert(
-                    r_cont2, "act_continue_retry", slot=exec_slot)
-                if rev_cont2 and rev_cont2.get("ok"):
-                    p_cont_edits = []
-                else:
-                    p_cont_edits = _edits_from_reply(r_cont.get("content") or "")
-                local_calls.append({
-                    "stage": f"phase{ph.get('id')}-continue-retry",
-                    "role": "executor",
-                    "prompt_n": (r_cont.get("timings") or {}).get("prompt_n"),
-                    "predicted_n": (r_cont.get("timings") or {}).get("predicted_n")})
+                    f"Phase {ph.get('id')} unknowns rejected on edit turn; asking again",
+                    text=(r3.get("content") or "")[:300], phase=ph.get("id"))
+            _agent_log.log_action("validator", "No edits in executor reply; asking again",
+                                  phase=ph.get("id"))
+            t_retry = time.time()
+            _trunc3 = _looks_truncated_json(raw3)
+            _trunc_txt = (
+                " Your previous reply JSON was truncated or incomplete; emit a "
+                "smaller batch (at most 2 edits) with shorter bodies and close the JSON."
+                if _trunc3 else "")
+            r3b = _safe_model_reply(
+                chat_with_reads, ws, port, EXECUTOR_SYS,
+                base + f"\nDIRECTIVES:\n{dirs_txt}\n\n{contract}" +
+                (("\n\n" + phase_api_hints) if phase_api_hints else "") +
+                (("\n\n" + phase_live) if phase_live else "") +
+                "\n\nYou emitted no edits. Emit at least one minimal edit now. "
+                "Do not return unknowns; you already completed SURVEY; reply with "
+                "edits or a read/grep/docs/find_symbol/read_range tool request."
+                + _trunc_txt + " JSON:",
+                phase_act_n, stage=f"Phase {ph.get('id')} edits retry (no edits emitted)",
+                phase=ph.get("id"), slot=exec_slot,
+                grammar=_path_grammar_now())
+            pt["act_retry_s"] = round(pt.get("act_retry_s", 0.0)
+                                      + _add_t("totals", "act_retry", time.time() - t_retry), 3)
+            _agent_log.log_model(
+                "executor", f"Phase {ph.get('id')} edits — retry (no edits emitted)",
+                r3b.get("content") or "", reasoning=r3b.get("reasoning") or "",
+                prompt_chars=len(EXECUTOR_SYS) + len(base), timings=r3b.get("timings") or {},
+                phase=ph.get("id"))
+            raw3b = r3b.get("content") or ""
+            rev3b = _handle_model_revert(r3b, "act_retry_no_edits", slot=exec_slot)
+            if rev3b and rev3b.get("ok"):
+                edits3 = []
+                reverted_initial = True
+            else:
+                patch = _json_dict(raw3b) or patch
+                edits3 = _edits_from_reply(raw3b)
+        t_apply = time.time()
+        for relb in phase_paths:
+            pb = _wg.resolve_workspace_path(ws, relb, allow_tests=True,
+                                            must_exist=True)
+            if pb is not None:
+                try:
+                    before_edit_src[relb] = pb.read_text(encoding="utf-8",
+                                                         errors="replace")
+                except OSError:
+                    pass
+        _capture_before_sources(edits3 or [])
+        phase_max_edits = max(16, min(64, 4 * max(1, len(phase_paths))))
+        if edits3:
+            _prepare_edit_batch(f"phase{ph.get('id')}-act")
+        applied, rejected = apply_edits(ws, edits3 or [],
+                                        stop_on_reject=False,
+                                        max_edits=phase_max_edits,
+                                        allow_create_paths=_allow_create_paths)
+        _note_applied(applied)
+        _note_rejections(rejected)
+        pt["apply_s"] = round(_add_t("totals", "apply", time.time() - t_apply), 3)
+        doc_warns = list(_doc_warnings())
+        _agent_log.log_action(
+            "executor", f"Phase {ph.get('id')} edit batch",
+            text=f"Applied: {applied}\nRejected: {rejected}",
+            phase=ph.get("id"),
+            data={"applied": applied, "rejected": rejected,
+                  "documentation_warnings": doc_warns,
+                  "notes": patch.get("notes", "")})
+        if doc_warns:
+            _agent_log.log_action("validator", "Documentation notes",
+                                  text="\n".join(doc_warns), phase=ph.get("id"))
+        if rejected:
+            rej = "; ".join(format_rejection(r) for r in rejected[:4])
+            _agent_log.log_action("validator", "Edits rejected; asking executor to correct",
+                                  text=rej, phase=ph.get("id"))
+            t_retry = time.time()
+            live_retry = live_files_for_phase(ws, ph, task, hint=rej,
+                                              rejected=rejected)
+            rej_paths = {str(r.get("path") or "").replace("\\", "/")
+                         for r in rejected if isinstance(r, dict)}
+            rej_edits = [e for e in edits3
+                         if isinstance(e, dict) and
+                         str(e.get("path") or "").replace("\\", "/") in rej_paths]
+            try:
+                rej_edits_txt = json.dumps(rej_edits, ensure_ascii=False)[:1800]
+            except Exception:
+                rej_edits_txt = "[]"
+            _bad_rej = [
+                r for r in (rejected or []) if isinstance(r, dict)
+                and classify_rejection(str(r.get("why", ""))) == "bad_path"]
+            _declared_txt = ""
+            if _bad_rej:
+                _declared_txt = (
+                    "\nDECLARED TARGET FILES (valid edit paths; create missing "
+                    "files with whole_file/content or find:\"\" + replace):\n"
+                    + "\n".join(f"- {p}" for p in _declared_paths[:40]) + "\n")
+            retry_msg = (
+                base + f"\nDIRECTIVES:\n{dirs_txt}\n\n{contract}\n\n"
+                + (phase_api_hints + "\n\n" if phase_api_hints else "")
+                + (header_live + "\n\n" if header_live else "")
+                + f"YOUR PREVIOUS EDITS WERE REJECTED: {rej}\n"
+                + f"REJECTED EDIT(S) TO RE-ISSUE WITH A CORRECTED ANCHOR: {rej_edits_txt}\n"
+                + _declared_txt +
+                "Use the live CURRENT source below. Re-issue only the same intended change "
+                "with a corrected anchor; do not replace unrelated methods or symbols. Prefer "
+                "a symbol or line-range edit; otherwise copy the exact find text from CURRENT. "
+                "Return only the corrected edit(s), at most 6. JSON:"
+                + (("\n\n" + live_retry) if live_retry else "")
+            )
+            r4 = _safe_model_reply(
+                chat_with_reads, ws, port, EXECUTOR_SYS, retry_msg,
+                max(1500, phase_act_n // 2),
+                grammar=_path_grammar_now(),
+                stage=f"Phase {ph.get('id')} edits — retry after rejected edits",
+                phase=ph.get("id"), slot=exec_slot)
+            pt["act_retry_s"] = round(pt.get("act_retry_s", 0.0)
+                                      + _add_t("totals", "act_retry", time.time() - t_retry), 3)
+            _agent_log.log_model(
+                "executor", f"Phase {ph.get('id')} edits — retry after rejected edits",
+                r4.get("content") or "", reasoning=r4.get("reasoning") or "",
+                prompt_chars=len(EXECUTOR_SYS) + len(retry_msg),
+                timings=r4.get("timings") or {},
+                phase=ph.get("id"), extra={"rejected_previous": rejected})
+            rev4 = _handle_model_revert(r4, "act_retry_rejected", slot=exec_slot)
+            if rev4 and rev4.get("ok"):
+                p4_edits = []
+            else:
+                p4_edits = _edits_from_reply(r4.get("content") or "")
             t_apply = time.time()
-            _capture_before_sources(p_cont_edits)
-            if p_cont_edits:
-                _prepare_edit_batch(f"phase{ph.get('id')}-act-continue")
-            a_c, r_c = apply_edits(ws, p_cont_edits,
-                                   stop_on_reject=False,
-                                   max_edits=phase_max_edits,
-                                   allow_create_paths=_allow_create_paths)
-            _note_applied(a_c)
-            _note_rejections(r_c)
+            _capture_before_sources(p4_edits)
+            if p4_edits:
+                _prepare_edit_batch(f"phase{ph.get('id')}-act-retry")
+            a2, r2 = apply_edits(ws, p4_edits,
+                                 stop_on_reject=False,
+                                 max_edits=max(16, min(32, 2 * max(1, len(phase_paths)))),
+                                 allow_create_paths=_allow_create_paths)
+            _note_applied(a2)
+            _note_rejections(r2)
             pt["apply_s"] = round(pt.get("apply_s", 0.0)
                                   + _add_t("totals", "apply", time.time() - t_apply), 3)
-            applied = list(applied) + list(a_c)
-            rejected = list(rejected or []) + list(r_c)
+            applied = applied + a2
+            rejected = rejected + list(r2 or [])
             _agent_log.log_action(
-                "executor", f"Phase {ph.get('id')} remaining-files edit batch",
-                text=f"Applied: {a_c}\nRejected: {r_c}", phase=ph.get("id"),
-                data={"applied": a_c, "rejected": r_c})
-            local_calls.append({
-                "stage": f"phase{ph.get('id')}-continue", "role": "executor",
-                "prompt_n": (r_cont.get("timings") or {}).get("prompt_n"),
-                "predicted_n": (r_cont.get("timings") or {}).get("predicted_n"),
-                "applied": a_c, "rejected": r_c})
-    # Repeat bounded coverage turns until every declared phase file has
-    # been touched (or a round makes no progress). Large multi-file
-    # phases otherwise stop after the model edits only one file.
-    try:
-        _cont_rounds_max = max(0, int(
-            os.environ.get("HARNESS_ACT_CONTINUE_ROUNDS", "16") or "16"))
-    except ValueError:
-        _cont_rounds_max = 16
-    if (os.environ.get("HARNESS_ACT_CONTINUE", "1").strip().lower()
-            not in ("0", "false", "no") and _cont_rounds_max > 0):
-        declared = []
-        for raw in ph.get("files") or []:
-            rel = _wg.normalize_rel_path(raw or "")
-            if rel and rel not in declared:
-                declared.append(rel)
-        if declared:
-            for _cont_round in range(1, _cont_rounds_max + 1):
-                touched = {_wg.normalize_rel_path(x or "")
-                           for x in (list(applied) or [])
-                           if str(x or "").strip()}
-                remaining = [
-                    rel for rel in declared
-                    if (rel not in touched
-                        or _wg.resolve_workspace_path(
-                            ws, rel, allow_tests=True,
-                            must_exist=True) is None)]
-                if not remaining:
-                    break
-                missing_decl = [
-                    rel for rel in remaining
-                    if _wg.resolve_workspace_path(
-                        ws, rel, allow_tests=True,
-                        must_exist=True) is None]
-                focus_files = missing_decl[:2] or remaining[:2]
-                for _fr in remaining:
-                    if len(focus_files) >= 3:
-                        break
-                    if _fr not in focus_files:
-                        focus_files.append(_fr)
-                focus_live = live_files_for_phase(
-                    ws, {"id": ph.get("id"), "files": focus_files},
-                    task, max_chars_each=14000, max_total=28000)
+                "executor", f"Phase {ph.get('id')} edit batch — corrected retry",
+                text=f"Applied: {a2}\nRejected: {r2}",
+                phase=ph.get("id"), data={"applied": a2, "rejected": r2})
+
+            local_calls.append({"stage": f"phase{ph.get('id')}-retry", "role": "executor",
+                                 "prompt_n": (r4.get("timings") or {}).get("prompt_n"),
+                                 "predicted_n": (r4.get("timings") or {}).get("predicted_n"),
+                                 "applied": a2, "rejected": r2})
+        # Run deterministic static fixers before coverage rounds so a
+        # declared file that was already edited but only needed an import
+        # fix (or was fixed by the fixer itself) counts as covered.
+        _declared_paths = [x for i, x in enumerate(_declared_paths)
+                           if x and x not in _declared_paths[:i]]
+        if _declared_paths and not initial_batches:
+            _prepare_edit_batch(f"phase{ph.get('id')}-static-fix-pre")
+        _dec_fix = fix_decorator_imports_static(ws, _declared_paths)
+        if _dec_fix:
+            _agent_log.log_action(
+                "executor", f"Phase {ph.get('id')} static decorator import fix",
+                text=json.dumps(_dec_fix, default=str), phase=ph.get("id"))
+            _fix_paths = [f.get("path") for f in _dec_fix]
+            applied = list(applied) + _fix_paths
+            _note_applied(_fix_paths)
+        _wrong_imp_fix = fix_wrong_sibling_package_imports(ws, _declared_paths)
+        if _wrong_imp_fix:
+            _agent_log.log_action(
+                "executor", f"Phase {ph.get('id')} static sibling import fix",
+                text=json.dumps(_wrong_imp_fix, default=str), phase=ph.get("id"))
+            _fix_paths = [f.get("path") for f in _wrong_imp_fix]
+            applied = list(applied) + _fix_paths
+            _note_applied(_fix_paths)
+        # Many-file phase coverage: if the executor only touched a small
+        # subset of the declared phase files, ask once more for the rest
+        # using their exact import/class headers as anchors.
+        if (os.environ.get("HARNESS_ACT_CONTINUE", "1").strip().lower()
+                not in ("0", "false", "no")):
+            declared = []
+            for raw in ph.get("files") or []:
+                rel = _wg.normalize_rel_path(raw or "")
+                if rel and rel not in declared:
+                    declared.append(rel)
+            touched = {_wg.normalize_rel_path(x or "")
+                       for x in (list(applied) or []) if str(x or "").strip()}
+            remaining = [
+                rel for rel in declared
+                if (rel not in touched
+                    or _wg.resolve_workspace_path(ws, rel, allow_tests=True,
+                                                  must_exist=True) is None)]
+            missing_decl = [
+                rel for rel in remaining
+                if _wg.resolve_workspace_path(ws, rel, allow_tests=True,
+                                              must_exist=True) is None]
+            if ((len(remaining) >= 2 and len(remaining) >= max(2, len(declared) // 2))
+                    or missing_decl):
+                cont_headers = phase_import_sections(ws, {"files": remaining}, task)
                 cont_msg = (
-                    f"TASK:\n{spec}\n\n"
-                    f"PHASE {ph.get('id')}: {ph.get('goal')}\n\n"
-                    f"DIRECTIVES:\n{dirs_txt}\n\n{contract}\n\n"
-                    f"INCOMPLETE PHASE (coverage round {_cont_round}): these "
-                    f"declared target files have not been edited yet: "
+                    base + f"\nDIRECTIVES:\n{dirs_txt}\n\n{contract}\n\n"
+                    + (phase_api_hints + "\n\n" if phase_api_hints else "")
+                    + f"INCOMPLETE PHASE: you have not edited these declared target files yet: "
                     f"{', '.join(remaining)}\n"
-                    f"FOCUS ON THESE FILES THIS TURN: {', '.join(focus_files)}\n"
-                    + ("These focused files do not exist yet: create each with a "
-                       'whole-file edit ({"path": ..., "find": "", '
-                       '"replace": "<full file>"} or '
-                       '{"path": ..., "content": "<full file>"}).\n'
-                       if any(r in missing_decl for r in focus_files) else "")
-                    + "Use the exact relative paths above (copy them verbatim; "
-                    "never invent or abbreviate paths). Apply the directives to "
-                    "EVERY focused file now, with one or more minimal edits per "
-                    "file. Do not edit files outside the focused list; ignore stale "
-                    "source for other files. Return ONE JSON object with edits and "
-                    "notes; do not return unknowns.\n"
-                    + (("\nCURRENT FOCUSED FILES:\n" + focus_live)
-                       if focus_live else "")
+                    + ("These files do not exist yet: create each with a whole-file "
+                       'edit ({"path": ..., "find": "", "replace": "<full file>"} '
+                       'or {"path": ..., "content": "<full file>"}).\n'
+                       if missing_decl else "")
+                    + "Apply the same directives to these remaining files now. Emit ONE edit "
+                    "per change (no duplicate/alternate forms), preserving existing APIs. "
+                    "Return ONE JSON object with edits for the remaining files. Do not return "
+                    "unknowns; you already completed SURVEY; reply with edits or a "
+                    "read/grep/docs/find_symbol/read_range tool request if source is missing."
+                    + (("\n\n" + cont_headers) if cont_headers else "")
                     + "\n\nJSON:")
                 t_cont = time.time()
                 r_cont = _safe_model_reply(
                     chat_with_reads, ws, port, EXECUTOR_SYS, cont_msg,
-                    min(12000, max(4000, phase_act_n)),
+                    min(10000, phase_act_n),
                     grammar=_path_grammar_now(),
-                    stage=(f"Phase {ph.get('id')} edits - remaining files "
-                           f"(round {_cont_round})"),
+                    stage=f"Phase {ph.get('id')} edits — remaining files",
                     phase=ph.get("id"), slot=exec_slot)
                 pt["act_continue_s"] = round(
                     float(pt.get("act_continue_s", 0.0))
-                    + _add_t("totals", "act_continue",
-                             time.time() - t_cont), 3)
+                    + _add_t("totals", "act_continue", time.time() - t_cont), 3)
                 _agent_log.log_model(
-                    "executor",
-                    f"Phase {ph.get('id')} edits - remaining files "
-                    f"(round {_cont_round})",
-                    r_cont.get("content") or "",
-                    reasoning=r_cont.get("reasoning") or "",
+                    "executor", f"Phase {ph.get('id')} edits — remaining files",
+                    r_cont.get("content") or "", reasoning=r_cont.get("reasoning") or "",
                     prompt_chars=len(EXECUTOR_SYS) + len(cont_msg),
                     timings=r_cont.get("timings") or {}, phase=ph.get("id"))
                 rev_cont = _handle_model_revert(
-                    r_cont, f"act_continue_round{_cont_round}",
-                    slot=exec_slot)
+                    r_cont, "act_continue", slot=exec_slot)
                 if rev_cont and rev_cont.get("ok"):
                     p_cont_edits = []
                 else:
-                    p_cont_edits = _edits_from_reply(
-                        r_cont.get("content") or "")
-                if not p_cont_edits:
+                    p_cont_edits = _edits_from_reply(r_cont.get("content") or "")
+                if not p_cont_edits and _reply_unknowns_only(r_cont):
                     _agent_log.log_action(
                         "validator",
-                        f"Phase {ph.get('id')} coverage round "
-                        f"{_cont_round} emitted no edits; asking once more",
-                        phase=ph.get("id"))
+                        f"Phase {ph.get('id')} unknowns rejected on continue turn; asking again",
+                        text=(r_cont.get("content") or "")[:300], phase=ph.get("id"))
                     t_cont2 = time.time()
                     r_cont2 = _safe_model_reply(
                         chat_with_reads, ws, port, EXECUTOR_SYS,
                         cont_msg.replace(
                             "\n\nJSON:",
-                            "\n\nYou emitted no edits. Emit at least one "
-                            "minimal edit for the remaining files now, or reply "
-                            "with a read/grep/docs/find_symbol/read_range tool "
-                            "request if source is missing. JSON:"),
+                            "\n\nYou returned unknowns again. Do not return unknowns; "
+                            "emit edits now, or reply with a read/grep/docs/find_symbol/"
+                            "read_range tool request if source is missing. JSON:"),
+                        min(10000, phase_act_n),
+                        grammar=_path_grammar_now(),
+                        stage=f"Phase {ph.get('id')} edits — remaining files (unknowns rejected)",
+                        phase=ph.get("id"), slot=exec_slot)
+                    pt["act_continue_s"] = round(
+                        float(pt.get("act_continue_s", 0.0))
+                        + _add_t("totals", "act_continue", time.time() - t_cont2), 3)
+                    _agent_log.log_model(
+                        "executor",
+                        f"Phase {ph.get('id')} edits — remaining files (unknowns rejected)",
+                        r_cont2.get("content") or "",
+                        reasoning=r_cont2.get("reasoning") or "",
+                        prompt_chars=len(EXECUTOR_SYS) + len(cont_msg),
+                        timings=r_cont2.get("timings") or {}, phase=ph.get("id"))
+                    r_cont = r_cont2
+                    rev_cont2 = _handle_model_revert(
+                        r_cont2, "act_continue_retry", slot=exec_slot)
+                    if rev_cont2 and rev_cont2.get("ok"):
+                        p_cont_edits = []
+                    else:
+                        p_cont_edits = _edits_from_reply(r_cont.get("content") or "")
+                    local_calls.append({
+                        "stage": f"phase{ph.get('id')}-continue-retry",
+                        "role": "executor",
+                        "prompt_n": (r_cont.get("timings") or {}).get("prompt_n"),
+                        "predicted_n": (r_cont.get("timings") or {}).get("predicted_n")})
+                t_apply = time.time()
+                _capture_before_sources(p_cont_edits)
+                if p_cont_edits:
+                    _prepare_edit_batch(f"phase{ph.get('id')}-act-continue")
+                a_c, r_c = apply_edits(ws, p_cont_edits,
+                                       stop_on_reject=False,
+                                       max_edits=phase_max_edits,
+                                       allow_create_paths=_allow_create_paths)
+                _note_applied(a_c)
+                _note_rejections(r_c)
+                pt["apply_s"] = round(pt.get("apply_s", 0.0)
+                                      + _add_t("totals", "apply", time.time() - t_apply), 3)
+                applied = list(applied) + list(a_c)
+                rejected = list(rejected or []) + list(r_c)
+                _agent_log.log_action(
+                    "executor", f"Phase {ph.get('id')} remaining-files edit batch",
+                    text=f"Applied: {a_c}\nRejected: {r_c}", phase=ph.get("id"),
+                    data={"applied": a_c, "rejected": r_c})
+                local_calls.append({
+                    "stage": f"phase{ph.get('id')}-continue", "role": "executor",
+                    "prompt_n": (r_cont.get("timings") or {}).get("prompt_n"),
+                    "predicted_n": (r_cont.get("timings") or {}).get("predicted_n"),
+                    "applied": a_c, "rejected": r_c})
+        # Repeat bounded coverage turns until every declared phase file has
+        # been touched (or a round makes no progress). Large multi-file
+        # phases otherwise stop after the model edits only one file.
+        try:
+            _cont_rounds_max = max(0, int(
+                os.environ.get("HARNESS_ACT_CONTINUE_ROUNDS", "16") or "16"))
+        except ValueError:
+            _cont_rounds_max = 16
+        if (os.environ.get("HARNESS_ACT_CONTINUE", "1").strip().lower()
+                not in ("0", "false", "no") and _cont_rounds_max > 0):
+            declared = []
+            for raw in ph.get("files") or []:
+                rel = _wg.normalize_rel_path(raw or "")
+                if rel and rel not in declared:
+                    declared.append(rel)
+            if declared:
+                for _cont_round in range(1, _cont_rounds_max + 1):
+                    touched = {_wg.normalize_rel_path(x or "")
+                               for x in (list(applied) or [])
+                               if str(x or "").strip()}
+                    remaining = [
+                        rel for rel in declared
+                        if (rel not in touched
+                            or _wg.resolve_workspace_path(
+                                ws, rel, allow_tests=True,
+                                must_exist=True) is None)]
+                    if not remaining:
+                        break
+                    missing_decl = [
+                        rel for rel in remaining
+                        if _wg.resolve_workspace_path(
+                            ws, rel, allow_tests=True,
+                            must_exist=True) is None]
+                    focus_files = missing_decl[:2] or remaining[:2]
+                    for _fr in remaining:
+                        if len(focus_files) >= 3:
+                            break
+                        if _fr not in focus_files:
+                            focus_files.append(_fr)
+                    focus_live = live_files_for_phase(
+                        ws, {"id": ph.get("id"), "files": focus_files},
+                        task, max_chars_each=14000, max_total=28000)
+                    cont_msg = (
+                        f"TASK:\n{spec}\n\n"
+                        f"PHASE {ph.get('id')}: {ph.get('goal')}\n\n"
+                        f"DIRECTIVES:\n{dirs_txt}\n\n{contract}\n\n"
+                        f"INCOMPLETE PHASE (coverage round {_cont_round}): these "
+                        f"declared target files have not been edited yet: "
+                        f"{', '.join(remaining)}\n"
+                        f"FOCUS ON THESE FILES THIS TURN: {', '.join(focus_files)}\n"
+                        + ("These focused files do not exist yet: create each with a "
+                           'whole-file edit ({"path": ..., "find": "", '
+                           '"replace": "<full file>"} or '
+                           '{"path": ..., "content": "<full file>"}).\n'
+                           if any(r in missing_decl for r in focus_files) else "")
+                        + "Use the exact relative paths above (copy them verbatim; "
+                        "never invent or abbreviate paths). Apply the directives to "
+                        "EVERY focused file now, with one or more minimal edits per "
+                        "file. Do not edit files outside the focused list; ignore stale "
+                        "source for other files. Return ONE JSON object with edits and "
+                        "notes; do not return unknowns.\n"
+                        + (("\nCURRENT FOCUSED FILES:\n" + focus_live)
+                           if focus_live else "")
+                        + "\n\nJSON:")
+                    t_cont = time.time()
+                    r_cont = _safe_model_reply(
+                        chat_with_reads, ws, port, EXECUTOR_SYS, cont_msg,
                         min(12000, max(4000, phase_act_n)),
                         grammar=_path_grammar_now(),
                         stage=(f"Phase {ph.get('id')} edits - remaining files "
-                               f"(round {_cont_round}, no edits)"),
+                               f"(round {_cont_round})"),
                         phase=ph.get("id"), slot=exec_slot)
                     pt["act_continue_s"] = round(
                         float(pt.get("act_continue_s", 0.0))
                         + _add_t("totals", "act_continue",
-                                 time.time() - t_cont2), 3)
+                                 time.time() - t_cont), 3)
                     _agent_log.log_model(
                         "executor",
                         f"Phase {ph.get('id')} edits - remaining files "
-                        f"(round {_cont_round}, no edits)",
-                        r_cont2.get("content") or "",
-                        reasoning=r_cont2.get("reasoning") or "",
+                        f"(round {_cont_round})",
+                        r_cont.get("content") or "",
+                        reasoning=r_cont.get("reasoning") or "",
                         prompt_chars=len(EXECUTOR_SYS) + len(cont_msg),
-                        timings=r_cont2.get("timings") or {},
-                        phase=ph.get("id"))
-                    rev_cont2 = _handle_model_revert(
-                        r_cont2,
-                        f"act_continue_round{_cont_round}_retry",
+                        timings=r_cont.get("timings") or {}, phase=ph.get("id"))
+                    rev_cont = _handle_model_revert(
+                        r_cont, f"act_continue_round{_cont_round}",
                         slot=exec_slot)
-                    if rev_cont2 and rev_cont2.get("ok"):
+                    if rev_cont and rev_cont.get("ok"):
                         p_cont_edits = []
                     else:
                         p_cont_edits = _edits_from_reply(
-                            r_cont2.get("content") or "")
-                    r_cont = r_cont2
-                t_apply = time.time()
-                _capture_before_sources(p_cont_edits)
-                if p_cont_edits:
-                    _prepare_edit_batch(
-                        f"phase{ph.get('id')}-act-continue-r{_cont_round}")
-                a_c, r_c = apply_edits(
-                    ws, p_cont_edits, stop_on_reject=False,
-                    max_edits=phase_max_edits,
-                    allow_create_paths=_allow_create_paths)
-                _note_applied(a_c)
-                _note_rejections(r_c)
-                pt["apply_s"] = round(
-                    pt.get("apply_s", 0.0)
-                    + _add_t("totals", "apply",
-                             time.time() - t_apply), 3)
-                applied = list(applied) + list(a_c)
-                rejected = list(rejected or []) + list(r_c)
-                _agent_log.log_action(
-                    "executor",
-                    f"Phase {ph.get('id')} coverage round "
-                    f"{_cont_round} edit batch",
-                    text=f"Remaining: {remaining}\nApplied: {a_c}\n"
-                         f"Rejected: {r_c}",
-                    phase=ph.get("id"),
-                    data={"round": _cont_round,
-                          "remaining": remaining,
-                          "applied": a_c, "rejected": r_c})
-                local_calls.append({
-                    "stage": f"phase{ph.get('id')}-continue-r{_cont_round}",
-                    "role": "executor",
-                    "prompt_n": (r_cont.get("timings") or {}).get("prompt_n"),
-                    "predicted_n": (r_cont.get("timings") or {}).get("predicted_n"),
-                    "applied": a_c, "rejected": r_c})
-                if not a_c:
-                    break
-    _dec_fix = fix_decorator_imports_static(ws, _declared_paths)
-    if _dec_fix:
-        _agent_log.log_action(
-            "executor", f"Phase {ph.get('id')} static decorator import fix",
-            text=json.dumps(_dec_fix, default=str), phase=ph.get("id"))
-        _fix_paths = [f.get("path") for f in _dec_fix]
-        applied = list(applied) + _fix_paths
-        _note_applied(_fix_paths)
-    _wrong_imp_fix = fix_wrong_sibling_package_imports(ws, _declared_paths)
-    if _wrong_imp_fix:
-        _agent_log.log_action(
-            "executor", f"Phase {ph.get('id')} static sibling import fix",
-            text=json.dumps(_wrong_imp_fix, default=str), phase=ph.get("id"))
-        _fix_paths = [f.get("path") for f in _wrong_imp_fix]
-        applied = list(applied) + _fix_paths
-        _note_applied(_fix_paths)
-    _events.emit("edits", phase=ph.get("id"), applied=applied,
-                 rejected=[{"path": r.get("path"), "why": str(r.get("why", ""))[:160]}
-                           for r in (rejected or [])[:8]])
+                            r_cont.get("content") or "")
+                    if not p_cont_edits:
+                        _agent_log.log_action(
+                            "validator",
+                            f"Phase {ph.get('id')} coverage round "
+                            f"{_cont_round} emitted no edits; asking once more",
+                            phase=ph.get("id"))
+                        t_cont2 = time.time()
+                        r_cont2 = _safe_model_reply(
+                            chat_with_reads, ws, port, EXECUTOR_SYS,
+                            cont_msg.replace(
+                                "\n\nJSON:",
+                                "\n\nYou emitted no edits. Emit at least one "
+                                "minimal edit for the remaining files now, or reply "
+                                "with a read/grep/docs/find_symbol/read_range tool "
+                                "request if source is missing. JSON:"),
+                            min(12000, max(4000, phase_act_n)),
+                            grammar=_path_grammar_now(),
+                            stage=(f"Phase {ph.get('id')} edits - remaining files "
+                                   f"(round {_cont_round}, no edits)"),
+                            phase=ph.get("id"), slot=exec_slot)
+                        pt["act_continue_s"] = round(
+                            float(pt.get("act_continue_s", 0.0))
+                            + _add_t("totals", "act_continue",
+                                     time.time() - t_cont2), 3)
+                        _agent_log.log_model(
+                            "executor",
+                            f"Phase {ph.get('id')} edits - remaining files "
+                            f"(round {_cont_round}, no edits)",
+                            r_cont2.get("content") or "",
+                            reasoning=r_cont2.get("reasoning") or "",
+                            prompt_chars=len(EXECUTOR_SYS) + len(cont_msg),
+                            timings=r_cont2.get("timings") or {},
+                            phase=ph.get("id"))
+                        rev_cont2 = _handle_model_revert(
+                            r_cont2,
+                            f"act_continue_round{_cont_round}_retry",
+                            slot=exec_slot)
+                        if rev_cont2 and rev_cont2.get("ok"):
+                            p_cont_edits = []
+                        else:
+                            p_cont_edits = _edits_from_reply(
+                                r_cont2.get("content") or "")
+                        r_cont = r_cont2
+                    t_apply = time.time()
+                    _capture_before_sources(p_cont_edits)
+                    if p_cont_edits:
+                        _prepare_edit_batch(
+                            f"phase{ph.get('id')}-act-continue-r{_cont_round}")
+                    a_c, r_c = apply_edits(
+                        ws, p_cont_edits, stop_on_reject=False,
+                        max_edits=phase_max_edits,
+                        allow_create_paths=_allow_create_paths)
+                    _note_applied(a_c)
+                    _note_rejections(r_c)
+                    pt["apply_s"] = round(
+                        pt.get("apply_s", 0.0)
+                        + _add_t("totals", "apply",
+                                 time.time() - t_apply), 3)
+                    applied = list(applied) + list(a_c)
+                    rejected = list(rejected or []) + list(r_c)
+                    _agent_log.log_action(
+                        "executor",
+                        f"Phase {ph.get('id')} coverage round "
+                        f"{_cont_round} edit batch",
+                        text=f"Remaining: {remaining}\nApplied: {a_c}\n"
+                             f"Rejected: {r_c}",
+                        phase=ph.get("id"),
+                        data={"round": _cont_round,
+                              "remaining": remaining,
+                              "applied": a_c, "rejected": r_c})
+                    local_calls.append({
+                        "stage": f"phase{ph.get('id')}-continue-r{_cont_round}",
+                        "role": "executor",
+                        "prompt_n": (r_cont.get("timings") or {}).get("prompt_n"),
+                        "predicted_n": (r_cont.get("timings") or {}).get("predicted_n"),
+                        "applied": a_c, "rejected": r_c})
+                    if not a_c:
+                        break
+        _dec_fix = fix_decorator_imports_static(ws, _declared_paths)
+        if _dec_fix:
+            _agent_log.log_action(
+                "executor", f"Phase {ph.get('id')} static decorator import fix",
+                text=json.dumps(_dec_fix, default=str), phase=ph.get("id"))
+            _fix_paths = [f.get("path") for f in _dec_fix]
+            applied = list(applied) + _fix_paths
+            _note_applied(_fix_paths)
+        _wrong_imp_fix = fix_wrong_sibling_package_imports(ws, _declared_paths)
+        if _wrong_imp_fix:
+            _agent_log.log_action(
+                "executor", f"Phase {ph.get('id')} static sibling import fix",
+                text=json.dumps(_wrong_imp_fix, default=str), phase=ph.get("id"))
+            _fix_paths = [f.get("path") for f in _wrong_imp_fix]
+            applied = list(applied) + _fix_paths
+            _note_applied(_fix_paths)
+        _events.emit("edits", phase=ph.get("id"), applied=applied,
+                     rejected=[{"path": r.get("path"), "why": str(r.get("why", ""))[:160]}
+                               for r in (rejected or [])[:8]])
     g = None
     agent_test = None
     preflight_errors = []
@@ -1812,6 +1826,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
     t_repair_block = time.time()
     attempts = 0
     repair_budget = repair_max_attempts()
+    repair_reasoning = repair_reasoning_enabled()
     repair_rejections: list[str] = []
     rej_state = RejectionState(
         find0_limit=os.environ.get("HARNESS_FIND0_LIMIT_PER_FILE", "1") or "1",
@@ -2328,7 +2343,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                     try:
                         return executor_turn_call(
                             port, EXECUTOR_SYS, msg, repair_n, slot=slot,
-                            grammar=_path_grammar_now())
+                            grammar=_path_grammar_now(), reasoning=repair_reasoning)
                     except RequestCancelled:
                         raise
                     except Exception as exc:
@@ -2484,7 +2499,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                     chat_with_reads, ws, port, EXECUTOR_SYS, repair_msg, repair_n,
                     stage=f"Phase {ph.get('id')} repair attempt {attempts}",
                     phase=ph.get("id"), slot=slot_for_repair,
-                    grammar=_path_grammar_now())
+                    grammar=_path_grammar_now(), reasoning=repair_reasoning)
             else:
                 rr = _safe_reply(rr)
             _rtext = str(rr.get("content") or "").strip()
@@ -2702,7 +2717,7 @@ def execute_phase(ph, ws, exec_slot, base, stage_gate=None,
                     repair_n,
                     stage=f"Phase {ph.get('id')} repair attempt {attempts} retry",
                     phase=ph.get("id"), slot=slot_for_repair,
-                    grammar=_path_grammar_now())
+                    grammar=_path_grammar_now(), reasoning=repair_reasoning)
                 if rr2.get("error"):
                     attempt_record["retry_error"] = rr2["error"]
                 rev_r2 = _handle_model_revert(

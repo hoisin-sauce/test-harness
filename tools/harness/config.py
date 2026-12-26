@@ -33,6 +33,9 @@ ENV_GROUP_EXECUTION = (
     "HARNESS_FAIL_FAST_PHASE", "HARNESS_ERROR_ORIGIN_TURN",
     "HARNESS_ERROR_ORIGIN_MAX", "HARNESS_TYPECHECK",
     "HARNESS_REQUIRE_TYPED", "HARNESS_DETERMINISTIC_FIXERS",
+    "HARNESS_REPAIR_REASONING", "HARNESS_REPAIR_REASONING_EXTRA",
+    "HARNESS_REPAIR_REASONING_BUDGET",
+    "HARNESS_REPAIR_REASONING_BUDGET_MESSAGE",
     "HARNESS_DEADLINE_TS", "HARNESS_STOP_AT_JSON",
 )
 ENV_GROUP_PROMPT = (
@@ -143,6 +146,10 @@ class ExecutionConfig:
     typecheck: str = "fast"
     require_typed: bool = False
     deterministic_fixers: bool = False
+    repair_reasoning: bool = False
+    repair_reasoning_extra: int = 1600
+    repair_reasoning_budget: int | None = None
+    repair_reasoning_budget_message: str = ""
     deadline_ts: float | None = None
 
 
@@ -208,6 +215,14 @@ class HarnessConfig:
         if deadline is not None and deadline <= 0:
             deadline = None
 
+        budget_raw = s("HARNESS_REPAIR_REASONING_BUDGET", "").strip()
+        repair_reasoning_budget = None
+        if budget_raw:
+            try:
+                repair_reasoning_budget = max(0, int(budget_raw))
+            except (TypeError, ValueError):
+                repair_reasoning_budget = None
+
         root = Path(src.get("HARNESS_ROOT") or default_harness_root())
         tasks = Path(src["HARNESS_TASKS_DIR"]) if src.get("HARNESS_TASKS_DIR") \
             else root / "buildchain" / "longscope"
@@ -250,6 +265,14 @@ class HarnessConfig:
                 require_typed=get_bool("HARNESS_REQUIRE_TYPED", False, src),
                 deterministic_fixers=get_bool(
                     "HARNESS_DETERMINISTIC_FIXERS", False, src),
+                repair_reasoning=get_bool(
+                    "HARNESS_REPAIR_REASONING", False, src),
+                repair_reasoning_extra=get_int(
+                    "HARNESS_REPAIR_REASONING_EXTRA", 1600,
+                    minimum=0, env=src),
+                repair_reasoning_budget=repair_reasoning_budget,
+                repair_reasoning_budget_message=s(
+                    "HARNESS_REPAIR_REASONING_BUDGET_MESSAGE", ""),
                 deadline_ts=deadline,
             ),
             prompt=PromptConfig(

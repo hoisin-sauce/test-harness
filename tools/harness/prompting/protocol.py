@@ -38,6 +38,8 @@ from harness.config import HarnessConfig, default_harness_root
 from .parsing import _safe_reply, _safe_model_reply, _json_dict, _edits_from_reply, _phase_sort_key
 from .files import _format_tool_blocks, _tool_request_from_text, _tool_request_lines
 from .prompts import ERROR_ORIGIN_SYS
+from .reasoning import (DEFAULT_REPAIR_JSON_INSTRUCTION,
+                        chat_reasoning_budget)
 from harness.runtime.concurrency import CancelToken, RequestCancelled
 from harness.runtime.transport import _post, _RAW_POST, _native_chat
 
@@ -155,12 +157,21 @@ def _grammar_for_mode(grammar, native: bool) -> str | None:
 def executor_turn_call(port: int, system: str, msg: str, n_predict: int, *,
                        draft_n: int | None = None, slot: int | None = None,
                        cancel: CancelToken | None = None,
-                       grammar=None) -> dict:
+                       grammar=None, reasoning: bool = False) -> dict:
     """Single executor turn using the same prompt format as chat_with_reads.
 
     Used by parallel repair candidates and prefetch so their KV prefix matches
     the single-turn native chat-template path (or the raw path when disabled).
     """
+    if reasoning:
+        messages = [
+            {"role": "system", "content": system.strip()},
+            {"role": "user",
+             "content": (msg.strip() + "\n\n" + DEFAULT_REPAIR_JSON_INSTRUCTION).strip()},
+        ]
+        return _safe_model_reply(
+            chat_reasoning_budget, port, messages, n_predict,
+            draft_n=draft_n, slot=slot, cancel=cancel)
     if executor_native_enabled():
         messages = [{"role": "system", "content": system.strip()},
                     {"role": "user", "content": msg.strip()}]
@@ -184,7 +195,7 @@ def chat_with_reads(ws: Path, port: int, system: str, msg: str, n_predict: int,
                     phase=None, slot: int | None = None,
                     cancel: CancelToken | None = None,
                     final_instruction: str | None = None,
-                    grammar=None) -> dict:
+                    grammar=None, reasoning: bool = False) -> dict:
     """Send a turn and honour read / grep / docs / find_symbol / read_range requests.
 
     The reply becomes part of the prompt (assistant turn), the tool result is the
@@ -192,6 +203,57 @@ def chat_with_reads(ws: Path, port: int, system: str, msg: str, n_predict: int,
     turn is byte-identical to the first prompt, so the cached prefix still hits
     and only the assistant turn and the tool output are new tokens.
     """
+    if reasoning:
+        follow = (final_instruction if final_instruction is not None
+                  else DEFAULT_REPAIR_JSON_INSTRUCTION)
+        msgs = [{"role": "system", "content": system.strip()},
+                {"role": "user",
+                 "content": (msg.strip() + "\n\n" + follow).strip()}]
+        live_index_holder: dict = {"index": None}
+        extra_r = {"tool_round": 0, "n_predict": n_predict,
+                   "repair_reasoning": True}
+        reply = _safe_model_reply(
+            chat_reasoning_budget, port, msgs, n_predict,
+            draft_n=draft_n, slot=slot, cancel=cancel)
+        extra_r["reasoning_budget_tokens"] = reply.get("reasoning_budget_tokens")
+        _agent_log.log_model(
+            role, stage, reply.get("content") or "",
+            reasoning=reply.get("reasoning") or "",
+            prompt_chars=sum(len(str(m.get("content") or "")) for m in msgs),
+            timings=reply.get("timings") or {}, phase=phase, extra=extra_r)
+        for round_i in range(rounds):
+            req = _tool_request_from_text(reply.get("content") or "")
+            if not req:
+                break
+            _agent_log.log_action(
+                role, f"Tool request \u2014 {stage}",
+                text="\n".join(_tool_request_lines(req)), phase=phase, data=req)
+            tool_text = _format_tool_blocks(ws, req, live_index_holder)
+            if not tool_text.strip():
+                break
+            _agent_log.log_action(
+                role, f"Tool result \u2014 {stage}", text=tool_text,
+                phase=phase, data={"round": round_i + 1, **req})
+            msgs.append({"role": "assistant",
+                         "content": reply.get("content") or ""})
+            msgs.append({"role": "user",
+                         "content": "TOOL RESULT:\n" + tool_text.strip()
+                                    + "\n\n" + follow})
+            extra_r = {"tool_round": round_i + 1, "n_predict": n_predict,
+                       "repair_reasoning": True}
+            reply = _safe_model_reply(
+                chat_reasoning_budget, port, msgs, n_predict,
+                draft_n=draft_n, slot=slot, cancel=cancel)
+            extra_r["reasoning_budget_tokens"] = reply.get(
+                "reasoning_budget_tokens")
+            _agent_log.log_model(
+                role, f"{stage} \u2014 after tool result {round_i + 1}",
+                reply.get("content") or "",
+                reasoning=reply.get("reasoning") or "",
+                prompt_chars=sum(len(str(m.get("content") or "")) for m in msgs),
+                timings=reply.get("timings") or {}, phase=phase,
+                extra=extra_r)
+        return reply
     use_native = executor_native_enabled()
     native_messages = [{"role": "system", "content": system.strip()},
                        {"role": "user", "content": msg.strip()}]

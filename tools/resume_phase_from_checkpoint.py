@@ -33,6 +33,7 @@ import oracle as _oracle  # noqa: E402
 import outcome as _outcome  # noqa: E402
 import replay_journal as rj  # noqa: E402
 import replay_workspace as rw  # noqa: E402
+from harness.phase.scope import align_plan_to_task_phases  # noqa: E402
 
 
 def _e2e_defaults() -> None:
@@ -56,6 +57,58 @@ def _env_float(name: str, default: float = 0.0) -> float:
     except (TypeError, ValueError):
         return default
     return val if val > 0 else default
+
+
+def _parse_journal_json(text: str) -> dict:
+    try:
+        obj = json.loads(text)
+    except (TypeError, ValueError):
+        obj = ta.json_obj_lenient(text) if hasattr(ta, "json_obj_lenient") else None
+    return obj if isinstance(obj, dict) else {}
+
+
+def _read_journal_models(path: Path) -> list[dict]:
+    try:
+        return rj._read_journal(Path(path))[3]
+    except (OSError, ValueError):
+        return []
+
+
+def _journal_initial_plan(models: list[dict]) -> dict:
+    for rec in models or []:
+        if (isinstance(rec, dict) and rec.get("role") == "planner"
+                and rec.get("stage") == "Phase plan (initial)"):
+            obj = _parse_journal_json(rec.get("content") or "")
+            if isinstance(obj.get("phases"), list) and obj["phases"]:
+                return obj
+    return {}
+
+
+def _journal_phase_context(models: list[dict], phase_id) -> dict:
+    """Recover survey unknowns + planner directives from a logged run."""
+    pid = str(phase_id)
+    unknowns: list[str] = []
+    directives: list[str] = []
+    for rec in models or []:
+        if not isinstance(rec, dict):
+            continue
+        role = rec.get("role")
+        stage = str(rec.get("stage") or "")
+        rphase = str(rec.get("phase")) if rec.get("phase") is not None else ""
+        if rphase != pid and not stage.startswith(f"Phase {pid} "):
+            continue
+        obj = _parse_journal_json(rec.get("content") or "")
+        if role == "executor" and stage == f"Phase {pid} survey":
+            vals = obj.get("unknowns")
+            if isinstance(vals, list):
+                unknowns = [str(x)[:300] for x in vals[:3]
+                            if isinstance(x, str) and x.strip()]
+        elif role == "planner" and stage == f"Phase {pid} planner directives":
+            vals = obj.get("directives")
+            if isinstance(vals, list):
+                directives = [str(x)[:1200] for x in vals[:4]
+                              if isinstance(x, str) and x.strip()]
+    return {"unknowns": unknowns, "directives": directives}
 
 
 def _write_result_out(path_arg: str | None, summary: dict) -> bool:
@@ -95,6 +148,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--stop-after", type=int, default=None)
     ap.add_argument("--phase", type=int, default=None,
                     help="resume this phase id and later (default: all task phases)")
+    ap.add_argument("--repair-only", action="store_true",
+                    help="phase 1 is already past initial act: skip survey/"
+                         "planner/act, restore its journal context, start at "
+                         "the gate/repair loop")
     ap.add_argument("--skip-final-gates", action="store_true")
     ap.add_argument("--result-out", default=None)
     args = ap.parse_args(argv)
@@ -124,14 +181,31 @@ def main(argv: list[str] | None = None) -> int:
     raw_phases = task.get("phases")
     phases = [p for p in raw_phases if isinstance(p, dict)] \
         if isinstance(raw_phases, list) else []
+    journal_models = (_read_journal_models(Path(args.journal))
+                      if args.repair_only else [])
+    plan0 = _journal_initial_plan(journal_models) if args.repair_only else {}
+    if args.repair_only and plan0 and phases:
+        aligned, _plan_changed = align_plan_to_task_phases(plan0, phases)
+        got = aligned.get("phases") if isinstance(aligned, dict) else None
+        if (isinstance(got, list) and got
+                and all(isinstance(p, dict) for p in got)):
+            phases = got
     if args.phase is not None:
         phases = [p for p in phases
                   if (_phase_num(p) is not None and _phase_num(p) >= args.phase)]
     if not phases:
         print(json.dumps({"error": "no phases selected to resume"}), flush=True)
         return 2
+    if args.repair_only:
+        first_ctx = _journal_phase_context(journal_models, phases[0].get("id"))
+        phases[0]["_resume_skip_initial"] = True
+        phases[0]["_resume_unknowns"] = first_ctx["unknowns"]
+        phases[0]["_resume_directives"] = first_ctx["directives"]
     task["_resume_phases"] = phases
-    task["_resume_invariants"] = task.get("invariants") or []
+    plan_invs = plan0.get("invariants") if isinstance(plan0, dict) else None
+    task["_resume_invariants"] = (
+        list(plan_invs) if isinstance(plan_invs, list) and plan_invs
+        else (task.get("invariants") or []))
 
     # Enforce HARNESS_MAX_WALL_S using the per-attempt deadline carrier so it
     # cannot race parallel attempts sharing the process-global environment.

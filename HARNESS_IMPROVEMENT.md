@@ -93,8 +93,8 @@ requires a GPU.
   & '..\whack-26\.venv\Scripts\python.exe' tools\run_cpu_checks.py
   ```
   This includes `tools/test_harness_purity.py`, the ratchet test
-  (`tools/harness/quality_ratchet.py`), task bundle linter
-  (`tools/harness/runner/task_lint.py`), gates, failure replay, contract repair,
+  (`harness/quality_ratchet.py`), task bundle linter
+  (`harness/runner/task_lint.py`), gates, failure replay, contract repair,
   runner/core, and refactor suites. Also run the relevant audit and
   probe/model-failure suites from `CODE_QUALITY.md` §3.2; GUI changes use
   `buildchain\gui-venv\Scripts\python.exe`.

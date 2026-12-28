@@ -36,7 +36,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-
+_root = Path(__file__).resolve().parent.parent; sys.path[:0] = [str(_root), str(_root / "tools")]
 import harness_paths as _hp
 from harness.config import default_harness_root
 

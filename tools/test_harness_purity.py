@@ -78,36 +78,37 @@ _GENERIC_NAMES = {
 }
 
 
-def _module_files(mod: str) -> list[str]:
-    """Resolve an absolute module name to tool-relative source paths."""
+def _module_files(mod: str) -> list[Path]:
+    """Resolve an absolute module name to source paths.
+
+    Core harness modules live under the repository-root ``harness/`` package;
+    legacy facade and service modules remain flat under ``tools/``.
+    """
     rel = mod.replace(".", "/")
-    py = f"{rel}.py"
-    if (TOOLS / py).is_file():
-        return [py]
-    pkg = TOOLS / rel
-    if pkg.is_dir():
-        return [p.relative_to(TOOLS).as_posix()
-                for p in sorted(pkg.rglob("*.py"))
-                if "__pycache__" not in p.parts]
+    for base in (ROOT, TOOLS):
+        py = base / f"{rel}.py"
+        if py.is_file():
+            return [py]
+        pkg = base / rel
+        if pkg.is_dir():
+            return [p for p in sorted(pkg.rglob("*.py"))
+                    if "__pycache__" not in p.parts]
     return []
 
 
 def _harness_files() -> list[Path]:
-    seen: set[str] = set()
-    stack = list(ENTRYPOINTS)
+    seen: set[Path] = set()
+    stack = [TOOLS / name for name in ENTRYPOINTS]
     while stack:
-        name = stack.pop()
-        if name in seen:
+        p = stack.pop()
+        if p in seen or not p.is_file():
             continue
-        p = TOOLS / name
-        if not p.is_file():
-            continue
-        seen.add(name)
+        seen.add(p)
         try:
             tree = ast.parse(p.read_text(encoding="utf-8", errors="replace"))
         except SyntaxError:
             continue
-        found: list[str] = []
+        found: list[Path] = []
         for node in ast.walk(tree):
             mods: list[str] = []
             if isinstance(node, ast.Import):
@@ -120,10 +121,10 @@ def _harness_files() -> list[Path]:
                 parts = mod.split(".")
                 for i in range(1, len(parts) + 1):
                     found.extend(_module_files(".".join(parts[:i])))
-        for mod in found:
-            if mod not in seen:
-                stack.append(mod)
-    return [TOOLS / name for name in sorted(seen)]
+        for path in found:
+            if path not in seen:
+                stack.append(path)
+    return sorted(seen)
 
 
 def _task_dirs() -> list[Path]:

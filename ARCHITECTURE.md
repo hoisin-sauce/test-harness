@@ -7,7 +7,7 @@ local `model2vec` embeddings; the coding-agent path is a separate harness.
 > **Current harness architecture:** this file describes the earlier local-model
 > product architecture. The maintained longscope harness layout and refactor
 > state are documented in `HARNESS_REFACTOR_PLAN.md`; code lives under
-> `tools/harness/` (`config`, `context`, `compat`, `runtime/`, `prompting/`,
+> `harness/` (`config`, `context`, `compat`, `runtime/`, `prompting/`,
 > `analysis`, `editing`, `repair/`, `phase/`, `runner/`, `gui/`, `design/`) with
 > legacy facades in `longscope_twoagent.py` / `longscope_task.py`. Keep changes
 > in the new package layout and follow the engineering standard in
@@ -25,7 +25,7 @@ docs. In particular:
   behavior; add regression tests for every failure;
 - no new broad exception handlers; keep `quality_ratchet.py`, purity, task
   lint, and `tools/run_cpu_checks.py` green;
-- new code belongs in `tools/harness/<area>/` or `tools/contract_repair/`
+- new code belongs in `harness/<area>/` or `tools/contract_repair/`
   (fixer metadata/order in `contract_repair/registry.py`), with config/state
   passed through `HarnessConfig`/`RunContext`/`PhaseContext`;
 - update the relevant docs (including `HARNESS_MISTAKES.md` for lessons) in the

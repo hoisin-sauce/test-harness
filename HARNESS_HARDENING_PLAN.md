@@ -6,8 +6,8 @@
 > `CODE_QUALITY.md` (with `HARNESS_DECOUPLING.md`, `HARNESS_IMPROVEMENT.md`,
 > `HARNESS_MISTAKES.md`, and `HARNESS_REFACTOR_PLAN.md` as companions). New
 > agents must keep `tools/run_cpu_checks.py`, `tools/test_harness_purity.py`,
-> `tools/harness/quality_ratchet.py`, and
-> `tools/harness/runner/task_lint.py` green, keep core code/prompts generic,
+> `harness/quality_ratchet.py`, and
+> `harness/runner/task_lint.py` green, keep core code/prompts generic,
 > preserve compatibility/contracts, add regression tests for every failure, and
 > update docs with behavior changes.
 
@@ -573,8 +573,8 @@ task-visible set is process-global but stable within a run).
 5. Oracle/corpus runs use task-selected interpreter and checked-in golden captures; classification gate failures fail the run.
 6. Existing targeted test suites pass; optional GPU smoke runs only via `gpuq` and artifacts record full provenance.
 7. Current quality gates from `CODE_QUALITY.md` pass: `tools/run_cpu_checks.py`,
-   `tools/test_harness_purity.py`, `tools/harness/quality_ratchet.py`, and
-   `tools/harness/runner/task_lint.py` (plus relevant audit/probe/GUI/task
+   `tools/test_harness_purity.py`, `harness/quality_ratchet.py`, and
+   `harness/runner/task_lint.py` (plus relevant audit/probe/GUI/task
    red-reference checks). No scenario specifics in core code/prompts/comments/
    defaults/heuristics; new behavior documented and regression-tested.
 

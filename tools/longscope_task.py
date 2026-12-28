@@ -39,6 +39,12 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+_TOOLS = Path(__file__).resolve().parent
+_ROOT = _TOOLS.parent
+for _path in (_ROOT, _TOOLS):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
+
 import agent_log as _agent_log
 import design_contract as _dc
 import events as _events

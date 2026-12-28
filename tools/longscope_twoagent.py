@@ -31,7 +31,7 @@ import sys
 import time
 import urllib.request
 from pathlib import Path
-
+sys.path[:0] = [str(Path(__file__).resolve().parent.parent), str(Path(__file__).resolve().parent)]
 import agent_log as _agent_log
 import events as _events
 import contract_repair as _contract

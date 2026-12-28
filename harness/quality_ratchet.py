@@ -14,7 +14,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
 
 MODULE_LINE_CAP = 1000
@@ -24,13 +24,13 @@ MODULE_LINE_CAP = 1000
 MODULE_LINE_BASELINE: dict[str, int] = {
     "tools/contract_repair/containers.py": 1079,
     "tools/contract_repair/names.py": 1232,
-    "tools/harness/analysis.py": 2486,
-    "tools/harness/design/stage.py": 1805,
-    "tools/harness/editing.py": 1452,
-    "tools/harness/gui/config.py": 1025,
-    "tools/harness/gui/widgets.py": 3598,
-    "tools/harness/phase/executor.py": 3397,
-    "tools/harness/prompting/files.py": 1038,
+    "harness/analysis.py": 2486,
+    "harness/design/stage.py": 1805,
+    "harness/editing.py": 1452,
+    "harness/gui/config.py": 1025,
+    "harness/gui/widgets.py": 3598,
+    "harness/phase/executor.py": 3397,
+    "harness/prompting/files.py": 1038,
     "tools/longscope_twoagent.py": 2807,
     "tools/oracle.py": 1027,
 }
@@ -41,31 +41,31 @@ BROAD_EXCEPT_BASELINE: dict[str, int] = {
     "tools/design.py": 7,
     "tools/design_contract.py": 3,
     "tools/gui_config.py": 2,
-    "tools/harness/analysis.py": 10,
-    "tools/harness/context.py": 2,
-    "tools/harness/editing.py": 10,
-    "tools/harness/design/stage.py": 7,
-    "tools/harness/gui/config.py": 2,
-    "tools/harness/gui/controller.py": 5,
-    "tools/harness/gui/widgets.py": 10,
-    "tools/harness/phase/executor.py": 42,
-    "tools/harness/phase/runner.py": 11,
-    "tools/harness/prompting/context.py": 6,
-    "tools/harness/prompting/files.py": 3,
-    "tools/harness/prompting/parsing.py": 2,
-    "tools/harness/prompting/protocol.py": 2,
-    "tools/harness/repair/prefetch.py": 3,
-    "tools/harness/repair/stubs.py": 1,
-    "tools/harness/runner/attempts.py": 9,
-    "tools/harness/runner/cli.py": 2,
-    "tools/harness/runner/gates.py": 10,
-    "tools/harness/runner/process.py": 10,
-    "tools/harness/runner/task_lint.py": 1,
-    "tools/harness/runner/task_loader.py": 2,
-    "tools/harness/runtime/concurrency.py": 7,
-    "tools/harness/runtime/server.py": 11,
-    "tools/harness/runtime/slots.py": 7,
-    "tools/harness/runtime/transport.py": 16,
+    "harness/analysis.py": 10,
+    "harness/context.py": 2,
+    "harness/editing.py": 10,
+    "harness/design/stage.py": 7,
+    "harness/gui/config.py": 2,
+    "harness/gui/controller.py": 5,
+    "harness/gui/widgets.py": 10,
+    "harness/phase/executor.py": 42,
+    "harness/phase/runner.py": 11,
+    "harness/prompting/context.py": 6,
+    "harness/prompting/files.py": 3,
+    "harness/prompting/parsing.py": 2,
+    "harness/prompting/protocol.py": 2,
+    "harness/repair/prefetch.py": 3,
+    "harness/repair/stubs.py": 1,
+    "harness/runner/attempts.py": 9,
+    "harness/runner/cli.py": 2,
+    "harness/runner/gates.py": 10,
+    "harness/runner/process.py": 10,
+    "harness/runner/task_lint.py": 1,
+    "harness/runner/task_loader.py": 2,
+    "harness/runtime/concurrency.py": 7,
+    "harness/runtime/server.py": 11,
+    "harness/runtime/slots.py": 7,
+    "harness/runtime/transport.py": 16,
     "tools/integrity.py": 1,
     "tools/longscope_twoagent.py": 11,
     "tools/oracle.py": 8,
@@ -93,7 +93,8 @@ def scan(root: Path | None = None) -> dict[str, int]:
     root = ROOT if root is None else Path(root)
     out: dict[str, int] = {}
     tools = root / "tools"
-    paths = list((tools / "harness").rglob("*.py")) if (tools / "harness").is_dir() else []
+    harness = root / "harness"
+    paths = list(harness.rglob("*.py")) if harness.is_dir() else []
     for name in ("longscope_twoagent.py", "longscope_task.py", "outcome.py",
                  "oracle.py", "integrity.py", "workspace_guard.py",
                  "design.py", "design_contract.py", "harness_gui.py",
@@ -113,7 +114,8 @@ def scan(root: Path | None = None) -> dict[str, int]:
 
 def _module_paths(root: Path) -> list[Path]:
     tools = root / "tools"
-    paths = list((tools / "harness").rglob("*.py")) if (tools / "harness").is_dir() else []
+    harness = root / "harness"
+    paths = list(harness.rglob("*.py")) if harness.is_dir() else []
     if (tools / "contract_repair").is_dir():
         paths += list((tools / "contract_repair").rglob("*.py"))
     for name in ("longscope_twoagent.py", "longscope_task.py", "outcome.py",

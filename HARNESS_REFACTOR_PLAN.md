@@ -136,7 +136,7 @@ Exit criteria: `pytest` collects cleanly without environment errors;
 
 ## Phase 2 — Configuration and run context
 
-Create `tools/harness/config.py` and `tools/harness/context.py`:
+Create `harness/config.py` and `harness/context.py`:
 
 - `HarnessConfig` dataclass with typed fields grouped as `server`,
   `execution`, `repair`, `parallel`, `prompting`, `paths`, `logging`.
@@ -179,7 +179,7 @@ does not increase.
 
 Order by coupling/risk (pure/leaf first):
 
-### 4a. Prompting and context (`tools/harness/prompting/`)
+### 4a. Prompting and context (`harness/prompting/`)
 - file context: `current_files`, `live_files`, `live_files_for_phase`,
   `baseline_diff_for_task`, `hint_files`, `read_files`, `pack`, numbered file
   blocks, grep/api index helpers;
@@ -190,7 +190,7 @@ Order by coupling/risk (pure/leaf first):
   `explain_error_origin`, `oracle_missing_module_context`,
   `inline_unknowns_context`.
 
-### 4b. Editing and workspace operations (`tools/harness/editing/`)
+### 4b. Editing and workspace operations (`harness/editing/`)
 - edit normalization/salvage/template-echo: `salvage_edits`,
   `is_template_echo_edit`, `_structured_edit`, `_fuzzy_replace`,
   `_normalized_replace`, `parse_unified_diff`, `apply_unified_diff`;
@@ -202,7 +202,7 @@ Order by coupling/risk (pure/leaf first):
   `parse_revert_directive`, `apply_revert_directive`;
 - branching: `branch_snapshot`, `merge_branch_changes`, `validate_merged_tree`.
 
-### 4c. Static analysis, preflight, and fixers (`tools/harness/analysis/`)
+### 4c. Static analysis, preflight, and fixers (`harness/analysis/`)
 - symbol inventory/undefined analysis: `required_symbol_inventory`,
   `extract_required_symbols`, `_undefined_*`, `_collect_*`,
   `lost_symbols_against_baseline`, public headers;
@@ -219,7 +219,7 @@ Order by coupling/risk (pure/leaf first):
 - move `task_plugin*` handling out/deleted (decoupled harness no longer allows
   task plugins; see `HARNESS_DECOUPLING.md`).
 
-### 4d. Runtime/server/transport (`tools/harness/runtime/`)
+### 4d. Runtime/server/transport (`harness/runtime/`)
 - server command/start/warmup/slot actions/context fork/delete;
 - `SlotPool`, `StageGate`, `AttemptPhaseSync`, `RequestBroker`,
   `SharedRuntime`, prefetch job lifecycle;
@@ -227,7 +227,7 @@ Order by coupling/risk (pure/leaf first):
   `chat_reasoning`, `chat_raw_transcript`, `chat_for_design`,
   `json_obj_lenient`, safe reply wrappers.
 
-### 4e. Repair orchestration support (`tools/harness/repair/`)
+### 4e. Repair orchestration support (`harness/repair/`)
 - `repair_once`, strategies/messages, failure hint builders,
   `parse_self_review`, `stub_failure_related`, prefetch helpers.
 
@@ -243,7 +243,7 @@ golden snapshots unchanged.
 
 ## Phase 5 — Split `run()` / `execute_phase()` (high risk, do last)
 
-Introduce `tools/harness/phase/{planner,executor}.py`:
+Introduce `harness/phase/{planner,executor}.py`:
 
 - `run(ws, task, log, ...)` becomes a ~100-line composition root creating
   `RunContext`/`RunState` and delegating;
@@ -269,7 +269,7 @@ existing single-writer rule respected while editing.
 
 ## Phase 6 — Split `longscope_task.py` into runner modules
 
-Create `tools/harness/runner/`:
+Create `harness/runner/`:
 
 - `task_loader.py`: `load_task`, task schema/lint validation, `seed_workspace`,
   `copy_tests`, `overlay_reference`, reference tree/corpus loading;
@@ -370,9 +370,9 @@ done. Summary:
     (includes purity, hardening contracts, edit guards, gates, failure replay,
     oracle, contract repair, task runner, harness core, support modules, CLI
     scripts, refactor/ratchet/task-linter tests);
-  - `tools/test_harness_purity.py` and `tools/harness/quality_ratchet.py`
+  - `tools/test_harness_purity.py` and `harness/quality_ratchet.py`
     green (ratchet non-increasing; new modules start at 0);
-  - `tools/harness/runner/task_lint.py` ok for all bundles;
+  - `harness/runner/task_lint.py` ok for all bundles;
   - fake-model golden integration cases unchanged;
   - relevant audit/probe/model-failure suites from `CODE_QUALITY.md` §3.2;
   - GUI suites via `buildchain\gui-venv\Scripts\python.exe` when GUI touched;
@@ -441,7 +441,7 @@ Baseline and phase 0/1 groundwork:
 
 Phase 2 (configuration and context):
 
-- Added `tools/harness/{__init__,config,context}.py`.
+- Added `harness/{__init__,config,context}.py`.
   - `HarnessConfig.from_env()` centralizes typed config for server/execution/
     prompt/paths groups and compatibility accessors for not-yet-typed flags.
   - Dynamic repository root discovery (`HARNESS_ROOT` override or
@@ -471,13 +471,13 @@ Phase 3 (contract_repair package):
 
 Phase 4b/4c (leaf modules extracted from longscope_twoagent.py):
 
-- Added `tools/harness/editing.py` (~1,395 lines): edit template-echo/salvage,
+- Added `harness/editing.py` (~1,395 lines): edit template-echo/salvage,
   structured edits/fuzzy replacement, doc/dup guards, unified diff,
   path-grammar/version helpers, checkpoints/restore/revert, branch
   snapshot/merge/validate, lenient JSON parsing. `longscope_twoagent.py`
   keeps call-through facades and legacy constant aliases (`_DOC_LOCAL`,
   etc.) so monkeypatching/tests remain compatible.
-- Added `tools/harness/analysis.py` (~2,312 lines): symbol inventory/analysis,
+- Added `harness/analysis.py` (~2,312 lines): symbol inventory/analysis,
   undefined-name/static-type checks, mypy helpers, preflight contract checks,
   import/name/export deterministic fixers, provenance helper. Legacy wrappers
   preserved; `record_journal_change`/`add_import_name`/
@@ -489,7 +489,7 @@ Phase 4b/4c (leaf modules extracted from longscope_twoagent.py):
 
 Phase 6 partial (task loader extraction):
 
-- Added `tools/harness/runner/task_loader.py` (~195 lines): `load_task`,
+- Added `harness/runner/task_loader.py` (~195 lines): `load_task`,
   `copy_ignore`, `seed_workspace`, `copy_tests`, `overlay_reference`,
   `build_reference_tree`, `load_corpus_for_run`.
 - `longscope_task.py` (now ~2,176 lines) keeps compatibility wrappers that
@@ -536,13 +536,13 @@ Deferred / follow-up work:
 Runtime and prompting/context clusters extracted from
 `tools/longscope_twoagent.py`:
 
-- Added `tools/harness/compat.py` (`132` lines): `CallProxy`,
+- Added `harness/compat.py` (`132` lines): `CallProxy`,
   `ExternalProxy`, `legacy_value`, `legacy_callable`, `is_original`. This
   preserves module-level monkeypatch compatibility for moved functions:
   legacy `ta.*` facades call the implementation directly (so captured
   `orig = ta.fn` keeps working after monkeypatching), while moved internals
   resolve current `ta.*` overrides at call time.
-- Added `tools/harness/runtime/`:
+- Added `harness/runtime/`:
   - `server.py` (~509 lines): env/model/server lifecycle, slot actions,
     priming/warmup, slot info/LRU eviction, context list helper.
   - `slots.py` (~483 lines): context create/fork/delete helpers, `_SlotLease`,
@@ -552,7 +552,7 @@ Runtime and prompting/context clusters extracted from
     broker registry/register/unregister/lookup.
   - `transport.py` (~689 lines): cancellable HTTP JSON, `/completion` chat,
     streaming JSON scanner, post/native chat/reasoning/transcript helpers.
-- Added `tools/harness/prompting/`:
+- Added `harness/prompting/`:
   - `parsing.py` (~166 lines): safe reply/model-reply wrappers, JSON dicts,
     edit-list coercion, phase sort helpers, unknowns-only check.
   - `files.py` (~973 lines): live files, baseline diffs, API index/grep/read
@@ -598,7 +598,7 @@ Verification run (2026-12-25, after phase 4a/4d):
 
 ## Implementation log addendum (2026-12-25, Phase 4e)
 
-Repair-orchestration helpers extracted into `tools/harness/repair/`:
+Repair-orchestration helpers extracted into `harness/repair/`:
 
 - Added `prompts.py` (`519` lines): `classify_rejection`,
   `STRATEGY_BY_CATEGORY`, `REPAIR_STRATEGY_TEXTS`, `strategy_text`,
@@ -635,24 +635,24 @@ Verification run (2026-12-25, after phase 4e):
 
 ## Implementation log addendum (2026-12-25, Phase 5)
 
-`run()` and nested `execute_phase()` extracted into `tools/harness/phase/`:
+`run()` and nested `execute_phase()` extracted into `harness/phase/`:
 
 - Extended `harness.context.RunState` with explicit `shared` state mapping and
   `phase_contexts`; `RunState`/`RunContext` were already available from
   phase 2.
-- Added `tools/harness/phase/runner.py` (~972 lines): public `run()` entrypoint.
+- Added `harness/phase/runner.py` (~972 lines): public `run()` entrypoint.
   It now creates explicit `RunState`/`RunContext` at entry, records config,
   and delegates every phase to the executor through a small local adapter that
   constructs a `PhaseContext` and passes `run_state`/`phase_ctx`.
   Legacy module globals are synchronized at run entry for monkeypatch
   compatibility during the incremental migration.
-- Added `tools/harness/phase/executor.py` (~3,594 lines): top-level
+- Added `harness/phase/executor.py` (~3,594 lines): top-level
   `execute_phase(...)` implementation with explicit keyword-only
   `run_state: RunState` and `phase_ctx: PhaseContext`. Free variables from the
   former closure are bound from `RunState.shared`; mutated `bad_path_seen`
   state is written back to shared state before return; `PhaseContext` is
   recorded in `run_state.phase_contexts`.
-- Added `tools/harness/phase/__init__.py`.
+- Added `harness/phase/__init__.py`.
 - `tools/longscope_twoagent.py` reduced from ~7,092 to ~2,692 physical lines;
   `run` is exposed through a `_legacy_facade` compatibility alias.
 
@@ -685,16 +685,16 @@ Phase 6 (runner extraction + task-bundle linter):
 
 - Moved task-runner functions out of `tools/longscope_task.py` (now ~287
   lines, globals/constants + facades + task_loader wrappers):
-  - `tools/harness/runner/process.py` (~330 lines): env/gpuq helpers, xdist
+  - `harness/runner/process.py` (~330 lines): env/gpuq helpers, xdist
     detection, process-tree kill, `_run_to_file`, `run_pytest`.
-  - `tools/harness/runner/gates.py` (~884 lines): plan validation, gate cache
+  - `harness/runner/gates.py` (~884 lines): plan validation, gate cache
     fingerprint, auto targets, phase/hidden/task gates, `run_gates`.
-  - `tools/harness/runner/attempts.py` (~830 lines): phase-unresolved
+  - `harness/runner/attempts.py` (~830 lines): phase-unresolved
     wrappers, deadline helper, attempt lifecycle and `_run_attempt_impl`.
-  - `tools/harness/runner/cli.py` (~275 lines): `main()` CLI implementation.
-  - `tools/harness/runner/task_loader.py` (~195 lines): task loading, seeding,
+  - `harness/runner/cli.py` (~275 lines): `main()` CLI implementation.
+  - `harness/runner/task_loader.py` (~195 lines): task loading, seeding,
     copy tests, reference overlay/build, corpus loading.
-  - `tools/harness/runner/task_lint.py`: task-bundle schema linter validating
+  - `harness/runner/task_lint.py`: task-bundle schema linter validating
     task.json fields, phases/deps/cycles, visible/hidden/reference assets,
     phase test maps, relations EXPECTED_KIND coverage, and corpus golden
     captures; all 11 existing bundles pass.
@@ -709,23 +709,23 @@ Phase 7 (cleanup / ratchet / docs):
   `harness/runner/attempts.py`, `harness/runner/cli.py`,
   `longscope_task.py`, `task_loader.py`, and `replay_workspace.py`;
   updated `HARNESS_DECOUPLING.md` and purity-test docs.
-- Added `tools/harness/quality_ratchet.py`: per-module broad-exception
+- Added `harness/quality_ratchet.py`: per-module broad-exception
   baseline ratchet + regression test.
-- Synced `README.md` and `ARCHITECTURE.md` to the new `tools/harness/` layout
+- Synced `README.md` and `ARCHITECTURE.md` to the new `harness/` layout
   and pointed historical architecture notes to `HARNESS_REFACTOR_PLAN.md`.
 
 Phase 8 (subsystem splits; invariant generator intentionally deferred):
 
 - Design: moved design-stage functions from `tools/design.py` into
-  `tools/harness/design/stage.py` (~1,790 lines, 28 functions) with
+  `harness/design/stage.py` (~1,790 lines, 28 functions) with
   legacy globals sync + compatibility facades; `tools/design.py` now holds
   constants/prompt metadata + facades.
 - GUI: moved headless GUI config/preview/diff functions from
-  `tools/gui_config.py` into `tools/harness/gui/config.py` (~1,025 lines, 42
+  `tools/gui_config.py` into `harness/gui/config.py` (~1,025 lines, 42
   functions) with legacy sync + facades; added
-  `tools/harness/gui/controller.py` headless controller/service layer and
+  `harness/gui/controller.py` headless controller/service layer and
   tests. Moved the Qt widgets/main window implementation out of
-  `tools/harness_gui.py` into `tools/harness/gui/widgets.py` (~3,598 lines);
+  `tools/harness_gui.py` into `harness/gui/widgets.py` (~3,598 lines);
   `tools/harness_gui.py` is now a thin compatibility/launcher facade (~28
   lines) and MainWindow delegates launch/monitor/result/diff/event/log
   services to `harness.gui.controller`. Headless controller tests added in
@@ -756,7 +756,7 @@ Verification (2026-12-25, final state after GUI controller/widget split):
   -q --no-header -p no:cacheprovider
 # 310 passed in 21.94s
 
-& '..\whack-26\.venv\Scripts\python.exe' tools\harness\runner\task_lint.py
+& '..\whack-26\.venv\Scripts\python.exe' harness\runner\task_lint.py
 # "ok": true, 11 task bundles, errors []
 ```
 
@@ -819,7 +819,7 @@ Verification (2026-12-25, code commit `33dd6e2` before doc-only update):
 
 ## Implementation log addendum (2026-12-25, recovery fixes + module-size ratchet)
 
-- Added module-size enforcement to `tools/harness/quality_ratchet.py`:
+- Added module-size enforcement to `harness/quality_ratchet.py`:
   `MODULE_LINE_CAP = 1000` applies to new/under-cap harness and facade modules;
   `MODULE_LINE_BASELINE` freezes legacy oversized modules at their recorded
   physical line counts so they cannot grow (only intentionally shrink). Any

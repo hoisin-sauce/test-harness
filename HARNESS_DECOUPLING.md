@@ -9,7 +9,7 @@ the current package layout.
 ## Rule
 
 Core harness modules (the runtime/GUI/design entrypoints under `tools/` and the
-local modules they import, including `tools/harness/` subpackages,
+local modules they import, including `harness/` subpackages,
 `contract_repair/`, `longscope_task.py`, `longscope_twoagent.py`,
 `gui_config.py`, `harness_gui.py`, `design.py`, `oracle.py`, `mutation.py`,
 `run_all_e2e_tasks.py`, `workspace_guard.py`, etc.) must stay generic and must
@@ -72,7 +72,7 @@ $py = '..\whack-26\.venv\Scripts\python.exe'
 & $py -c "import sys; sys.path.insert(0,'tools'); from harness.quality_ratchet import check_ratchet; r=check_ratchet(); print(r['ok'], r['total'], r['violations']); assert r['ok']"
 
 # task bundle lint (all bundles must be ok with no errors)
-& $py tools\harness\runner\task_lint.py
+& $py harness\runner\task_lint.py
 
 # required fast CPU suite
 & $py tools\run_cpu_checks.py

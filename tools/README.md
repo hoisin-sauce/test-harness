@@ -39,7 +39,7 @@ $py = '..\whack-26\.venv\Scripts\python.exe'
 # focused guardrails
 & $py -m pytest tools\test_harness_purity.py -q
 & $py -c "import sys; sys.path.insert(0,'tools'); from harness.quality_ratchet import check_ratchet; r=check_ratchet(); print(r['ok'], r['total'], r['violations']); assert r['ok']"
-& $py tools\harness\runner\task_lint.py
+& $py harness\runner\task_lint.py
 ```
 
 Additional audit/probe/model-failure suites and PySide6 GUI suites (via

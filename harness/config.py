@@ -77,8 +77,8 @@ def default_harness_root() -> Path:
     env = os.environ.get("HARNESS_ROOT", "").strip()
     if env:
         return Path(env).resolve()
-    # tools/harness/config.py -> tools -> <whack-arch root>
-    return Path(__file__).resolve().parents[2]
+    # harness/config.py -> harness package dir -> <whack-arch root>
+    return Path(__file__).resolve().parents[1]
 
 
 def get_env(name: str, default: str | None = None,

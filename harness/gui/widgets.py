@@ -47,8 +47,8 @@ from PySide6.QtWidgets import (
     QStyle, QTabWidget, QTextBrowser, QTextEdit, QTreeWidget, QTreeWidgetItem,
     QVBoxLayout, QWidget,
 )
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path[:0] = [str(Path(__file__).resolve().parents[2]),
+                str(Path(__file__).resolve().parents[2] / "tools")]
 import agent_log as alog  # noqa: E402
 import docs_builder as db  # noqa: E402
 import gui_config as gc  # noqa: E402

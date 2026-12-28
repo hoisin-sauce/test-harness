@@ -25,7 +25,9 @@ from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parent
 ROOT = TOOLS.parent
-sys.path.insert(0, str(TOOLS))
+for _path in (TOOLS, ROOT):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
 
 import longscope_task as lt  # noqa: E402
 import longscope_twoagent as ta  # noqa: E402

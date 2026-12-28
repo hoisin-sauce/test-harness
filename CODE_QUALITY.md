@@ -33,13 +33,13 @@ and the exact quality gates.
    hidden-test isolation, or assertions to make a run pass.
 4. **No new broad exception handlers or module growth in maintained harness
    code.** Catch specific exception types. The maintainability ratchet in
-   `tools/harness/quality_ratchet.py` must stay green: per-module broad
+   `harness/quality_ratchet.py` must stay green: per-module broad
    `except Exception` / `BaseException` / bare-handler counts may only fall
    (new harness modules start at zero), and physical module line counts are
    enforced separately (see rule 5). Only lower baseline numbers when
    intentionally refactoring.
 5. **Keep architecture modular and layered.**
-   - New harness code belongs in the appropriate `tools/harness/` package
+   - New harness code belongs in the appropriate `harness/` package
      (`runtime`, `prompting`, `editing`, `analysis`, `repair`, `phase`,
      `runner`, `gui`, `design`) or `tools/contract_repair/`.
    - Legacy top-level modules (`tools/longscope_twoagent.py`,
@@ -55,7 +55,7 @@ and the exact quality gates.
      shrink, never grow). If a fix would grow a frozen/over-cap module, extract
      the new logic into a new focused module. Staged refactoring of the
      remaining legacy monoliths should lower the frozen baselines over time.
-   - Configuration reads belong in `tools/harness/config.py`; pass explicit
+   - Configuration reads belong in `harness/config.py`; pass explicit
      state through `RunContext` / `RunState` / `PhaseContext` instead of new
      scattered globals or hardcoded machine roots.
    - GUI widgets stay separated from controller/config/service logic; core
@@ -121,7 +121,7 @@ Rules for changes:
   callers and documenting it.
 - **Task bundles:** new task data belongs under `buildchain/longscope/<task>/`
   (or staging per current sweep policy) and must pass
-  `tools/harness/runner/task_lint.py`. No task-specific code in `tools/`.
+  `harness/runner/task_lint.py`. No task-specific code in `tools/`.
 - **Invariant generator:** porting of `tools/invariant*.py` into the refactored
   package layout is intentionally deferred until the user requests it; do not
   mix that port into unrelated work. Any future port must follow the same
@@ -160,7 +160,7 @@ keep them green):
 & $py -c "import sys; sys.path.insert(0,'tools'); from harness.quality_ratchet import check_ratchet; r=check_ratchet(); print(r['ok'], r['total'], r['violations'], r['line_violations'], r['line_cap']); assert r['ok']"
 
 # Task bundle schema/asset/relation/corpus linter
-& $py tools\harness\runner\task_lint.py
+& $py harness\runner\task_lint.py
 ```
 
 ### 3.2 Additional suites for relevant changes

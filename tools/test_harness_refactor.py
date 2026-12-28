@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -85,6 +86,19 @@ def test_twoagent_legacy_env_helpers_use_config(monkeypatch):
     assert ta.error_origin_turn_enabled() is True
     assert ta.error_origin_max_per_phase() == 5
     assert ta.deadline_passed() is False
+
+
+def test_harness_package_lives_at_repo_root_and_direct_entrypoints_bootstrap():
+    assert (ROOT / "harness" / "__init__.py").is_file()
+    assert (ROOT / "harness" / "config.py").is_file()
+    assert not (TOOLS / "harness").exists()
+    assert default_harness_root() == ROOT
+    for script in (TOOLS / "longscope_task.py",
+                   ROOT / "harness" / "runner" / "task_lint.py"):
+        proc = subprocess.run(
+            [sys.executable, str(script), "--help"],
+            cwd=str(ROOT.parent), capture_output=True, text=True, timeout=60)
+        assert proc.returncode == 0, f"{script}: {proc.stderr}"
 
 
 def test_core_roots_are_dynamic_and_not_hardcoded():
@@ -236,7 +250,7 @@ def test_gui_controller_headless_services_and_thin_ui(tmp_path, monkeypatch):
     gui_src = (TOOLS / "harness_gui.py").read_text(encoding="utf-8")
     assert len(gui_src.splitlines()) < 100
     assert "harness.gui.widgets" in gui_src
-    assert (TOOLS / "harness" / "gui" / "widgets.py").is_file()
+    assert (ROOT / "harness" / "gui" / "widgets.py").is_file()
 
     assert "Starting run" in controller.live_status_for_event({
         "event": "run_start", "task": "ls1", "mode": "agent",
@@ -471,25 +485,25 @@ def test_module_size_ratchet_caps_new_modules_and_freezes_legacy(tmp_path):
     from harness import quality_ratchet as qr
 
     root = tmp_path
-    h = root / "tools" / "harness"
+    h = root / "harness"
     h.mkdir(parents=True)
     (h / "small.py").write_text("x = 1\n", encoding="utf-8")
     (h / "big.py").write_text("x = 1\n" * 6, encoding="utf-8")
     (h / "legacy.py").write_text("x = 1\n" * 5, encoding="utf-8")
     rep = qr.check_module_size(
-        root, cap=5, baseline={"tools/harness/legacy.py": 5})
+        root, cap=5, baseline={"harness/legacy.py": 5})
     assert rep["ok"] is False
     assert any("big.py" in v and "module cap 5" in v for v in rep["violations"])
     assert not any("legacy.py" in v or "small.py" in v
                    for v in rep["violations"])
     (h / "legacy.py").write_text("x = 1\n" * 6, encoding="utf-8")
     rep2 = qr.check_module_size(
-        root, cap=5, baseline={"tools/harness/legacy.py": 5})
+        root, cap=5, baseline={"harness/legacy.py": 5})
     assert any("legacy.py" in v and "frozen legacy baseline" in v
                for v in rep2["violations"])
 
     real = qr.check_ratchet()
     assert real["ok"] is True, (real["violations"], real["line_violations"])
     assert real["line_cap"] == 1000
-    assert (real["line_baseline"]["tools/harness/phase/executor.py"]
-            >= real["line_counts"]["tools/harness/phase/executor.py"])
+    assert (real["line_baseline"]["harness/phase/executor.py"]
+            >= real["line_counts"]["harness/phase/executor.py"])

@@ -8,7 +8,7 @@ turns out to be wrong, rejected, or causes a regression.
 > `HARNESS_DECOUPLING.md` is the purity rule and `HARNESS_IMPROVEMENT.md` is the
 > failure-replay/verification workflow. Every future agent must keep
 > `tools/run_cpu_checks.py`, `tools/test_harness_purity.py`,
-> `tools/harness/quality_ratchet.py`, and `tools/harness/runner/task_lint.py`
+> `harness/quality_ratchet.py`, and `harness/runner/task_lint.py`
 > green, preserve compatibility facades/contracts, and add regression tests for
 > every failure.
 

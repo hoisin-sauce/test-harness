@@ -34,6 +34,7 @@ SERVER_DEFAULT = ROOT / "buildchain" / "build-hip-kvc-opt" / "bin" / "llama-serv
 
 
 # --- compatibility facades (implementation lives in harness) ---
+sys.path[:0] = [str(ROOT), str(TOOLS)]
 import harness.gui.config as _new_mod
 
 def _legacy_facade(name, target):

@@ -10,7 +10,7 @@ for a 322-file / 1,506-test Python repo. No cloud LLM or embedding inference.
 > ratchet green, and update docs with behavior changes.
 
 > **Harness code layout (2026-12-25 refactor):** the longscope harness is
-> implemented under `tools/harness/` (`config`, `context`, `compat`, `runtime/`,
+> implemented under `harness/` (`config`, `context`, `compat`, `runtime/`,
 > `prompting/`, `analysis`, `editing`, `repair/`, `phase/`, `runner/`, `gui/`,
 > `design/`), with legacy top-level modules (`longscope_twoagent.py`,
 > `longscope_task.py`, `design.py`, `harness_gui.py`, `gui_config.py`,

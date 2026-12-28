@@ -30,11 +30,11 @@ The hardening work packages were partially/fully implemented already (new files 
    defaults, comments, or heuristics in core `tools/`), preserve compatibility
    facades and CLI/env/result schemas, add regression tests for every failure,
    never add broad `except Exception`/bare handlers (ratchet in
-   `tools/harness/quality_ratchet.py`), keep fixer metadata/order in
+   `harness/quality_ratchet.py`), keep fixer metadata/order in
    `contract_repair/registry.py`, and update docs with behavior changes.
    Required gates: `tools/run_cpu_checks.py`,
    `tools/test_harness_purity.py`, `quality_ratchet.py`, and
-   `tools/harness/runner/task_lint.py`; use the relevant audit/probe/GUI
+   `harness/runner/task_lint.py`; use the relevant audit/probe/GUI
    suites in `CODE_QUALITY.md` §3.2/3.3.
 1. **Read before editing.** Inspect the current code and the planning document; do not overwrite unrelated work. Leave concurrent working-tree changes you did not make untouched and out of your commit.
 2. **Work from the project root** for all checks:
@@ -62,7 +62,7 @@ The hardening work packages were partially/fully implemented already (new files 
    - **Only then run the full e2e sweep.** If it fails on a format/parse/activation error, add a regression test for that exact failure before rerunning.
    - **No full sweep as the first integration test.** A failure that a 1-second parser/contract test could catch must be caught there first.
    - **Resume from the failing checkpoint before a fresh run:** after an e2e failure, restore the run's checkpoint from the logged journal (`tools/replay_workspace.py` / `replay_journal.py`, or `tools/resume_phase_from_checkpoint.py --task <id> --journal <path> --stop-after <seq> --phase <N>`) and re-run only the failing/remaining phase(s) with the fix. Run a fresh full sweep only after the resumed checkpoint passes or the remaining failure is understood.
-10. **GUI policy:** the Qt GUI lives under `tools/harness/gui/` with
+10. **GUI policy:** the Qt GUI lives under `harness/gui/` with
     controller/config/service logic separated from widgets (`tools/harness_gui.py`
     is a thin launcher/facade). Run GUI tests with
     `buildchain\gui-venv\Scripts\python.exe` per `CODE_QUALITY.md` §3.2; non-GUI
@@ -249,7 +249,7 @@ $py = '..\whack-26\.venv\Scripts\python.exe'
 & $py tools\run_cpu_checks.py
 & $py -m pytest tools\test_harness_purity.py -q
 & $py -c "import sys; sys.path.insert(0,'tools'); from harness.quality_ratchet import check_ratchet; r=check_ratchet(); print(r['ok'], r['total'], r['violations']); assert r['ok']"
-& $py tools\harness\runner\task_lint.py
+& $py harness\runner\task_lint.py
 
 & $py -m pytest `
   tools\test_audit_core_safety.py `

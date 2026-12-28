@@ -20,12 +20,12 @@ Repository root: `Z:\ivy-harness\research\bench\whack-arch`
    pass after; don't weaken/delete/skip assertions, security checks, hidden-test
    isolation, or provenance to get green.
 4. **Don't add broad exception handlers (`except Exception`/bare) or grow
-   oversized modules.** `tools/harness/quality_ratchet.py` enforces per-module
+   oversized modules.** `harness/quality_ratchet.py` enforces per-module
    exception baselines and module size (new/under-cap modules <= 1,000 physical
    lines; frozen legacy over-cap modules may not grow). Catch specific
    exceptions and extract new helpers into small modules; update a baseline
    only when intentionally lowering it.
-5. **Follow the package architecture.** New code goes into `tools/harness/<area>/`
+5. **Follow the package architecture.** New code goes into `harness/<area>/`
    or `tools/contract_repair/`; top-level modules are compatibility facades.
    Avoid new monoliths/functions >~200 lines, keep config in
    `harness/config.py`, pass state via `RunContext`/`PhaseContext`, and keep GUI
@@ -59,7 +59,7 @@ Also keep these green:
 ```powershell
 & $py -m pytest tools\test_harness_purity.py -q
 & $py -c "import sys; sys.path.insert(0,'tools'); from harness.quality_ratchet import check_ratchet; r=check_ratchet(); print(r['ok'], r['total'], r['violations']); assert r['ok']"
-& $py tools\harness\runner\task_lint.py
+& $py harness\runner\task_lint.py
 ```
 
 For runner/phase/analysis/prompting/runtime/repair changes, run the audit and
@@ -97,3 +97,4 @@ GPU/model work must go through `gpuq`.
 7. `buildchain/LONG_SCOPE_PLANNING.md`, `buildchain/GS_TASKS_DESIGN.md`,
    `buildchain/DESIGN_CONTRACT_CODESIGN.md`, `buildchain/GUI_TEST_SUITE.md`,
    `tools/REPO_INDEX_SKILL.md` — subsystem/task authoring notes.
+8. `HARNESS_ADAPTER_REMOVAL.md` — legacy adapter inventory and removal plan.

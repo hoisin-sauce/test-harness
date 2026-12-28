@@ -40,7 +40,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BUILDCHAIN = ROOT / "buildchain"
 TOOLS = ROOT / "tools"
-for _p in (str(TOOLS), str(BUILDCHAIN)):
+for _p in (str(ROOT), str(TOOLS), str(BUILDCHAIN)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 

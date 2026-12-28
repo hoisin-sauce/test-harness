@@ -145,6 +145,11 @@ def replay(journal_path: str | Path, *, baseline: str | Path | None = None,
             if not sp.is_absolute():
                 sp = (journal_path.parent / sp).resolve()
             base = sp
+    if (base is None or not base.is_dir()) and journal_path.name.endswith(".jsonl"):
+        sibling = journal_path.with_name(
+            journal_path.name[:-len(".jsonl")] + ".baseline")
+        if sibling.is_dir():
+            base = sibling
     if base is None or not base.is_dir():
         return {"ok": False, "error": f"baseline directory not found: {base}"}
     if out_dir is None:

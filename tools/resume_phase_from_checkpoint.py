@@ -143,6 +143,8 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--task", required=True)
     ap.add_argument("--journal", required=True)
+    ap.add_argument("--baseline", default=None,
+                    help="explicit baseline snapshot directory for journal replay")
     ap.add_argument("--out", default=None,
                     help="restored workspace directory (default: temp dir)")
     ap.add_argument("--force", action="store_true")
@@ -164,7 +166,7 @@ def main(argv: list[str] | None = None) -> int:
     if not out_dir.is_absolute():
         out_dir = (ROOT / out_dir).resolve()
     replay = rj.replay(
-        Path(args.journal), out_dir=out_dir,
+        Path(args.journal), baseline=args.baseline, out_dir=out_dir,
         stop_before=args.stop_before, stop_after=args.stop_after,
         force=bool(args.force))
     print(json.dumps({"checkpoint_replay": replay}, indent=1), flush=True)

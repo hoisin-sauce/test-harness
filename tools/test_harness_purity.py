@@ -22,6 +22,8 @@ TASKS_DIR = ROOT / "buildchain" / "longscope"
 ENTRYPOINTS = [
     "longscope_task.py",
     "longscope_twoagent.py",
+    "run_tasks.py",
+    "run_all_e2e_tasks.py",
     "harness_gui.py",
     "gui_config.py",
     "design.py",
@@ -30,7 +32,6 @@ ENTRYPOINTS = [
     "replay_journal.py",
     "replay_workspace.py",
     "resume_phase_from_checkpoint.py",
-    "run_all_e2e_tasks.py",
     "failure_replay.py",
     "run_journal.py",
     "workspace_guard.py",

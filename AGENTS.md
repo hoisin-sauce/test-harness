@@ -97,4 +97,5 @@ GPU/model work must go through `gpuq`.
 7. `buildchain/LONG_SCOPE_PLANNING.md`, `buildchain/GS_TASKS_DESIGN.md`,
    `buildchain/DESIGN_CONTRACT_CODESIGN.md`, `buildchain/GUI_TEST_SUITE.md`,
    `tools/REPO_INDEX_SKILL.md` — subsystem/task authoring notes.
-8. `HARNESS_ADAPTER_REMOVAL.md` — legacy adapter inventory and removal plan.
+8. `TASK_RUN_CLI.md` — central task/kernel/restore CLI usage and output layout.
+9. `HARNESS_ADAPTER_REMOVAL.md` — legacy adapter inventory and removal plan.

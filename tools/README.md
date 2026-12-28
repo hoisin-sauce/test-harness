@@ -6,18 +6,20 @@ a layout/command index.
 
 ## Layout
 
+- `run_tasks.py`: central CLI for listing kernels/tasks, running task/kernel
+  matrices, and restoring checkpoints (see `../TASK_RUN_CLI.md`).
 - `longscope_task.py`, `longscope_twoagent.py`, `design.py`, `harness_gui.py`,
   `gui_config.py`, `contract_repair/`: public entrypoints and compatibility
   facades. Preserve legacy import names, monkeypatch points, CLI/env/result
   contracts.
-- `harness/`: maintained package implementation:
+- Repository-root `../harness/`: maintained package implementation:
   - `config.py`, `context.py`, `compat.py`
   - `runtime/` (server, slots, concurrency, transport)
   - `prompting/` (context, files, prompts, protocol, parsing)
   - `editing.py`, `analysis.py`, `repair/`
   - `phase/` (`runner.py`, `executor.py`)
   - `runner/` (`task_loader.py`, `process.py`, `gates.py`, `attempts.py`,
-    `cli.py`, `task_lint.py`)
+    `cli.py`, `task_lint.py`, central run CLI/restore modules)
   - `design/`, `gui/` (`config.py`, `controller.py`, `widgets.py`)
   - `quality_ratchet.py` (broad-exception baseline/gate)
 - `contract_repair/`: generic evidence-driven fixers by concern module plus

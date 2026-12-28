@@ -106,6 +106,22 @@ def test_json_obj_lenient_repairs_truncation():
     assert obj["phases"] == [{"id": 1, "goal": "x"}]
 
 
+def test_json_obj_lenient_accepts_fenced_json_with_braces_in_strings():
+    raw = (
+        "```json\n"
+        '{"tests": [{"name": "test_braces", "kind": "property", '
+        '"code": "def test_braces():\\n    text = {\\\"a\\\": 1}\\n'
+        '    assert \\\"}\\\" in text"}]}\n'
+        "```"
+    )
+    obj = it.json_obj_lenient(raw)
+    assert isinstance(obj, dict)
+    assert len(obj["tests"]) == 1
+    parsed = it.parse_generation(raw)
+    assert parsed and len(parsed["tests"]) == 1
+    assert "assert" in parsed["tests"][0]["code"]
+
+
 def test_parse_generation_normalizes_old_and_new_shapes():
     old = it.parse_generation(json.dumps(GOOD))
     assert len(old["tests"]) == 1 and old["tests"][0]["kind"] == "positive"
@@ -496,11 +512,22 @@ META_MUTATIONS = [
 
 @pytest.mark.parametrize("name,find,repl,selector", META_MUTATIONS)
 def test_meta_suite_catches_generator_bug(tmp_path, name, find, repl, selector):
-    src = Path(__file__).resolve().parent / "invariant_tests.py"
-    mod = src.read_text(encoding="utf-8")
-    assert find in mod, f"mutation anchor missing for {name}"
-    (tmp_path / "invariant_tests.py").write_text(
-        mod.replace(find, repl, 1), encoding="utf-8")
+    tools_dir = Path(__file__).resolve().parent
+    repo_root = tools_dir.parent
+    pkg_dir = repo_root / "harness" / "invariant"
+    candidates = [p for p in pkg_dir.glob("*.py")
+                  if find in p.read_text(encoding="utf-8")]
+    assert candidates, f"mutation anchor missing for {name}"
+    # Run against an isolated copy of the facade + package so the mutation is
+    # actually loaded by the copied test process.
+    shutil.copy(tools_dir / "invariant_tests.py", tmp_path / "invariant_tests.py")
+    (tmp_path / "harness").mkdir(parents=True, exist_ok=True)
+    shutil.copy(repo_root / "harness" / "__init__.py",
+                tmp_path / "harness" / "__init__.py")
+    shutil.copytree(pkg_dir, tmp_path / "harness" / "invariant")
+    target = tmp_path / "harness" / "invariant" / candidates[0].name
+    mod = target.read_text(encoding="utf-8")
+    target.write_text(mod.replace(find, repl, 1), encoding="utf-8")
     shutil.copy(Path(__file__).resolve(), tmp_path / "test_invariant_tests.py")
     env = dict(os.environ)
     env["PYTHONDONTWRITEBYTECODE"] = "1"

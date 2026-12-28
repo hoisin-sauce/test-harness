@@ -1,0 +1,33 @@
+{
+ "schema": "harness-clarifications-v1",
+ "clarifications": [
+  {
+   "id": "Q1",
+   "question": "For non-str inputs, should parse_cents raise ValueError or TypeError?",
+   "answer": "Raise ValueError for every non-str input too (including None, numbers, bytes, lists and dicts), not TypeError. Outputs are always ints and inputs are never coerced."
+  },
+  {
+   "id": "Q2",
+   "question": "Are str subclasses accepted, and is surrounding whitespace trimmed?",
+   "answer": "Use isinstance(text, str), so str subclasses are accepted. Do not strip or tolerate surrounding whitespace anywhere; whitespace causes ValueError."
+  },
+  {
+   "id": "Q3",
+   "question": "What about a fractional part with one digit, a trailing dot, or more than two digits?",
+   "answer": "If a period appears, it must be followed by exactly two ASCII digits; '1.2', '1.' and '1.234' raise ValueError. With no period the fractional value is zero cents."
+  }
+ ],
+ "lookup": {
+  "For non-str inputs, should parse_cents raise ValueError or TypeError?": "Raise ValueError for every non-str input too (including None, numbers, bytes, lists and dicts), not TypeError. Outputs are always ints and inputs are never coerced.",
+  "Are str subclasses accepted, and is surrounding whitespace trimmed?": "Use isinstance(text, str), so str subclasses are accepted. Do not strip or tolerate surrounding whitespace anywhere; whitespace causes ValueError.",
+  "What about a fractional part with one digit, a trailing dot, or more than two digits?": "If a period appears, it must be followed by exactly two ASCII digits; '1.2', '1.' and '1.234' raise ValueError. With no period the fractional value is zero cents."
+ },
+ "by_id": {
+  "Q1": "Raise ValueError for every non-str input too (including None, numbers, bytes, lists and dicts), not TypeError. Outputs are always ints and inputs are never coerced.",
+  "Q2": "Use isinstance(text, str), so str subclasses are accepted. Do not strip or tolerate surrounding whitespace anywhere; whitespace causes ValueError.",
+  "Q3": "If a period appears, it must be followed by exactly two ASCII digits; '1.2', '1.' and '1.234' raise ValueError. With no period the fractional value is zero cents."
+ },
+ "question_aliases": {
+  "Should parse_cents raise ValueError for non-str inputs (e.g., int, None, bytes, float, list), or should it raise TypeError for non-str types and ValueError only for empty strings and grammar violations?": "Q1"
+ }
+}

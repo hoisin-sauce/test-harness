@@ -1,0 +1,247 @@
+{
+ "answers": {
+  "H10_luhn_valid": null,
+  "H11_split_evenly": null,
+  "H12_edit_distance": null,
+  "H13_parking_lot": "3c8d039dbf9e3c12fbae73acea6b58773b43d534ce394458f8e717d81c1174ef",
+  "H14_ledger_totals": "ecb21c280bd76e4394801f1b0121ae4dc71b85eb02929a482f916a8f44d1ed78",
+  "H15_parse_version": "49ef246276bd69a653f21523820aeb94bc51166306c25aabe0d1f698632f6023",
+  "H16_to_base": "c184660bb07c130dae0d08b08ec05cf826ff37268cb48ba8447f644739eb69ac",
+  "H17_shopping_cart": "03508c84ac855df9551b3d6b7992581e6e8346fb433c6ac00623d552fde499c6",
+  "H18_sched_time_slots": "cbbb38a4d3adc1546d21ec653414d0b338f8dee1d8c47bb053600e8ae0f6fa78",
+  "H19_topological_order": "90c58da581abb1ca2c900698dc0b5b5747040f8ee57471753efb9aaedd05d8d6",
+  "H1_recent_window": "5dfa446a2d939fac722a70d9554996ef1871548b52c51e59bd6e4624a92d62eb",
+  "H20_parse_cents": "97150c154d68c8b8735032a816a26b34af98c1a1606c5aa21d2034ab6e7a8015",
+  "H21_logbook": "064240d91109015c1ea9ac480ebd9d50b8067407b0e80d36cb7419b993ff9305",
+  "H22_tokenpkg": "2f9c6133ec1b8a49fbbef8f7abf1e003f31106aaeed01eefefb15d485b146891",
+  "H23_parse_date": "cc86b54bb386f01868145128c2912093a53f34f5b0ac1c3ffc6c36aa4c467d47",
+  "H24_fnv1a32": "ee39242a05b64e091da3c3467796d8a7c235bba89e6890264791ddd7d2aaeaeb",
+  "H2_discount_cents": null,
+  "H3_slugify": "9b2f70c9fecb69d04097ceb006d624e6c2fb2d22b8379b783475a9f0af6f0dca",
+  "H4_get_with_retries": "0780773b315e6064d29c3960ddfdb8e85fd540a8856ddb2ca30866d149b52eee",
+  "H5_window_limiter": "777a4c4a8fac84b0b525c599b20dac8529910cf325a881aee674d9d1abee1bb4",
+  "H6_interval_merge": null,
+  "H7_brackets_balanced": null,
+  "H8_run_length_encode": null,
+  "H9_transpose_matrix": null
+ },
+ "cases": {
+  "H10_luhn_valid": {
+   "gold_contract": "00c2f58f386b14dabda6b22fc069cc2e7d655f643cf112a6c5b9e68edcbdd42c",
+   "gold_files": "a86895b189bba179e95a7c72c3fc3fe9febfcdcb38a7331ae8b53bfa33768599",
+   "gold_mutations": "1b938345861d2581ed5aededacf7b259bcb86d4305b5cf8a9e283419b6b468c2",
+   "gold_tests": "2ef1e67af856a71880720be44e20dd59c7c2c19f91f1e9ce13a2d4d9401e30c1",
+   "reference_invariants": "328d3590f4648e54d4f117a1798c9ffbb49dfc325eb107975f7f6e73cfc855b8",
+   "spec": "ada2979a12c3aac5784e63b6970374239e036c6a8155480bee288d038e8442bc",
+   "visible_tests": "d92155c4ff029dcb0dc7fed37c0ba35efabb02d3b9bdc9a3d6e724cd9e77852b"
+  },
+  "H11_split_evenly": {
+   "gold_contract": "b7b2d5f928f59c77f820c71f09f51c52984a006429cdaf18b0e4e60b9920bfce",
+   "gold_files": "626da61d46bb5d08bf143295f6906921f233cc749c803952e09631c145264db9",
+   "gold_mutations": "52564ac2035c789f8847b7cfde05cc84ff022d43d5c258ca796ea45052a359f7",
+   "gold_tests": "27b0162c0217e03323b4f320c51d9e91af48f4d6eaa212066867001ec685de1e",
+   "reference_invariants": "e5845aa4450a47526f6d22933aacf465f694c1c659b19c901d1f15791e7782b2",
+   "spec": "c72d895dead5866239a26dfbc9e42b657d22c232c7672ffff55eaebb85df6fb4",
+   "visible_tests": "0660bef919242faa327227b23ab37550a15d86079ca4497ce0d2a920523154b5"
+  },
+  "H12_edit_distance": {
+   "gold_contract": "3d000bed9a5b81a641d42f439db11a8f019e4c6d350fac81b558cc46cf406afb",
+   "gold_files": "c7b0d5b44b8c5c9b3e74e07503ee0b8f11c11a3d77ff276a89ba07605d94786f",
+   "gold_mutations": "f49f1d450f5816d83ac57b9a89aa8ecce6098daabc633d909370e82b035a0aba",
+   "gold_tests": "45a704d9de425502fb73a9a32f86bacad7f3f4600b2b2279b0024e7c4408caad",
+   "reference_invariants": "f545928e6276f9f7c210757f55e00ee8532c90f8faea21dd174e08208b23227f",
+   "spec": "6806aa355f6e1752d4ef6c37be4d8ec234639f44beedf706045b9b5b7b0cb1e2",
+   "visible_tests": "a3e46b925760707bae3cc44742d301d3b39607ef1e9079ecbceda510c772c489"
+  },
+  "H13_parking_lot": {
+   "gold_contract": "07ca42839cf399140453592910f4661a960f1d697b6ab74a3fd87b699e0dda90",
+   "gold_files": "1a3c8d6d3c477084f825bfd00228083ae74bccef31afc56b60c9b065b9e51908",
+   "gold_mutations": "5a64da92d5361a96898d440881c66e3cc0f7b990e86817780ce430ba24ff1aa8",
+   "gold_tests": "835d9da925b280a6d8c262def9d2a3c0fd6b2cc3c9e41f8b793936b3e206f3a7",
+   "reference_invariants": "3006036e3da3c46a547d3e90d164b965aedd41edb697d35a8a0bc6c57e73f140",
+   "spec": "83f3e8c172af1cf01feccebf174f582157a1a38f67b875e0f638104528e63c0a",
+   "visible_tests": "62d909fdce1f085f90c9f00d49ef23358168b2b5d9764d2c31a46100b55ad3f8"
+  },
+  "H14_ledger_totals": {
+   "gold_contract": "2ba6e77a38d6bb3bb6fe39703d3e22a7e9e2ac35db19bc223880c60c7aef5240",
+   "gold_files": "be3b562ee5584b71cf60ce14b5c089c16f4c1d7fc6346313f3665c30b8cbea3e",
+   "gold_mutations": "9670d23f7c915418e063a8bd0e4c5de5326d1499d3dd0301d147d1d8e9195d86",
+   "gold_tests": "5d83bf9d030f97326da634179b7d1c7a6d50e9daa492c2225af96b287e9f857d",
+   "reference_invariants": "5d10c8a8c5434f60961c0ed38823c35d0c7304fe6a2525123e54a4be21716838",
+   "spec": "3d8c3d930d391d9967220ac445aef541d9faf511366b21e223800b4577fd5b41",
+   "visible_tests": "b508996fdbc2a6f3c74d6ce18ce55af8f3b71104150b85c2820541c850cdd39b"
+  },
+  "H15_parse_version": {
+   "gold_contract": "19a8cbc9ead382c71999b2de5cc479952d0e443f6d9391d75be1e4670a6ce111",
+   "gold_files": "a4ec0bf48307cc9616eb3ebc453cb0d4ea238734970e86cc373505d72e5ca599",
+   "gold_mutations": "8d4cda23e2e9e60bc184ecf277e4439f90e9b93447f8b70a330be02373a9d1d9",
+   "gold_tests": "852bbce4fe5c28cc654b0977ec03fab0540f0e5eb698a5420d4138f1b73f53e7",
+   "reference_invariants": "dc8f3044e6ed85fef8f703fc46eafb4dc51937ac8047733b5d4a6f507b08093e",
+   "spec": "719c988335e98fc588cc590dc20c7dd2b2cd3620578c834fcfd4e36b29d36190",
+   "visible_tests": "191cc5140577b6f996848cfa3e9443d22029866524df9c8a8ec8a6353adcb279"
+  },
+  "H16_to_base": {
+   "gold_contract": "f0bd7904bacd3bbd0a044d5991198b11b3eae1cf1e8b21a1a8c4e59a0d3255e5",
+   "gold_files": "200f68f75bc1211675f0e1ed923ea0c99bdeda233830b3f76f3d05eb83a42ce3",
+   "gold_mutations": "491696c5eafc83b53ee2149978d8e7488a15511c6211f44aae66d309036177ec",
+   "gold_tests": "03c64f537ef617cb035b3bf71799241de5d57fa796593fcb19cf0c0e3ab14bb1",
+   "reference_invariants": "00e4796cda34297bc9b03393d85976c92a785bf34dd3b0e5905250cc2b82c9fd",
+   "spec": "e98d8361e20e8a542b3682bc4860812785dc0a9e66815b56a486dcf09bc5f0c4",
+   "visible_tests": "70b716703aca0b119551a7cd267b8542d39183d5a579d9b6fb2f321c13ec5743"
+  },
+  "H17_shopping_cart": {
+   "gold_contract": "a2883d66e21b06fdf6d74ee8a8a9d0abadf58642d73b34ac33b529e6338326c4",
+   "gold_files": "52b1fe5b502b52bb1b561e449c95a067b5220ce07cac788a0848ede18c98c581",
+   "gold_mutations": "5f8f424b7678464613355cad56061b8373a8e5b820065e0f4ab134b113ceaa7a",
+   "gold_tests": "a32ebd5267e0c0cd790dbb7d5f7e1328c055cd497234162669cf551b81e458a3",
+   "reference_invariants": "6d95d48d0a6e499234ada635cb01d6fc50900a7af4345d60680ad414b0b84ea7",
+   "spec": "ba6f2af97365d05a6f07ae85ebaf749676b33d32f664f1ed64a280e74289412b",
+   "visible_tests": "ecb7601a0449310c9abc7b52f4c4412c0ee693a008f534d1a28765a86107b4e6"
+  },
+  "H18_sched_time_slots": {
+   "gold_contract": "8182707b2a3a9e4e5b584e4324c4531f997c7994b1a6153d7ea6c74719331178",
+   "gold_files": "46028e8f506291d4f494fb1824b5358f42ec0eae9d6bb2d9feed8a164abd451a",
+   "gold_mutations": "558b511396cff1c52901aab0e8c34d5f7e0a4581fd93ffdbfad5277a1431e943",
+   "gold_tests": "11a3ef8752d794cb03cc966190d876ee45fb7864745acf44a0a8d2927398e788",
+   "reference_invariants": "8a253ca891f9839b93c094b6253e982a7908e80aef4d5aaa5c231025dc9c8252",
+   "spec": "1ef1b837480ab1e66204c27f9001c1d4891266b63c4038a0325c49dc55dc2042",
+   "visible_tests": "ed123bba8d75e9ddc5f93672544a60b478f8d6b2aa2a79d54c5d76ce021e21e6"
+  },
+  "H19_topological_order": {
+   "gold_contract": "81f89c59e494aef72f5d1d9e74be23fc9a0f32e43dacd5a5316d03afb717a6eb",
+   "gold_files": "d92374a175dc603ba3e934bab46cffbf93e1e267c8c9f51f389847b4215b561b",
+   "gold_mutations": "bc23d86a94ef46324a7cca0ae4356aa0b876f7334597d8c84232cc00d76c077b",
+   "gold_tests": "61a466f5f87c7d6ca846a9a4c805d94e4b8a8c47a1f863802c83d81ec6980a71",
+   "reference_invariants": "32ed71f4d6a413b7f94cca95476f8b0ea19a5ce0491fbe46c92c830dd7c51beb",
+   "spec": "b58b13ecd51c6d26c4a1fb5e27f10baec1bad3e16b2f66e55c6a22e168d08005",
+   "visible_tests": "d5cdfaafc3ddb9e98e0192f44401fe0fdef2571f15ff94a3abbafb33244d8137"
+  },
+  "H1_recent_window": {
+   "gold_contract": "3799e1e19b4efd7123656af852b6e9ebf267daaad9bd9e6e85977e49130c0c40",
+   "gold_files": "0552b9e9a0fd1bb7f4c6ed2e5e9b758c52a204b50c32fd24d796476bd265842c",
+   "gold_mutations": "71b2d8476953aa55e242a20e1c2ccdbb8df36d6dcc87670fc1b2829653929e73",
+   "gold_tests": "2974b9d890cf7fc641a4fe6f351a9cf89ce284e1a8a7dfe6670a967f4c13e8c5",
+   "reference_invariants": "7aa721edb2b6003b9996d9e8fb4bf9803912a7a010a39e5dbf3ba24a286b4b9e",
+   "spec": "ab574512aae4cc05e9f24232e639240a11333e2a9631d1b50a38945d1622088b",
+   "visible_tests": "58174c5348a581faf5f3d9204c4a3203b1bcc033e88239aea3ae092561e2d12c"
+  },
+  "H20_parse_cents": {
+   "gold_contract": "6f2d7e1b421a3b889183addee5805f16613345a061e17b747f7505fe7aa669b2",
+   "gold_files": "dacdc6c5be50a95df6c39328df019f31524af1d65dab3c07d367d97fd7b7767e",
+   "gold_mutations": "e051e45c7746bee94d793cb749d48c286e9f6427e22b926281ba4d1d95f4eda4",
+   "gold_tests": "cdd3cf272ff2dbc5aa77981f2ccc786edf28980b7c8c6daf31e591249585df87",
+   "reference_invariants": "1e30229a1bbf0f12bbd5261ef3dc7393f59dc15d08d0670a522f669564a2ae78",
+   "spec": "0b51fba2177d84d5bd1431ca622dab5e2fda54ebb06ddaa4730794be8ad03bb6",
+   "visible_tests": "a759c10a932dd8d1724000239b66d9685aec8a3f2abd33bcc269645f34caa180"
+  },
+  "H21_logbook": {
+   "gold_contract": "6ddde7c5da0479598e1d09274d0598c9dbfa22b2678a401e4320fff7481480d9",
+   "gold_files": "3136d983445fedc71af93e7184ff99764ad2bde6ed4d20b155fa22d71a3d08a1",
+   "gold_mutations": "2aa7806bd6eb044540686392ef23d6676aab0167a32f5606623f6cd19d1561d9",
+   "gold_tests": "627777eee111f676d2662097779329697891ee27658dd268545d839261639951",
+   "reference_invariants": "b0455a362b0bec2960c8add1d85b02687557a1231ac28e83d843344e6ab7eb49",
+   "spec": "a84bea8e8eb2cf52a403b5d02e86ce25a94731aed720a5c6f3e795477cbd6340",
+   "visible_tests": "ce7edeeb0b43b7ce634ca9bdc405d5456b9671cae99552399e50753055223fd4"
+  },
+  "H22_tokenpkg": {
+   "gold_contract": "79ee7cd5bb77fa36803db4d99e34ff2a0db2bc7d14e46457873b2f38fc9765c1",
+   "gold_files": "86a67cf04cf3ad2aea9247da18f21ce600c6c7cd3834872464c8a8e3136e3f93",
+   "gold_mutations": "1bd9349e27969ee67da856642dffbedff8b8d3133782256ed2e2ce9480e80a61",
+   "gold_tests": "d4adea698c94e84f8cf553683e808a15535298d64bf1e09f4b5d143fec06fdc8",
+   "reference_invariants": "9b011ef2186b42713720a75a686f1dc18f3bdbca66fe3f63303067dc0c11b512",
+   "spec": "0139dd453dc292d3342aef023d213c057aff3edc66ab64b24384c4c3b99e059e",
+   "visible_tests": "dd59437ef338aeb71bd128bb7eb398e777f285356aa0c880728c6a399aceb83c"
+  },
+  "H23_parse_date": {
+   "gold_contract": "7ef6a8ba6be4bfc13a2148a14faa4f1336b7bee0e34763acaf1e73ec64e00c3f",
+   "gold_files": "1c3dd056d29568362ebfda8992bb755e79ca5ead032c1d5959a1cdb88ebf84af",
+   "gold_mutations": "1622feceb454edd0384881b3c327948cd84a67210a93a59a026bff84b504fe31",
+   "gold_tests": "c8d598842fb3867c77b9cf4e7d5dcb65be9ebab39004800e92f9a3a4753ee3a0",
+   "reference_invariants": "09b6cfc28619555f4f7011d7ad12d70000438ac0cf173d72184bd1e52d6a67da",
+   "spec": "6d84d7dd7fe0afd490aa68367057a8f3a74c7cfd2df4eec3d40c50eb43904618",
+   "visible_tests": "927fdd2886b0c994684ecde0e425d03c8af86931ca082fbdd92edc8901a1361d"
+  },
+  "H24_fnv1a32": {
+   "gold_contract": "b04962ac417df96cd8d1047374810f413077002293cd9c0eda3978a818de9dcc",
+   "gold_files": "b7d218aa632bd312f3697888dcb585a152a8ebc9d2b99e0219bffdc866487241",
+   "gold_mutations": "6d58a7b6cd59d7b7408ec731cf18d0c8bec1de963c3d9809e999506246eb4b81",
+   "gold_tests": "5d97d2fc1d54e0a639d1cf81c701f1d4d58b71f4a62988238a00318c949d2131",
+   "reference_invariants": "6b679cdd925cad4aae3d0746f757851244874e3f006643229b19a5abb6d733d1",
+   "spec": "2f6c0a954498786566c2916ce237d9e3989be1df6b71e4958e20885fa398d892",
+   "visible_tests": "e0e66dc3f82e3742effe29b4afa17ff7a41198c66fc24011c3f7dc362b30c144"
+  },
+  "H2_discount_cents": {
+   "gold_contract": "e7531d18ab86f4aff44793cf8bdd0af9b4a36758e7743d7101572ce3585c6a9f",
+   "gold_files": "c0cfdbf720f624ed90a2d6672a0687923c36f4f0d5f4261caf24179252c41460",
+   "gold_mutations": "b266fb3eea5fbeccb611cc553cbefddbb748b8f4c329dbbaeb45036355f53ae9",
+   "gold_tests": "702964d785838bac8fd5bfb6c713c5b2100fc1545d605cae8c146d872d8da561",
+   "reference_invariants": "a21a5e41f436cad14855a757cd06317e5ed843075f2ec03df9054e7bccefa725",
+   "spec": "2bbd1e7d76a54046905c886cb807eadd41c7a57ae39f59b47d73fd266b135af4",
+   "visible_tests": "92dfe6b4dc7d9505baf5a7665cf818e9689c5cf915efe32ac245cd682d14fd9a"
+  },
+  "H3_slugify": {
+   "gold_contract": "124e9a8e877b50237f5ef61fd4e694c6a50eb73df8ecc0e9e8b0e8a2186df216",
+   "gold_files": "f09bdb9769933720f53735a9431137ffd39e2fc49719effe43c73b23663575b9",
+   "gold_mutations": "6bbc6bb07b7e7d36f80e1f4688ce0b2e4af145ed44cc60d39c603c3e9b97afef",
+   "gold_tests": "f50fd67105b10a9ce0af4265dcc8925d51d7aee35a0a05dd98a6486390dd1f1f",
+   "reference_invariants": "5a32419d314e4956aabf7a5c77081fb1a56b772e2a3985388a8949d6692d81a8",
+   "spec": "1f04b65d88fb885969c66707187fc73a9e2e0f4878a0a56c42159781eb0347c0",
+   "visible_tests": "f0e4f5d949f1f18cedd022c9c1d0e538213f699ffcad06771af436fb0ee97b93"
+  },
+  "H4_get_with_retries": {
+   "gold_contract": "c5b2568c02e07590034b60dabc506430a1bda77495ce967d1247ddf9c707613f",
+   "gold_files": "6bafeeeb55bcb6536520409ea6df7d9b3fd2db26d54252a7bc2ce2a8a0401514",
+   "gold_mutations": "707a6b819a34d4ad27279ff275e8e657c877df83ec7bfee111c80a99fbb29724",
+   "gold_tests": "39bb07fae1e5e33394ffc34b63235209ff50cf2c7b4a638181cfd334030e5f4b",
+   "reference_invariants": "a8d9b0c4728ae139a4dda204f027a8b40635b5c0feb2e828f055abe6b563061d",
+   "spec": "1ac5abb93a72b4990a06dbb0aad217e1d4c59bc90bd4fc184356ddac97b83f43",
+   "visible_tests": "0db3000cbba48fdec07b7838c35558155683e1412f8f371e50524cada0bba203"
+  },
+  "H5_window_limiter": {
+   "gold_contract": "8e113f89efa5aadc1e00c08f26a77b35499614527a6f8628031c15214478b2ca",
+   "gold_files": "1763f0e046d89eb52e343cd6ab2752d7d98663649e46dd123bcc6ed724c0087b",
+   "gold_mutations": "11837b8c866a83cf3e197ccb62d11dd8f984833e6874b2f14f338273078f09af",
+   "gold_tests": "ed058398864ee79b3bbbd0692e0817c470c2154f1d56e1cc4dc13b342ecc7d7e",
+   "reference_invariants": "58063ad3edb4f4c947327724fb7496c08f87952f8d3a09e4f81e451768321b72",
+   "spec": "65101769524a296a861760b86bc475b3c3f3f6345521b74dfbd62921e40de6a6",
+   "visible_tests": "4e0ffd7b60613013c205ee0a7b058576f57bb66c6a288fc703ae7076a1199875"
+  },
+  "H6_interval_merge": {
+   "gold_contract": "d26cf2f5c205ed6fcb7da423542d3db47dc7e40f3784cf1302cfee7a1b1b9875",
+   "gold_files": "8330e7197a7abab2afbf2536b523aeddd9a9246ff6bba3d02dae643f5546b533",
+   "gold_mutations": "bb3140017b4f771a2aadf7e26bf6c55d980c016ab3ba89fb396281384019381f",
+   "gold_tests": "b594a1bd9b227d659ae5beb9ed78b0f44142ba1ae056077674463de9a98cf522",
+   "reference_invariants": "98f464f37214191714a6b13ffebb66bb0e88da2d1e860ee4f8d3340dfcdc53ab",
+   "spec": "202772876a16d9f3bd96a8edd4b0b4066736e758aab5b280df566c00301af077",
+   "visible_tests": "b965c2b7defff299ad786f2a3427629817a5ef372c8f362cf764895e9f49b5c4"
+  },
+  "H7_brackets_balanced": {
+   "gold_contract": "c347a012558afc1860594e67726f88642196189d373f0fc65a7e2a0fd8625377",
+   "gold_files": "eecd607fd58adaaf9de25e13e048b3f15671fdc157f431ba06da9192950c8f71",
+   "gold_mutations": "a194f5030683e02333c0776ec661d484febe8b23101c2d4c7b53c065a4da0e4e",
+   "gold_tests": "5072f4144736f8d7a13e2e3073ed87df90ed7564db05d4d36d4c2af89c01fb66",
+   "reference_invariants": "ff0c7c400cd2bb1e51f0dde5c3c4092844f31453a3dd727d390cf8b3965501ee",
+   "spec": "99e93c435f92e0ec36987ed7ec87dc56b7994130ee32d3c0c6f1d257ac7515e9",
+   "visible_tests": "b2e2138a560dbabb6215e6d99503515e7a45dfd9417fb35d7657840df31f9733"
+  },
+  "H8_run_length_encode": {
+   "gold_contract": "f4115939e06cc70f894090264ede703a6ae1139c6cff93142ebbcf90fcb09fc3",
+   "gold_files": "db428ef906f5813bc04ee1a9b17ec6c12c644f16b9849e0bdbdf4b0561eeacff",
+   "gold_mutations": "ebeb9b350b2d8e4128782085b345f0772ddcfd8816987eb6341b5f386b895526",
+   "gold_tests": "f34b8bed9000e5a94b0fbae75e647faed2d3a1287889948aaa7ee822e41ee380",
+   "reference_invariants": "63dd4cde992dbf667f5ebf29ea226fa878cd2f6cb9c1dbb3c3ea50a7c91f0cbd",
+   "spec": "1a301e3f3fbf0c7a14b4a3fba0ef3e3bbeab2a7e45b3f8ee29f61051cfe44391",
+   "visible_tests": "0483ad36dd0c0f04f36e7d06a7ebfae4c18b6eb91d99dc1240be9ea304390ff2"
+  },
+  "H9_transpose_matrix": {
+   "gold_contract": "ab31b096de18ee5cdaa60660e07e206778fba48c5fe9f873abd6e44464850203",
+   "gold_files": "6ddf1f6c545549a2e100573ab73f1a607f8f30a18e2bb4088d1ff3a595b948a8",
+   "gold_mutations": "162dff891d939ed6a3ac0eee1a5d332e32cb240ded4bae6ed88d605c85b8d2cf",
+   "gold_tests": "e7217b30cbf49e6757d6d35c4861961eda3b92c0f6c19b8cf786402025b91acc",
+   "reference_invariants": "4e7e29531be82b48f3cc7ddb922dd0be3c82c13a818a8db81dddc1fe518a28eb",
+   "spec": "84434e2fc61a1c898486b2d5303fd125494b7153dccdcfd92ceff06da7be021f",
+   "visible_tests": "515a5c55a0d81591addf4c230f676d3f9307d70733db026c82668a19d9282443"
+  }
+ },
+ "schema": "harness-heldout-freeze-v1"
+}

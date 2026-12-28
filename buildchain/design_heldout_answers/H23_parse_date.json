@@ -1,0 +1,33 @@
+{
+ "schema": "harness-clarifications-v1",
+ "clarifications": [
+  {
+   "id": "Q1",
+   "question": "Should parse_date accept str subclasses or require exact type str?",
+   "answer": "Accept any isinstance(text, str) value, including subclasses; exact type identity is not required. Non-str raises ValueError."
+  },
+  {
+   "id": "Q2",
+   "question": "Are leading-zero years such as '0001-01-01' valid, and is year 0000 accepted?",
+   "answer": "Because the format is fixed-width ten characters, '0001-01-01' is valid and returns (1, 1, 1). Year 0000 fails the 1..9999 range with ValueError."
+  },
+  {
+   "id": "Q3",
+   "question": "Are Unicode digits allowed in date fields?",
+   "answer": "No; every digit must be in ASCII '0'..'9'. Unicode decimal digits, whitespace, plus/minus signs and other characters fail ValueError."
+  }
+ ],
+ "lookup": {
+  "Should parse_date accept str subclasses or require exact type str?": "Accept any isinstance(text, str) value, including subclasses; exact type identity is not required. Non-str raises ValueError.",
+  "Are leading-zero years such as '0001-01-01' valid, and is year 0000 accepted?": "Because the format is fixed-width ten characters, '0001-01-01' is valid and returns (1, 1, 1). Year 0000 fails the 1..9999 range with ValueError.",
+  "Are Unicode digits allowed in date fields?": "No; every digit must be in ASCII '0'..'9'. Unicode decimal digits, whitespace, plus/minus signs and other characters fail ValueError."
+ },
+ "by_id": {
+  "Q1": "Accept any isinstance(text, str) value, including subclasses; exact type identity is not required. Non-str raises ValueError.",
+  "Q2": "Because the format is fixed-width ten characters, '0001-01-01' is valid and returns (1, 1, 1). Year 0000 fails the 1..9999 range with ValueError.",
+  "Q3": "No; every digit must be in ASCII '0'..'9'. Unicode decimal digits, whitespace, plus/minus signs and other characters fail ValueError."
+ },
+ "question_aliases": {
+  "Should parse_date accept instances of str subclasses (isinstance check) or require type(text) is exactly str?": "Q1"
+ }
+}

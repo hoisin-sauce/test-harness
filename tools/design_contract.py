@@ -20,9 +20,9 @@ from __future__ import annotations
 import ast
 import json
 import os
-import re
-from pathlib import Path
-
+import re, sys
+from pathlib import Path; _r = Path(__file__).resolve().parents[1]; sys.path[:0] = [str(_r), str(_r / "tools")]
+from harness.design import contract_eval as _ce
 STANDARD_ANSWERS_FILENAME = "answers.json"
 STANDARD_ANSWERS_RELPATH = "tests/answers.json"
 STANDARD_ANSWERS_SCHEMA = "harness-clarifications-v1"
@@ -125,35 +125,8 @@ def _normalise_refs(value: object) -> list[str]:
 
 
 def _normalise_constant_value(value: object) -> object:
-    """Normalise JSON encodings of Python sets into sorted literal lists.
-
-    JSON has no set type, so models often encode a constant set such as
-    ``{429, 500}`` as an object whose keys are the members and whose values are
-    ``null``/``true`` placeholders.  Compare/represent that as a sorted list of
-    its converted members.
-    """
-    if (isinstance(value, dict) and value
-            and all(v is None or v is True or v == "" for v in value.values())
-            or (isinstance(value, dict) and value
-                and all(re.fullmatch(r"-?\d+(?:\.\d+)?", str(k).strip())
-                        for k in value.keys()))):
-        items: list = []
-        for k in value.keys():
-            s = str(k).strip()
-            if re.fullmatch(r"-?\d+", s):
-                items.append(int(s))
-            else:
-                try:
-                    num = float(s)
-                except ValueError:
-                    items.append(s)
-                else:
-                    items.append(num)
-        try:
-            return sorted(items)
-        except TypeError:
-            return items
-    return value
+    """Normalise JSON encodings of Python set/sequence constants."""
+    return _ce.normalize_constant_value(value)
 
 
 def normalize_contract(raw: object) -> dict:
@@ -245,7 +218,7 @@ def normalize_contract(raw: object) -> dict:
             out_entry["testability"] = (
                 _str_list(testability) if isinstance(testability, (list, tuple))
                 else str(testability).strip())
-        for key in ("value", "bases", "when", "methods", "attributes",
+        for key in ("value", "value_kind", "bases", "when", "methods", "attributes",
                     "out_of_scope", "defaults", "keyword_only"):
             if key in e:
                 val = e[key]
@@ -273,117 +246,7 @@ def normalize_contract(raw: object) -> dict:
     return out
 
 
-def _extract_paren(text: str) -> str:
-    if not text.startswith("("):
-        raise ValueError("signature has no parameter list")
-    depth = 0
-    quote = ""
-    escaped = False
-    for i, ch in enumerate(text):
-        if quote:
-            if escaped:
-                escaped = False
-            elif ch == "\\":
-                escaped = True
-            elif ch == quote:
-                quote = ""
-            continue
-        if ch in ("'", '"'):
-            quote = ch
-        elif ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-            if depth == 0:
-                return text[:i + 1]
-    raise ValueError("unbalanced parameter list")
-
-
-def signature_info(signature: object) -> dict:
-    """Parse an API signature into ordered params/defaults/keyword-only markers.
-
-    Accepts ``name(a, b=1, *, c=None)``, ``def name(...) -> T``,
-    ``async def``, ``Class(a, b=2)`` and ``class Class(...)`` forms.
-    Raises ``ValueError`` on an unusable signature.
-    """
-    text = str(signature or "").strip()
-    if not text:
-        raise ValueError("signature is empty")
-    if text.startswith("class "):
-        m = re.match(r"^class\s+([A-Za-z_][A-Za-z0-9_.]*)\s*(.*)$", text, re.S)
-        if not m:
-            raise ValueError("invalid class signature")
-        rest = m.group(2).strip()
-        if not rest or rest.startswith(":"):
-            args = "()"
-        elif rest.startswith("("):
-            args = _extract_paren(rest)
-        else:
-            raise ValueError("class signature needs a parameter list")
-        code = f"def _f{args}: pass"
-    elif text.startswith(("def ", "async def ")):
-        code = text if re.search(r":\s*(?:\.\.\.|pass)?\s*$", text) else text + ": pass"
-    else:
-        if text.startswith("("):
-            code = f"def _f{text}: pass"
-        else:
-            m = re.match(r"^([A-Za-z_][A-Za-z0-9_.]*)\s*(\(.*)$", text, re.S)
-            if not m:
-                raise ValueError("invalid signature")
-            code = f"def _f{_extract_paren(m.group(2))}: pass"
-    try:
-        tree = ast.parse(code)
-    except SyntaxError as exc:
-        raise ValueError(f"invalid signature syntax: {exc.msg}") from exc
-    node = tree.body[0] if tree.body else None
-    if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-        raise ValueError("signature does not parse to a callable")
-    args = node.args
-    positional = list(getattr(args, "posonlyargs", [])) + list(args.args)
-    defaults = list(args.defaults)
-    default_by_name: dict[str, str] = {}
-    first_default = len(positional) - len(defaults)
-    for idx, a in enumerate(positional):
-        if idx >= first_default:
-            try:
-                default_by_name[a.arg] = ast.unparse(defaults[idx - first_default])
-            except Exception:
-                default_by_name[a.arg] = "?"
-    for a, d in zip(args.kwonlyargs, args.kw_defaults):
-        if d is not None:
-            try:
-                default_by_name[a.arg] = ast.unparse(d)
-            except Exception:
-                default_by_name[a.arg] = "?"
-    posonly_names = {a.arg for a in getattr(args, "posonlyargs", [])}
-    params: list[dict] = []
-    skip_self = positional and positional[0].arg in ("self", "cls")
-    for idx, a in enumerate(positional):
-        if skip_self and idx == 0:
-            continue
-        params.append({
-            "name": a.arg,
-            "kind": "positional-only" if a.arg in posonly_names else "positional",
-            "default": default_by_name.get(a.arg),
-        })
-    for a in args.kwonlyargs:
-        params.append({"name": a.arg, "kind": "keyword-only",
-                       "default": default_by_name.get(a.arg)})
-    if args.vararg is not None:
-        params.append({"name": args.vararg.arg, "kind": "varargs", "default": None})
-    if args.kwarg is not None:
-        params.append({"name": args.kwarg.arg, "kind": "kwargs", "default": None})
-    return {
-        "signature": text,
-        "params": params,
-        "defaults": default_by_name,
-        "keyword_only": [p["name"] for p in params if p["kind"] == "keyword-only"],
-        "required": [p["name"] for p in params
-                     if p["default"] is None and p["kind"] in
-                     ("positional", "positional-only", "keyword-only")],
-        "has_varargs": args.vararg is not None,
-        "has_kwargs": args.kwarg is not None,
-    }
+signature_info = _ce.signature_info
 
 
 def _contract_symbol_map(contract: dict) -> dict[str, dict]:
@@ -491,6 +354,8 @@ def _api_like_tokens(statement: str) -> list[str]:
     tokens.extend(camel)
     out: list[str] = []
     for t in tokens:
+        if t.lower() in ("e.g", "i.e"):
+            continue
         if t not in out:
             out.append(t)
     return out
@@ -540,7 +405,8 @@ def contract_check(api_contract: object, invariants: object, task: dict,
         if rec not in fails:
             fails.append(rec)
 
-    exports = contract.get("exports") or []
+    exports = [e for e in (contract.get("exports") or [])
+               if not _ce.is_builtin_exception_export(e)]
     req_ids = [str(r.get("id")) for r in (requirements or [])
                if isinstance(r, dict) and r.get("id") is not None]
     req_set = set(req_ids)
@@ -551,6 +417,9 @@ def contract_check(api_contract: object, invariants: object, task: dict,
     seen_symbols: set[str] = set()
     export_exception_names: set[str] = set()
     contract_symbols = _contract_symbol_map(contract)
+    declared_modules = {str(e.get("module") or "").strip()
+                        for e in contract.get("exports") or []
+                        if isinstance(e, dict) and str(e.get("module") or "").strip()}
     parsed_signatures: dict[int, dict] = {}
     for idx, e in enumerate(exports):
         if not isinstance(e, dict):
@@ -581,18 +450,22 @@ def contract_check(api_contract: object, invariants: object, task: dict,
             export_exception_names.add(symbol.rsplit(".", 1)[-1])
 
         sig = e.get("signature")
-        if kind in CALLABLE_KINDS or (kind in CONTRACT_KINDS and sig):
+        if kind in CALLABLE_KINDS:
             if not _nonempty_str(sig):
-                if kind in CALLABLE_KINDS:
-                    fail("contract_signature", label,
-                         "callable export needs a signature with parameter names, "
-                         "defaults and keyword-only markers")
+                fail("contract_signature", label,
+                     "callable export needs a signature with parameter names, "
+                     "defaults and keyword-only markers")
             else:
                 try:
                     parsed_signatures[idx] = signature_info(sig)
                 except ValueError as exc:
                     fail("contract_signature", label,
                          f"signature '{sig}' is invalid: {exc}")
+        elif kind in CONTRACT_KINDS and _nonempty_str(sig):
+            problem = _ce.non_callable_signature_problem(kind, symbol, sig)
+            if problem:
+                fail("contract_signature", label,
+                     f"signature '{sig}' is invalid for {kind}: {problem}")
         info = parsed_signatures.get(idx)
         if kind in CALLABLE_KINDS and info is not None:
             params = e.get("parameters")
@@ -636,17 +509,22 @@ def contract_check(api_contract: object, invariants: object, task: dict,
                 fail("contract_raises", label,
                      "callable export needs a raises list (may be empty)")
                 raises = []
-            for r in raises:
-                rn = str(r or "").strip().split(":", 1)[0].strip()
-                rn = rn.rsplit(".", 1)[-1]
-                if not rn:
-                    fail("contract_raises", label, "raises entry is empty")
-                elif rn not in BUILTIN_EXCEPTIONS \
-                        and rn not in export_exception_names \
-                        and not _match_export(rn, contract):
+            for parsed in _ce.parse_raises_list(raises):
+                if parsed.get("explicit_out_of_contract"):
+                    continue
+                r_names = parsed["names"]
+                if not r_names:
                     fail("contract_raises", label,
-                         f"raises unknown exception '{r}' (declare it as a "
-                         "contract exception or use a built-in exception)")
+                         f"raises entry '{parsed['text']}' names no known "
+                         "exception")
+                for rn in r_names:
+                    if rn not in BUILTIN_EXCEPTIONS \
+                            and rn not in export_exception_names \
+                            and not _match_export(rn, contract):
+                        fail("contract_raises", label,
+                             f"raises unknown exception '{parsed['text']}' "
+                             "(declare it as a contract exception or use a "
+                             "built-in exception)")
 
         behavior = e.get("behavior") or []
         if not isinstance(behavior, list) or not behavior \
@@ -661,6 +539,11 @@ def contract_check(api_contract: object, invariants: object, task: dict,
             if not _nonempty_str(when) and not behavior:
                 fail("contract_behavior", label,
                      "exception export needs a when/behavior statement")
+            bases = e.get("bases")
+            if not isinstance(bases, list) or not bases or not all(
+                    _nonempty_str(b) for b in bases):
+                fail("contract_exception_bases", label,
+                     "exception export needs a non-empty bases list")
         if kind == "protocol":
             if not e.get("methods") and info is None:
                 fail("contract_signature", label,
@@ -683,31 +566,17 @@ def contract_check(api_contract: object, invariants: object, task: dict,
                 fail("contract_requirements", rid,
                      f"requirement {rid} is not represented in api_contract")
 
-    # Global testability rules.
+    # Global testability rules (shared predicate with benchmark grading).
     testability = contract.get("testability") or []
     testability_text = (" ".join(testability) if isinstance(testability, list)
                         else str(testability or "")).strip()
     if not testability_text:
         fail("contract_testability", "testability",
              "api_contract needs explicit testability rules")
-    else:
-        blob = " ".join(
-            " ".join(_normalise_behavior(e.get("behavior"))) + " " +
-            str(e.get("returns") or "") + " " + str(e.get("testability") or "")
-            for e in exports if isinstance(e, dict)).lower()
-        risky = ("http://", "https://", "socket", "requests.", "httpx.",
-                 "urllib.", "time.sleep(", "sleep(", "datetime.now(",
-                 "clock(", "open(", "network call", "network request",
-                 "performs network", "writes to disk", "reads from disk")
-        injection = ("inject", "fake", "stub", "protocol", "mock",
-                     "monkeypatch", "no real", "offline", "callback",
-                     "callable", "supplied", "passed in", "no client",
-                     "no network", "no external")
-        if any(k in blob for k in risky) and not any(k in testability_text.lower()
-                                                      for k in injection):
-            fail("contract_testability", "testability",
-                 "external I/O/time behavior needs an injection/testability rule "
-                 "(protocol, fake, clock, sleep, offline)")
+    elif not _ce.derived_testability_ok(contract, contract):
+        fail("contract_testability", "testability",
+             "external I/O/time behavior needs an injection/testability rule "
+             "(protocol, fake, clock, sleep, offline)")
 
     # Invariants <-> contract cross-audit.
     inv_entries = invariant_entries(invariants)
@@ -718,6 +587,11 @@ def contract_check(api_contract: object, invariants: object, task: dict,
     for inv in inv_entries:
         iid = str(inv.get("id") or "I")
         statement = str(inv.get("statement") or "")
+        target = str(inv.get("target") or "").strip()
+        if target:
+            target_problem = _ce.invariant_target_problem(target, contract)
+            if target_problem:
+                fail("invariant_target", iid, target_problem)
         refs = list(inv.get("contract_refs") or [])
         if not refs:
             refs = _derived_refs(statement, contract)
@@ -727,8 +601,8 @@ def contract_check(api_contract: object, invariants: object, task: dict,
         resolved: list[str] = []
         for ref in refs:
             if _match_export(ref, contract) is None:
-                fail("invariant_contract_unknown", iid,
-                     f"invariant references '{ref}' which is not in api_contract")
+                ev = (f"invariant contract_refs uses requirement id '{ref}'; reference a contract export symbol instead" if ref in req_set else f"invariant references '{ref}' which is not in api_contract")
+                fail("invariant_contract_unknown", iid, ev)
             else:
                 resolved.append(ref)
         inv_ref_entries.append((inv, resolved))
@@ -740,7 +614,7 @@ def contract_check(api_contract: object, invariants: object, task: dict,
                 continue
             if token in BUILTIN_EXCEPTIONS or base in BUILTIN_EXCEPTIONS:
                 continue
-            if _match_export(token, contract) is not None:
+            if token in declared_modules or _match_export(token, contract) is not None:
                 continue
             # Any API-like token in the statement must be a declared contract
             # export or an allowed Python built-in/common name.
@@ -834,6 +708,7 @@ def is_contract_failure(failure: object) -> bool:
     fid = str(failure.get("id") or "") if isinstance(failure, dict) else ""
     return (fid.startswith("contract_")
             or fid.startswith("invariant_contract")
+            or fid == "invariant_target"
             or fid == "invariant_tested")
 
 
@@ -937,6 +812,34 @@ def clarify_from_payload(source: object) -> list[dict]:
             "question": str(it.get("question") or it.get("text") or "").strip(),
             "answer": ans,
         })
+    # Optional explicit paraphrase aliases: {"alias question": canonical
+    # question text or clarification id}. Aliases are expanded as extra
+    # answer entries so merge_clarifications can match the question text.
+    aliases = source.get("question_aliases") if isinstance(source, dict) else None
+    if isinstance(aliases, dict) and aliases:
+        for alias_q, canonical in aliases.items():
+            alias_text = str(alias_q or "").strip()
+            canon_text = str(canonical or "").strip()
+            if not alias_text or not canon_text:
+                continue
+            canon_key = _qkey(canon_text)
+            target = None
+            for c in out:
+                if (str(c.get("id") or "") == canon_text
+                        or (str(c.get("question") or "").strip()
+                            and _qkey(c.get("question")) == canon_key)):
+                    target = c
+                    break
+            if target is None:
+                continue
+            if any(_qkey(c.get("question")) == _qkey(alias_text)
+                   for c in out):
+                continue
+            out.append({
+                "id": str(target.get("id") or ""),
+                "question": alias_text,
+                "answer": str(target.get("answer") or ""),
+            })
     return out
 
 

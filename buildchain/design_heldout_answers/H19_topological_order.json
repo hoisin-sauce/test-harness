@@ -1,0 +1,30 @@
+{
+ "schema": "harness-clarifications-v1",
+ "clarifications": [
+  {
+   "id": "Q1",
+   "question": "Which container types are allowed for nodes and edges?",
+   "answer": "Only list or tuple containers are accepted for nodes and edges; generators, sets, dicts, strings and other iterables raise ValueError. Each edge itself must be a list or tuple of exactly two items."
+  },
+  {
+   "id": "Q2",
+   "question": "How are ties between available nodes ordered, and are str subclasses accepted?",
+   "answer": "Tie-breaking uses ordinary Python string comparison on node values: case-sensitive lexicographic order (Unicode code points), selecting the smallest available indegree-zero node. Node and endpoint values use isinstance(str) checks and must be non-empty; str subclasses are acceptable."
+  },
+  {
+   "id": "Q3",
+   "question": "Are repeated edges rejected, and can a reversed pair also be added?",
+   "answer": "Exact duplicate ordered pairs (same before and same after) are rejected with ValueError. Reversing the endpoints is a different ordered edge and is allowed unless the resulting graph creates a cycle; self-edges are always rejected."
+  }
+ ],
+ "lookup": {
+  "Which container types are allowed for nodes and edges?": "Only list or tuple containers are accepted for nodes and edges; generators, sets, dicts, strings and other iterables raise ValueError. Each edge itself must be a list or tuple of exactly two items.",
+  "How are ties between available nodes ordered, and are str subclasses accepted?": "Tie-breaking uses ordinary Python string comparison on node values: case-sensitive lexicographic order (Unicode code points), selecting the smallest available indegree-zero node. Node and endpoint values use isinstance(str) checks and must be non-empty; str subclasses are acceptable.",
+  "Are repeated edges rejected, and can a reversed pair also be added?": "Exact duplicate ordered pairs (same before and same after) are rejected with ValueError. Reversing the endpoints is a different ordered edge and is allowed unless the resulting graph creates a cycle; self-edges are always rejected."
+ },
+ "by_id": {
+  "Q1": "Only list or tuple containers are accepted for nodes and edges; generators, sets, dicts, strings and other iterables raise ValueError. Each edge itself must be a list or tuple of exactly two items.",
+  "Q2": "Tie-breaking uses ordinary Python string comparison on node values: case-sensitive lexicographic order (Unicode code points), selecting the smallest available indegree-zero node. Node and endpoint values use isinstance(str) checks and must be non-empty; str subclasses are acceptable.",
+  "Q3": "Exact duplicate ordered pairs (same before and same after) are rejected with ValueError. Reversing the endpoints is a different ordered edge and is allowed unless the resulting graph creates a cycle; self-edges are always rejected."
+ }
+}

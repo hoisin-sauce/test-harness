@@ -551,6 +551,50 @@ turns out to be wrong, rejected, or causes a regression.
     - Rule: docs are part of done; update canonical + relevant companion docs
       in the same change and never let historical docs contradict current
       requirements.
+44. **Held-out benchmark seemed green via fixture-shaped patches rather than discriminative checks.**
+    - Failure: rubric clauses harvested live-output phrases and substring-matched
+      short tokens; public specs absorbed clarification answers while recovery
+      injected full answer files on unmatched questions; prompts carried
+      held-out domain examples and grader checks diverged from production.
+    - Fix: froze public specs/visible/gold/oracles in a hash manifest with
+      separation checks; matched only asked questions (explicit alias map,
+      unmatched fail-closed) and reported autonomous vs assisted/strict passes;
+      moved shared contract predicates into `harness/design/contract_eval.py`
+      (used by production and benchmark); added structured obligation facts,
+      token-boundary clauses, separate contract/invariant clauses, paired
+      valid/invalid control matrices, generic prompt genericization plus a
+      vocabulary manifest/contamination scanner, explicit stage-metadata/
+      per-call `ChatOptions` plumbing, and message-preserving raw fallback.
+    - Rule: primary benchmark quality is discriminative effectiveness (valid
+      paraphrase/representation controls pass, invalid/collision controls fail
+      exact expected classes), never raw pass rate from substring leniency or
+      whole-answer injection; keep held-out fixture truth out of core prompts.
+45. **Lenient JSON parser rejected valid markdown-fenced replies with braces in code strings.**
+    - Failure: a live invariant-generation reply was valid JSON wrapped in
+      ```` ```json ```` fences containing Python dict literals; `json_obj_lenient`
+      fell back to brace-count repair that counted braces inside string values
+      and returned `None`, dropping all tests for that invariant.
+    - Fix: added string/escape-aware balanced-object extraction before the
+      truncation-repair fallback so valid fenced/prose-wrapped objects parse
+      without altering repair behavior for genuinely truncated JSON.
+    - Regression test: `test_json_obj_lenient_accepts_fenced_json_with_braces_in_strings`;
+      verified the saved live reply now parses to 2 tests.
+46. **Benchmark efficacy was contaminated by test visibility and evaluation feedback.**
+    - Failure: planner prompts/workspace included visible probes, and
+      invariant-test generation repaired generated tests from held-out
+      baseline failure tails / partial salvage, allowing test-aware adaptation
+      instead of measuring specification reasoning.
+    - Fix: added `blind` (default scored) vs `test_aware` evaluation modes;
+      blind mode withholds visible probes from planner task/workspace/prompts;
+      generates invariant tests one-shot (`generate_once`) in a sanitized empty
+      workspace with no baseline repair, no salvage, and no oracle feedback;
+      freezes generated tests before evaluation; skips downstream execution on
+      clarification stops; records blind metadata and per-mutant diagnostics;
+      extends prompt leakage audit to visible probes. Keep tests strictly as
+      evaluation instruments and preserve legacy `test_aware` only as explicit
+      diagnostic comparison.
+    - Regression tests: `tools/test_blind_evaluation.py`,
+      `run_cpu_checks.py` 685 passed, blind selftest 24/24 strict 1.0.
 
 ## Log entry template
 

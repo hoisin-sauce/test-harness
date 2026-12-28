@@ -1,0 +1,486 @@
+{
+  "schema": "harness-semantic-lookup-calibration-v1",
+  "description": "Labeled paraphrase and negative queries for calibrating semantic clarification lookup against fixed answer documents (design_heldout_answers/H1,H3,H4,H5).",
+  "positives": [
+    {
+      "query": "Can RecentWindow accept capacity as a keyword argument?",
+      "expected": [
+        "H1_recent_window:Q1"
+      ]
+    },
+    {
+      "query": "Can I pass capacity by keyword when constructing RecentWindow?",
+      "expected": [
+        "H1_recent_window:Q1"
+      ]
+    },
+    {
+      "query": "Does RecentWindow(capacity=...) work as a keyword call?",
+      "expected": [
+        "H1_recent_window:Q1"
+      ]
+    },
+    {
+      "query": "Are there any other public methods or aliases besides items()?",
+      "expected": [
+        "H1_recent_window:Q2"
+      ]
+    },
+    {
+      "query": "Should items() be available under another name such as __iter__ or values()?",
+      "expected": [
+        "H1_recent_window:Q2"
+      ]
+    },
+    {
+      "query": "Does the class need alternative public aliases for items()?",
+      "expected": [
+        "H1_recent_window:Q2"
+      ]
+    },
+    {
+      "query": "Does non-alphanumeric mean ASCII-only or Unicode-aware characters?",
+      "expected": [
+        "H3_slugify:Q1"
+      ]
+    },
+    {
+      "query": "Is non-alphanumeric defined using ASCII or str.isalnum Unicode semantics?",
+      "expected": [
+        "H3_slugify:Q1"
+      ]
+    },
+    {
+      "query": "Should accented and Unicode letters be treated as alphanumeric?",
+      "expected": [
+        "H3_slugify:Q1"
+      ]
+    },
+    {
+      "query": "What should slugify return for an empty string or punctuation-only input?",
+      "expected": [
+        "H3_slugify:Q2"
+      ]
+    },
+    {
+      "query": "Does an empty or symbol-only string return '' or raise ValueError?",
+      "expected": [
+        "H3_slugify:Q2"
+      ]
+    },
+    {
+      "query": "Should slugify raise an error when there are no alphanumeric characters?",
+      "expected": [
+        "H3_slugify:Q2"
+      ]
+    },
+    {
+      "query": "Should max_len truncation happen after stripping hyphens, or should we strip again after truncation?",
+      "expected": [
+        "H3_slugify:Q3"
+      ]
+    },
+    {
+      "query": "Is the slug stripped before or after applying max_len truncation?",
+      "expected": [
+        "H3_slugify:Q3"
+      ]
+    },
+    {
+      "query": "When truncating to max_len, do we strip a trailing hyphen left by truncation?",
+      "expected": [
+        "H3_slugify:Q3"
+      ]
+    },
+    {
+      "query": "Should the slug module expose DEFAULT_MAX_LEN or another public constant?",
+      "expected": [
+        "H3_slugify:Q4"
+      ]
+    },
+    {
+      "query": "Are any extra public names like SlugError or DEFAULT_MAX_LEN required?",
+      "expected": [
+        "H3_slugify:Q4"
+      ]
+    },
+    {
+      "query": "Should I export additional public constants beyond slugify?",
+      "expected": [
+        "H3_slugify:Q4"
+      ]
+    },
+    {
+      "query": "Is an explicit __all__ list required in the slug module?",
+      "expected": [
+        "H3_slugify:Q5"
+      ]
+    },
+    {
+      "query": "Does requiring only slugify as public mean we must define __all__?",
+      "expected": [
+        "H3_slugify:Q5"
+      ]
+    },
+    {
+      "query": "Do we need __all__ = ['slugify'] in textpkg/slug.py?",
+      "expected": [
+        "H3_slugify:Q5"
+      ]
+    },
+    {
+      "query": "Does SourceError need a status_code or response attribute?",
+      "expected": [
+        "H4_get_with_retries:Q1"
+      ]
+    },
+    {
+      "query": "Should SourceError carry the failing response or status code?",
+      "expected": [
+        "H4_get_with_retries:Q1"
+      ]
+    },
+    {
+      "query": "Must SourceError expose attributes for status_code or response?",
+      "expected": [
+        "H4_get_with_retries:Q1"
+      ]
+    },
+    {
+      "query": "How should get_with_retries handle negative or non-int retries?",
+      "expected": [
+        "H4_get_with_retries:Q2",
+        "H4_get_with_retries:Q4"
+      ]
+    },
+    {
+      "query": "What happens when retries is negative or not an integer?",
+      "expected": [
+        "H4_get_with_retries:Q2",
+        "H4_get_with_retries:Q4"
+      ]
+    },
+    {
+      "query": "Should negative or non-int retries values be validated?",
+      "expected": [
+        "H4_get_with_retries:Q2",
+        "H4_get_with_retries:Q4"
+      ]
+    },
+    {
+      "query": "Should the sleep delay equal BACKOFF[i] exactly with no rounding or scaling?",
+      "expected": [
+        "H4_get_with_retries:Q3"
+      ]
+    },
+    {
+      "query": "Is sleep called with the exact BACKOFF delay value?",
+      "expected": [
+        "H4_get_with_retries:Q3"
+      ]
+    },
+    {
+      "query": "Must the delay passed to sleep exactly match the BACKOFF element?",
+      "expected": [
+        "H4_get_with_retries:Q3"
+      ]
+    },
+    {
+      "query": "Should retries be validated and raise an error on negative or non-int values?",
+      "expected": [
+        "H4_get_with_retries:Q4",
+        "H4_get_with_retries:Q2"
+      ]
+    },
+    {
+      "query": "Does get_with_retries need to reject invalid retries values?",
+      "expected": [
+        "H4_get_with_retries:Q4",
+        "H4_get_with_retries:Q2"
+      ]
+    },
+    {
+      "query": "Are negative or non-int retries values outside the contract with no validation?",
+      "expected": [
+        "H4_get_with_retries:Q4",
+        "H4_get_with_retries:Q2"
+      ]
+    },
+    {
+      "query": "Is sleep called one more time before raising SourceError after the last attempt?",
+      "expected": [
+        "H4_get_with_retries:Q5"
+      ]
+    },
+    {
+      "query": "When attempts are exhausted, should sleep be called a final time?",
+      "expected": [
+        "H4_get_with_retries:Q5"
+      ]
+    },
+    {
+      "query": "Does the final failure sleep before raising SourceError?",
+      "expected": [
+        "H4_get_with_retries:Q5"
+      ]
+    },
+    {
+      "query": "For statuses both retryable and >=400, which check is applied first?",
+      "expected": [
+        "H4_get_with_retries:Q6"
+      ]
+    },
+    {
+      "query": "Should the retryable status check happen before or after the >=400 check?",
+      "expected": [
+        "H4_get_with_retries:Q6"
+      ]
+    },
+    {
+      "query": "When a status is retryable and at least 400, is it retried or treated as fatal?",
+      "expected": [
+        "H4_get_with_retries:Q6"
+      ]
+    },
+    {
+      "query": "If clock() raises an exception, does allow() propagate it or treat it as denial?",
+      "expected": [
+        "H5_window_limiter:Q1"
+      ]
+    },
+    {
+      "query": "Should exceptions from clock be re-raised by allow()?",
+      "expected": [
+        "H5_window_limiter:Q1"
+      ]
+    },
+    {
+      "query": "Does allow() catch errors from clock() and return False?",
+      "expected": [
+        "H5_window_limiter:Q1"
+      ]
+    },
+    {
+      "query": "Must keys be hashable, and what happens with unhashable keys?",
+      "expected": [
+        "H5_window_limiter:Q2"
+      ]
+    },
+    {
+      "query": "Are keys required to be hashable and should unhashable keys raise ValueError?",
+      "expected": [
+        "H5_window_limiter:Q2"
+      ]
+    },
+    {
+      "query": "Is an unhashable key supposed to raise ValueError or TypeError?",
+      "expected": [
+        "H5_window_limiter:Q2"
+      ]
+    },
+    {
+      "query": "Does allow() need to be thread-safe for concurrent use?",
+      "expected": [
+        "H5_window_limiter:Q3"
+      ]
+    },
+    {
+      "query": "Is threading or concurrency support required for allow()?",
+      "expected": [
+        "H5_window_limiter:Q3"
+      ]
+    },
+    {
+      "query": "Can allow() assume single-threaded use only?",
+      "expected": [
+        "H5_window_limiter:Q3"
+      ]
+    },
+    {
+      "query": "Does discarding stale window counts mean just logically ignoring old entries or evicting keys?",
+      "expected": [
+        "H5_window_limiter:Q4"
+      ]
+    },
+    {
+      "query": "When old window counts are discarded, must old keys be evicted from storage?",
+      "expected": [
+        "H5_window_limiter:Q4"
+      ]
+    },
+    {
+      "query": "Are stale counts only ignored logically rather than physically removed?",
+      "expected": [
+        "H5_window_limiter:Q4"
+      ]
+    },
+    {
+      "query": "Is tokenization ASCII-only or Unicode-aware?",
+      "expected": [
+        "H3_slugify:Q1"
+      ]
+    }
+  ],
+  "negatives": [
+    {
+      "query": "What is your favourite colour?",
+      "case": "H1_recent_window"
+    },
+    {
+      "query": "Should RecentWindow reject a negative capacity value?",
+      "case": "H1_recent_window"
+    },
+    {
+      "query": "Should RecentWindow clear remove all stored items?",
+      "case": "H1_recent_window"
+    },
+    {
+      "query": "Should max_len be required or default to None?",
+      "case": "H3_slugify"
+    },
+    {
+      "query": "What should slugify do for non-str input like None or bytes?",
+      "case": "H3_slugify"
+    },
+    {
+      "query": "What is the maximum allowed length for the slug input?",
+      "case": "H3_slugify"
+    },
+    {
+      "query": "Should slugify replace underscores with hyphens?",
+      "case": "H3_slugify"
+    },
+    {
+      "query": "Should slugify accept a separator keyword argument?",
+      "case": "H3_slugify"
+    },
+    {
+      "query": "Should SourceError inherit from RuntimeError?",
+      "case": "H4_get_with_retries"
+    },
+    {
+      "query": "What should get_with_retries return when status is 200?",
+      "case": "H4_get_with_retries"
+    },
+    {
+      "query": "Should BACKOFF be exposed as a public constant?",
+      "case": "H4_get_with_retries"
+    },
+    {
+      "query": "Should sleep be called before the first retry?",
+      "case": "H4_get_with_retries"
+    },
+    {
+      "query": "Which HTTP status codes are considered retryable?",
+      "case": "H4_get_with_retries"
+    },
+    {
+      "query": "Should status 500 be treated as failure or success?",
+      "case": "H4_get_with_retries"
+    },
+    {
+      "query": "What should allow() return when the window has room?",
+      "case": "H5_window_limiter"
+    },
+    {
+      "query": "What should happen when the limit is zero?",
+      "case": "H5_window_limiter"
+    },
+    {
+      "query": "Should allow() records expire based on a wall clock timestamp?",
+      "case": "H5_window_limiter"
+    },
+    {
+      "query": "Should the capacity be exposed as a public attribute (e.g. lot.capacity) or remain private? The spec only requires ParkingLot(capacity) and available().",
+      "case": "H1_recent_window"
+    },
+    {
+      "query": "Is plates() ordering expected to be plain case-sensitive lexicographic ordering, or case-insensitive/locale-aware? The spec says 'ascending alphabetical order' without qualification.",
+      "case": null
+    },
+    {
+      "query": "Should duplicate plate strings be rejected by park, or is a plate simply treated as already parked (current contract: second park of the same plate returns False)?",
+      "case": null
+    },
+    {
+      "query": "Should parse_cents raise ValueError for non-str inputs (e.g., int, None, bytes, float, list), or should it raise TypeError for non-str types and ValueError only for empty strings and grammar violations?",
+      "case": null
+    },
+    {
+      "query": "The API contract for LogBook.count is truncated at 'Raises ValueError when leve'. Does the count method raise ValueError for any non-None, non-valid-level argument (including non-str types like None, 0, bytes, etc.), or only for strings not in the valid set?",
+      "case": null
+    },
+    {
+      "query": "Is the insertion order of the dict returned by token_counts required to be first-seen? The contract assumes plain Python dict semantics (first-seen key order) but tests should assert on key sets and counts rather than key order.",
+      "case": null
+    },
+    {
+      "query": "Should parse_date accept instances of str subclasses (isinstance check) or require type(text) is exactly str?",
+      "case": null
+    },
+    {
+      "query": "Should the keys of the dict returned by total_by_account be ordered by first appearance in entries? The spec and visible test do not require any ordering, so the contract leaves key order unspecified.",
+      "case": null
+    },
+    {
+      "query": "Should total_by_account accept a dict input (e.g. {account: amount})? The spec restricts entries to list/tuple of pairs, so dicts are rejected with ValueError; confirm this is intended rather than a convenience input.",
+      "case": null
+    },
+    {
+      "query": "Does the spec impose any upper bound on component magnitude (e.g. 32-bit or 64-bit)? The spec is silent; assumed arbitrary-precision non-negative ints are accepted.",
+      "case": null
+    },
+    {
+      "query": "Should str subclasses be accepted (isinstance(text, str)) or must the argument be exactly of type str? Assumed isinstance-based acceptance.",
+      "case": null
+    },
+    {
+      "query": "Should tokenpkg/__init__.py re-export tokenize and token_counts (e.g. from .tokens import tokenize), or remain an empty package marker? The spec only requires the file to exist and the visible tests import from the submodules.",
+      "case": null
+    },
+    {
+      "query": "Should the FNV offset basis (2166136261) and prime (16777619) also be exposed as public module-level constants in hashpkg.fnv, or remain private implementation details?",
+      "case": null
+    },
+    {
+      "query": "Should get_with_retries use exponential backoff based on the attempt number?",
+      "case": "H4_get_with_retries"
+    },
+    {
+      "query": "Should allow() reset the window when limit is exceeded?",
+      "case": "H5_window_limiter"
+    },
+    {
+      "query": "Are extra public names such as DEFAULT_MAX_LEN allowed or forbidden?",
+      "case": "H3_slugify"
+    },
+    {
+      "query": "What should slugify do when max_len is zero?",
+      "case": "H3_slugify"
+    },
+    {
+      "query": "How many times should get_with_retries retry before raising SourceError?",
+      "case": "H4_get_with_retries"
+    },
+    {
+      "query": "Should SourceError include the last response body?",
+      "case": "H4_get_with_retries"
+    },
+    {
+      "query": "Does allow() count denied requests against the limit?",
+      "case": "H5_window_limiter"
+    },
+    {
+      "query": "When a window becomes stale, should its counters be reset or deleted?",
+      "case": "H5_window_limiter"
+    },
+    {
+      "query": "Should parse_version accept leading zeros in version components?",
+      "case": "H4_get_with_retries"
+    },
+    {
+      "query": "Should fnv1a32 expose the offset basis constant?",
+      "case": "H4_get_with_retries"
+    }
+  ]
+}

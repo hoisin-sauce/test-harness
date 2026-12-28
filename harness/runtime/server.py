@@ -84,10 +84,17 @@ def _env():
     return env
 
 
-def kv_unified_enabled() -> bool:
-    env = os.environ.get("HARNESS_KV_UNIFIED")
+def kv_unified_enabled(pref: str = "HARNESS_") -> bool:
+    env = os.environ.get(pref + "KV_UNIFIED")
+    if env is None and pref != "HARNESS_":
+        # An explicitly requested global unified KV mode applies to whichever
+        # local server is launched (the held-out runner uses a custom port and
+        # therefore resolves to the planner prefix).
+        env = os.environ.get("HARNESS_KV_UNIFIED")
     if env is not None:
         return env == "1"
+    if pref != "HARNESS_":
+        return False
     profile = os.environ.get("HARNESS_PROFILE", "").strip().lower()
     return profile in ("throughput", "fast", "batched")
 
@@ -129,8 +136,18 @@ def server_cmd(port: int, ctx: int, model: Path, ple: Path | None, ub: int = 256
         cmd.append("--jinja")
     if ple is not None:
         cmd += ["--ple", str(ple)]
-    if pref == "HARNESS_" and kv_unified_enabled():
+    if kv_unified_enabled(pref):
         cmd.append("--kv-unified")
+        per_slot = os.environ.get(pref + "KV_UNIFIED_PER_SLOT")
+        if per_slot is None and pref != "HARNESS_":
+            per_slot = os.environ.get("HARNESS_KV_UNIFIED_PER_SLOT")
+        if per_slot is not None and str(per_slot).strip():
+            try:
+                n_per_slot = int(str(per_slot).strip())
+            except ValueError:
+                n_per_slot = 0
+            if n_per_slot > 0:
+                cmd += ["--kv-unified-per-slot", str(n_per_slot)]
     if npar > 1:
         # Default 0.1 lets a ~150-token planner prompt (sim 0.10) be routed into
         # the executor's slot and discard 93 % of its cached prefix (measured in

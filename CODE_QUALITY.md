@@ -122,10 +122,12 @@ Rules for changes:
 - **Task bundles:** new task data belongs under `buildchain/longscope/<task>/`
   (or staging per current sweep policy) and must pass
   `harness/runner/task_lint.py`. No task-specific code in `tools/`.
-- **Invariant generator:** porting of `tools/invariant*.py` into the refactored
-  package layout is intentionally deferred until the user requests it; do not
-  mix that port into unrelated work. Any future port must follow the same
-  quality, facade, purity, ratchet, and regression-test rules.
+- **Invariant generator:** migrated 2026-12-27 into
+  `harness/invariant/` (`config.py`, `prompts.py`, `execution.py`) with
+  `harness/invariant/support/` for the 16 support helpers; legacy
+  `tools/invariant*.py` imports remain thin compatibility facades. Follow the
+  same quality, facade, purity, ratchet, and regression-test rules for future
+  changes.
 
 ## 3. Required quality gates
 

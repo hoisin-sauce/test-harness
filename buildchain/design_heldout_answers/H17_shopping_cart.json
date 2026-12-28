@@ -1,0 +1,37 @@
+{
+ "schema": "harness-clarifications-v1",
+ "clarifications": [
+  {
+   "id": "Q1",
+   "question": "What ordering does items() use for SKUs, and is it case-insensitive?",
+   "answer": "Sort by the sku strings using ordinary Python string comparison: case-sensitive lexicographic order (Unicode code points), without locale rules or case folding."
+  },
+  {
+   "id": "Q2",
+   "question": "How does remove handle its quantity default and invalid quantities?",
+   "answer": "remove(sku, quantity=1) defaults to removing one unit; quantity may be passed positionally or by keyword and must be an int subclass (not bool) of at least 1, else ValueError. Unknown sku or removing more than stored also raises ValueError without changing state."
+  },
+  {
+   "id": "Q3",
+   "question": "When add repeats an existing sku with the same unit price, does it create another line?",
+   "answer": "No. It merges quantity into the existing line and returns None; only one line per sku exists. A different unit_cents for the same sku raises ValueError and leaves the cart untouched."
+  },
+  {
+   "id": "Q4",
+   "question": "Are str and int subclasses accepted for sku, quantity and unit_cents?",
+   "answer": "Use isinstance checks: str subclasses are valid sku values, and int subclasses are valid for quantity and unit_cents unless they are bool. bool, non-int numbers and other types raise ValueError."
+  }
+ ],
+ "lookup": {
+  "What ordering does items() use for SKUs, and is it case-insensitive?": "Sort by the sku strings using ordinary Python string comparison: case-sensitive lexicographic order (Unicode code points), without locale rules or case folding.",
+  "How does remove handle its quantity default and invalid quantities?": "remove(sku, quantity=1) defaults to removing one unit; quantity may be passed positionally or by keyword and must be an int subclass (not bool) of at least 1, else ValueError. Unknown sku or removing more than stored also raises ValueError without changing state.",
+  "When add repeats an existing sku with the same unit price, does it create another line?": "No. It merges quantity into the existing line and returns None; only one line per sku exists. A different unit_cents for the same sku raises ValueError and leaves the cart untouched.",
+  "Are str and int subclasses accepted for sku, quantity and unit_cents?": "Use isinstance checks: str subclasses are valid sku values, and int subclasses are valid for quantity and unit_cents unless they are bool. bool, non-int numbers and other types raise ValueError."
+ },
+ "by_id": {
+  "Q1": "Sort by the sku strings using ordinary Python string comparison: case-sensitive lexicographic order (Unicode code points), without locale rules or case folding.",
+  "Q2": "remove(sku, quantity=1) defaults to removing one unit; quantity may be passed positionally or by keyword and must be an int subclass (not bool) of at least 1, else ValueError. Unknown sku or removing more than stored also raises ValueError without changing state.",
+  "Q3": "No. It merges quantity into the existing line and returns None; only one line per sku exists. A different unit_cents for the same sku raises ValueError and leaves the cart untouched.",
+  "Q4": "Use isinstance checks: str subclasses are valid sku values, and int subclasses are valid for quantity and unit_cents unless they are bool. bool, non-int numbers and other types raise ValueError."
+ }
+}

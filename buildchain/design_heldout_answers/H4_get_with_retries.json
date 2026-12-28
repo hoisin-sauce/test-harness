@@ -1,0 +1,51 @@
+{
+ "schema": "harness-clarifications-v1",
+ "clarifications": [
+  {
+   "id": "Q1",
+   "question": "Should SourceError carry the failing status_code or response object as an attribute? Spec does not say; contract assumes a plain Exception with no required attributes.",
+   "answer": "No: SourceError is a plain Exception subclass constructible with a message string. No status_code or response attribute is required or part of the contract."
+  },
+  {
+   "id": "Q2",
+   "question": "What should get_with_retries do for a negative or non-int retries value? Spec is silent; contract assumes no validation beyond normal Python behavior (a negative retries yields a single attempt and SourceError on the first retryable status).",
+   "answer": "retries is an int >= 0 (default 2); negative or non-int values are outside the contract. Do not add explicit validation or custom errors for them, and tests should only use integer retries >= 0."
+  },
+  {
+   "id": "Q3",
+   "question": "Should the sleep delay be passed as a float exactly equal to BACKOFF[i] (no rounding/scaling)? Contract assumes the exact tuple element is passed.",
+   "answer": "Yes: sleep is called with the exact BACKOFF delay value chosen by BACKOFF[min(attempt, len(BACKOFF) - 1)] (0.1 or 0.2), with no rounding or scaling."
+  },
+  {
+   "id": "Q4",
+   "question": "Should get_with_retries validate retries (raise on negative or non-int) or leave it unspecified? The spec says such values are outside the contract, so no behavior is asserted; confirm no validation error is expected.",
+   "answer": "No validation is required for negative or non-int retries: retries is an int >= 0 (default 2), and invalid retries values are outside the contract."
+  },
+  {
+   "id": "Q5",
+   "question": "When attempts are exhausted, should sleep be called one final time before raising SourceError, or not at all? The spec implies no sleep on the final failure; confirm.",
+   "answer": "No sleep is called after the final attempt: when all retries + 1 attempts are retryable, get_with_retries raises SourceError without calling sleep again."
+  },
+  {
+   "id": "Q6",
+   "question": "Is the retryable-status check applied before or after the >= 400 check for statuses that are both in RETRYABLE and >= 400 (all RETRYABLE members are >= 400, so RETRYABLE takes precedence)? Confirm precedence.",
+   "answer": "RETRYABLE takes precedence: a status in RETRYABLE is handled by the retry/exhaustion path (sleep while attempts remain, then SourceError when exhausted); a status >= 400 not in RETRYABLE raises SourceError immediately without retrying."
+  }
+ ],
+ "lookup": {
+  "Should SourceError carry the failing status_code or response object as an attribute? Spec does not say; contract assumes a plain Exception with no required attributes.": "No: SourceError is a plain Exception subclass constructible with a message string. No status_code or response attribute is required or part of the contract.",
+  "What should get_with_retries do for a negative or non-int retries value? Spec is silent; contract assumes no validation beyond normal Python behavior (a negative retries yields a single attempt and SourceError on the first retryable status).": "retries is an int >= 0 (default 2); negative or non-int values are outside the contract. Do not add explicit validation or custom errors for them, and tests should only use integer retries >= 0.",
+  "Should the sleep delay be passed as a float exactly equal to BACKOFF[i] (no rounding/scaling)? Contract assumes the exact tuple element is passed.": "Yes: sleep is called with the exact BACKOFF delay value chosen by BACKOFF[min(attempt, len(BACKOFF) - 1)] (0.1 or 0.2), with no rounding or scaling.",
+  "Should get_with_retries validate retries (raise on negative or non-int) or leave it unspecified? The spec says such values are outside the contract, so no behavior is asserted; confirm no validation error is expected.": "No validation is required for negative or non-int retries: retries is an int >= 0 (default 2), and invalid retries values are outside the contract.",
+  "When attempts are exhausted, should sleep be called one final time before raising SourceError, or not at all? The spec implies no sleep on the final failure; confirm.": "No sleep is called after the final attempt: when all retries + 1 attempts are retryable, get_with_retries raises SourceError without calling sleep again.",
+  "Is the retryable-status check applied before or after the >= 400 check for statuses that are both in RETRYABLE and >= 400 (all RETRYABLE members are >= 400, so RETRYABLE takes precedence)? Confirm precedence.": "RETRYABLE takes precedence: a status in RETRYABLE is handled by the retry/exhaustion path (sleep while attempts remain, then SourceError when exhausted); a status >= 400 not in RETRYABLE raises SourceError immediately without retrying."
+ },
+ "by_id": {
+  "Q1": "No: SourceError is a plain Exception subclass constructible with a message string. No status_code or response attribute is required or part of the contract.",
+  "Q2": "retries is an int >= 0 (default 2); negative or non-int values are outside the contract. Do not add explicit validation or custom errors for them, and tests should only use integer retries >= 0.",
+  "Q3": "Yes: sleep is called with the exact BACKOFF delay value chosen by BACKOFF[min(attempt, len(BACKOFF) - 1)] (0.1 or 0.2), with no rounding or scaling.",
+  "Q4": "No validation is required for negative or non-int retries: retries is an int >= 0 (default 2), and invalid retries values are outside the contract.",
+  "Q5": "No sleep is called after the final attempt: when all retries + 1 attempts are retryable, get_with_retries raises SourceError without calling sleep again.",
+  "Q6": "RETRYABLE takes precedence: a status in RETRYABLE is handled by the retry/exhaustion path (sleep while attempts remain, then SourceError when exhausted); a status >= 400 not in RETRYABLE raises SourceError immediately without retrying."
+ }
+}

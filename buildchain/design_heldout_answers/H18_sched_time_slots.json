@@ -1,0 +1,30 @@
+{
+ "schema": "harness-clarifications-v1",
+ "clarifications": [
+  {
+   "id": "Q1",
+   "question": "Can a slot wrap past midnight, for example start 23:00 and end 01:00?",
+   "answer": "No overnight wrapping: each start and end are same-day HH:MM values and start must be strictly earlier than end; start equal to or later than end raises ValueError before overlap is computed."
+  },
+  {
+   "id": "Q2",
+   "question": "Should parse_hhmm accept str subclasses and format_hhmm accept int subclasses?",
+   "answer": "Yes for isinstance-based inputs: str subclasses are accepted by parse_hhmm; int subclasses are accepted by format_hhmm as long as they are not bool. bool and other non-int values raise ValueError."
+  },
+  {
+   "id": "Q3",
+   "question": "Does parse_hhmm accept single-digit hour or minute fields such as '9:05' or '09:5'?",
+   "answer": "No; input must be exactly five characters with two ASCII digits on each side of a colon, so single-digit hour/minute or spaces are invalid ValueError."
+  }
+ ],
+ "lookup": {
+  "Can a slot wrap past midnight, for example start 23:00 and end 01:00?": "No overnight wrapping: each start and end are same-day HH:MM values and start must be strictly earlier than end; start equal to or later than end raises ValueError before overlap is computed.",
+  "Should parse_hhmm accept str subclasses and format_hhmm accept int subclasses?": "Yes for isinstance-based inputs: str subclasses are accepted by parse_hhmm; int subclasses are accepted by format_hhmm as long as they are not bool. bool and other non-int values raise ValueError.",
+  "Does parse_hhmm accept single-digit hour or minute fields such as '9:05' or '09:5'?": "No; input must be exactly five characters with two ASCII digits on each side of a colon, so single-digit hour/minute or spaces are invalid ValueError."
+ },
+ "by_id": {
+  "Q1": "No overnight wrapping: each start and end are same-day HH:MM values and start must be strictly earlier than end; start equal to or later than end raises ValueError before overlap is computed.",
+  "Q2": "Yes for isinstance-based inputs: str subclasses are accepted by parse_hhmm; int subclasses are accepted by format_hhmm as long as they are not bool. bool and other non-int values raise ValueError.",
+  "Q3": "No; input must be exactly five characters with two ASCII digits on each side of a colon, so single-digit hour/minute or spaces are invalid ValueError."
+ }
+}

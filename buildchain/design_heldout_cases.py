@@ -15,26 +15,23 @@ on the implementation and are not vacuous.
 """
 from __future__ import annotations
 
-import importlib.util
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+BUILDCHAIN = ROOT / "buildchain"
 TOOLS = ROOT / "tools"
-if str(TOOLS) not in sys.path:
-    sys.path.insert(0, str(TOOLS))
+for _p in (str(TOOLS), str(BUILDCHAIN)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
+import design_heldout_gold_data as _GD
 
-def _load(name: str, path: Path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-_BB = _load("heldout_blackbox_gold", TOOLS / "test_invariant_blackbox_gold.py")
-_G1 = _load("heldout_gold1", TOOLS / "test_invariant_gold.py")
-_G10 = _load("heldout_gold10", TOOLS / "test_invariant_gold10.py")
+_H1 = _GD.GOLD_DATA["H1"]
+_H2 = _GD.GOLD_DATA["H2"]
+_H3 = _GD.GOLD_DATA["H3"]
+_H4 = _GD.GOLD_DATA["H4"]
+_H5 = _GD.GOLD_DATA["H5"]
 
 
 def _clauses(*items):
@@ -43,6 +40,53 @@ def _clauses(*items):
     for cid, groups in items:
         out.append({"id": cid, "all_of": groups})
     return out
+
+
+def _finalize_case(case: dict) -> dict:
+    """Attach separate contract/invariant clauses and structured obligations.
+
+    Obligations pair semantic clause groups with structured expected contract
+    facts (exports, kinds, signatures, raises, constants, bases).  They are
+    fixture truth data consumed by the generic grader.
+    """
+    cc = list(case.get("contract_clauses") or case.get("clauses") or [])
+    ic = list(case.get("invariant_clauses") or case.get("clauses") or [])
+    by_ic = {c.get("id"): c for c in ic if isinstance(c, dict)}
+    domains = case.get("obligation_domains") or {}
+    facts = case.get("obligation_facts") or {}
+    obs: list[dict] = []
+    for c in cc:
+        if not isinstance(c, dict):
+            continue
+        oid = str(c.get("id") or "")
+        matching = by_ic.get(oid) or {}
+        obs.append({
+            "id": oid,
+            "domain": domains.get(oid, "behavior"),
+            "contract_all_of": list(c.get("all_of") or []),
+            "invariant_all_of": list(matching.get("all_of")
+                                     or c.get("all_of") or []),
+            "facts": list(facts.get(oid) or []),
+        })
+    seen = {o["id"] for o in obs}
+    for c in ic:
+        if not isinstance(c, dict):
+            continue
+        oid = str(c.get("id") or "")
+        if oid in seen:
+            continue
+        obs.append({
+            "id": oid,
+            "domain": domains.get(oid, "behavior"),
+            "contract_all_of": [],
+            "invariant_all_of": list(c.get("all_of") or []),
+            "facts": list(facts.get(oid) or []),
+        })
+    case["contract_clauses"] = cc
+    case["invariant_clauses"] = ic
+    case["obligations"] = obs
+    case["clauses"] = cc
+    return case
 
 
 # ==========================================================================
@@ -111,27 +155,50 @@ _CASES.append({
     "visible_tests": [{"rel": "tests/test_visible_h1_recent_window.py",
                        "code": _H1_VISIBLE}],
     "gold_files": {"queuepkg/__init__.py": "",
-                   "queuepkg/window.py": _BB.WINDOW_SRC},
+                   "queuepkg/window.py": _H1["src"]},
     "gold_contract": _H1_CONTRACT,
     "reference_invariants": [{
-        "id": "H1-I1", "statement": _BB.WINDOW_INVARIANT["statement"],
+        "id": "H1-I1", "statement": _H1["invariant"]["statement"],
         "target": "queuepkg.window:RecentWindow",
         "contract_refs": ["RecentWindow", "RecentWindow.push", "RecentWindow.items"],
         "covers": ["RecentWindow", "RecentWindow.push", "RecentWindow.items"],
         "oracle": "relation"}],
     "gold_tests": [{"name": "test_window_black_box", "kind": "positive",
-                    "code": _BB.WINDOW_CODE}],
-    "gold_mutations": _BB.WINDOW_MUTATIONS,
+                    "code": _H1["code"]}],
+    "gold_mutations": _H1["mutations"],
     "clauses": _clauses(
-        ("capacity_validation", [["capacity"], ["valueerror"], ["bool"], ["int"]]),
-        ("push_eviction", [["push"], ["oldest", "evict"], ["none"]]),
-        ("items_snapshot_order", [["items"], ["copy", "fresh", "snapshot"],
-                                  ["oldest", "order"]]),
-        ("capacity_bound", [["capacity"], ["exceed", "bound", "most recent",
-                                            "<= capacity", "at most capacity",
-                                            "last min", "last `min", "min(n",
-                                            "len(items", "no more than capacity"]]),
+        ("capacity_validation", [["capacity"], ["valueerror"], ["bool", "bools"],
+                                 ["int", "ints", "integer", "integers"]]),
+        ("push_eviction", [["push"], ["oldest", "evict", "evicts", "evicted",
+                                      "eviction"], ["none"]]),
+        ("items_snapshot_order", [["items"], ["copy", "copies", "fresh", "snapshot"],
+                                  ["oldest", "order", "ordered"]]),
+        ("capacity_bound", [["capacity"], ["exceed", "exceeds", "exceeded", "exceeding",
+                                            "bound", "bounded",
+                                            "most recent",
+                                            "more than capacity",
+                                            "greater than capacity",
+                                            "never more than capacity",
+                                            "<= capacity",
+                                            "at most capacity",
+                                            "no more than capacity", "len(items"]]),
     ),
+    "obligation_domains": {
+        "capacity_validation": "invalid_input",
+        "push_eviction": "state_transition",
+        "items_snapshot_order": "return_contract",
+        "capacity_bound": "state_transition",
+    },
+    "obligation_facts": {
+        "capacity_validation": [
+            {"op": "export_present", "module": "queuepkg.window", "symbol": "RecentWindow"},
+            {"op": "raises_includes", "module": "queuepkg.window", "symbol": "RecentWindow",
+             "exception": "ValueError"},
+        ],
+        "items_snapshot_order": [
+            {"op": "export_present", "module": "queuepkg.window", "symbol": "RecentWindow.items"},
+        ],
+    },
 })
 
 
@@ -195,7 +262,7 @@ _CASES.append({
     "visible_tests": [{"rel": "tests/test_visible_h2_discount.py",
                        "code": _H2_VISIBLE}],
     "gold_files": {"pricetag/__init__.py": "",
-                   "pricetag/pricing.py": _BB.PRICE_SRC},
+                   "pricetag/pricing.py": _H2["src"]},
     "gold_contract": _H2_CONTRACT,
     "reference_invariants": [{
         "id": "H2-I1", "statement": _H2_INVARIANT_STATEMENT,
@@ -204,36 +271,58 @@ _CASES.append({
         "covers": ["discount_cents", "ValueError"],
         "oracle": "relation"}],
     "gold_tests": [{"name": "test_discount_black_box", "kind": "property",
-                    "code": _BB.PRICE_CODE}],
-    "gold_mutations": _BB.PRICE_MUTATIONS,
+                    "code": _H2["code"]}],
+    "gold_mutations": _H2["mutations"],
     "clauses": _clauses(
         ("validation", [["cents"], ["percent"], ["minimum"],
-                        ["valueerror"], ["bool"], ["int"]]),
-        ("floor_formula", [["floor", "//"], ["percent"], ["cents"]]),
-        ("default_minimum", [["minimum"], ["default"], ["0"]]),
-        ("clamp", [["max", "clamp", "floor"], ["minimum"],
-                   ["percent 0", "0 returns cents", "0 returns", "0, minimum",
-                    "percent=0", "percent is 0", ", 0,"]]),
-        ("boundary_percent", [
-            ["percent 100", "100 returns minimum", "100, minimum",
-             "percent = 100", "percent =100", "percent=100",
-             "percent is 100", ", 100", "100 yields minimum", "100 yields"],
-            ["minimum", "percent == 0", "percent = 0", "percent 0",
-             "0 yields", "0 returns"],
-        ]),
+                        ["valueerror"], ["bool", "bools"],
+                        ["int", "ints", "integer", "integers"]]),
+        ("floor_formula", [["floor", "//", "integer floor"], ["percent"], ["cents"]]),
+        ("default_minimum", [["minimum"], ["default", "defaults"], ["0"]]),
+        ("clamp", [["max", "clamp", "clamps", "clamped", "floor", "floored", "flooring"], ["minimum"],
+                   ["percent 0", "percent=0", "percent = 0", "percent == 0",
+                    "percent is 0", "0 returns", "0 yields", "0, minimum",
+                    ", 0,"]]),
+        ("boundary_percent", [["percent 100", "percent=100", "percent = 100",
+                               "percent == 100", "100 returns minimum",
+                               "100 yields minimum", "100 yields", ", 100"],
+                              ["minimum", "percent == 0", "percent = 0",
+                               "percent 0", "0 yields", "0 returns"]]),
     ),
     "invariant_clauses": _clauses(
         ("validation", [["cents"], ["percent"], ["minimum"],
-                        ["valueerror"], ["bool"], ["int"]]),
-        ("floor_formula", [["floor", "//"], ["percent"], ["cents"]]),
-        ("clamp", [["max", "clamp", "floor"], ["minimum"],
-                   ["percent 0", "percent = 0", "percent == 0",
+                        ["valueerror"], ["bool", "bools"],
+                        ["int", "ints", "integer", "integers"]]),
+        ("floor_formula", [["floor", "//", "integer floor"], ["percent"], ["cents"]]),
+        ("default_minimum", [["minimum"], ["default", "defaults"], ["0"]]),
+        ("clamp", [["max", "clamp", "clamps", "clamped", "floor", "floored", "flooring"], ["minimum"],
+                   ["percent 0", "percent=0", "percent = 0", "percent == 0", "percent is 0",
                     "0 returns", "0 yields", "0, minimum", ", 0,"]]),
         ("boundary_percent", [["percent 100", "100 returns minimum",
-                               "100, minimum", "percent = 100",
-                               "percent=100", "percent == 100",
-                               ", 100", "100 yields minimum", "100 yields"]]),
+                               "100, minimum", "percent = 100", "percent=100",
+                               "percent == 100", ", 100", "100 yields minimum",
+                               "100 yields"]]),
     ),
+    "obligation_domains": {
+        "validation": "invalid_input",
+        "floor_formula": "computation",
+        "default_minimum": "default_value",
+        "clamp": "computation",
+        "boundary_percent": "boundary_condition",
+    },
+    "obligation_facts": {
+        "validation": [
+            {"op": "export_present", "module": "pricetag.pricing",
+             "symbol": "discount_cents"},
+            {"op": "raises_includes", "module": "pricetag.pricing",
+             "symbol": "discount_cents", "exception": "ValueError"},
+        ],
+        "floor_formula": [
+            {"op": "signature_matches", "module": "pricetag.pricing",
+             "symbol": "discount_cents",
+             "signature": "discount_cents(cents, percent, *, minimum=0)"},
+        ],
+    },
 })
 
 
@@ -273,42 +362,64 @@ _H3_CONTRACT = {
 _CASES.append({
     "id": "H3_slugify",
     "title": "Slug normalization and bounded truncation",
+    "expected_autonomous_status": "needs_clarification",
     "package": "textpkg",
     "rel": "textpkg/slug.py",
     "target": "textpkg.slug:slugify",
     "required_files": ["textpkg/slug.py"],
     "spec": [
-        "Create textpkg/slug.py exposing only the function slugify(text, *, max_len=None); no other public names are part of the API.",
+        "Create textpkg/slug.py exposing function slugify(text, *, max_len=None).",
         "text must be a str; max_len must be None or an int (not bool) >= 1, otherwise raise ValueError.",
-        "Lowercase text, replace every maximal run of non-alphanumeric characters with one hyphen, and strip leading/trailing hyphens; a character is alphanumeric when Python's str.isalnum() returns True (Unicode-aware), and an empty input or input with no alphanumeric characters returns the empty string.",
-        "When max_len is not None, truncate the stripped slug to at most max_len characters and remove any trailing hyphen left by truncation; default max_len is None.",
+        "Lowercase text, replace every run of non-alphanumeric characters with one hyphen, and strip leading/trailing hyphens.",
+        "When max_len is not None, truncate the slug to at most max_len characters and remove any trailing hyphen left by truncation; default max_len is None.",
     ],
     "visible_tests": [{"rel": "tests/test_visible_h3_slug.py",
                        "code": _H3_VISIBLE}],
     "gold_files": {"textpkg/__init__.py": "",
-                   "textpkg/slug.py": _BB.SLUG_SRC},
+                   "textpkg/slug.py": _H3["src"]},
     "gold_contract": _H3_CONTRACT,
     "reference_invariants": [{
-        "id": "H3-I1", "statement": _BB.SLUG_INVARIANT["statement"],
+        "id": "H3-I1", "statement": _H3["invariant"]["statement"],
         "target": "textpkg.slug:slugify",
         "contract_refs": ["slugify"],
         "covers": ["slugify", "ValueError"],
         "oracle": "relation"}],
     "gold_tests": [{"name": "test_slug_black_box", "kind": "property",
-                    "code": _BB.SLUG_CODE}],
-    "gold_mutations": _BB.SLUG_MUTATIONS,
+                    "code": _H3["code"]}],
+    "gold_mutations": _H3["mutations"],
     "clauses": _clauses(
         ("validation", [["text"], ["max_len"], ["valueerror"],
-                        ["non-str", "str"], ["none"]]),
-        ("normalise", [["lowercase", "lower"],
+                        ["non-str", "str", "string"], ["none"]]),
+        ("normalise", [["lowercase", "lowercases", "lowercased", "lowercasing",
+                        "lower case", "casefold", "case folding"],
                        ["non-alphanumeric", "non alphanumeric",
                         "not alphanumeric", "no alphanumeric",
                         "alphanumeric", "isalnum"],
-                       ["hyphen"],
-                       ["strip", "leading", "trailing", "rstrip",
-                        "lstrip"]]),
-        ("truncate", [["max_len"], ["truncat"], ["trailing hyphen", "rstrip"]]),
+                       ["hyphen", "hyphens", "dash", "dashes", "'-'"],
+                       ["strip", "strips", "stripped", "stripping", "leading",
+                        "trailing", "rstrip", "lstrip"]]),
+        ("truncate", [["max_len"],
+                      ["truncate", "truncates", "truncated", "truncating",
+                       "truncation"],
+                      ["trailing hyphen", "trailing dash", "trailing '-'",
+                       "rstrip"]]),
     ),
+    "obligation_domains": {
+        "validation": "invalid_input",
+        "normalise": "transformation",
+        "truncate": "boundary_condition",
+    },
+    "obligation_facts": {
+        "validation": [
+            {"op": "export_present", "module": "textpkg.slug", "symbol": "slugify"},
+            {"op": "raises_includes", "module": "textpkg.slug", "symbol": "slugify",
+             "exception": "ValueError"},
+        ],
+        "normalise": [
+            {"op": "signature_matches", "module": "textpkg.slug", "symbol": "slugify",
+             "signature": "slugify(text, *, max_len=None)"},
+        ],
+    },
 })
 
 
@@ -383,12 +494,14 @@ _H4_CONTRACT = {
          "when": "non-retryable error status >= 400 or exhausted retries",
          "bases": ["Exception"], "testability": "raised in memory; no I/O"},
         {"module": "netpkg.client", "symbol": "RETRYABLE",
-         "kind": "constant", "parameters": {}, "returns": "",
+         "kind": "constant", "value_kind": "set",
+         "parameters": {}, "returns": "",
          "value": [429, 500, 502, 503, 504],
          "behavior": ["exact retryable HTTP status set 429, 500, 502, 503, 504"],
          "testability": "module constant; no I/O"},
         {"module": "netpkg.client", "symbol": "BACKOFF",
-         "kind": "constant", "parameters": {}, "returns": "",
+         "kind": "constant", "value_kind": "tuple",
+         "parameters": {}, "returns": "",
          "value": [0.1, 0.2],
          "behavior": ["backoff delay sequence (0.1, 0.2) clamped to the last delay"],
          "testability": "module constant; no I/O"},
@@ -406,21 +519,22 @@ _H4_CONTRACT = {
 _CASES.append({
     "id": "H4_get_with_retries",
     "title": "Retry/backoff client with injected sleep protocol",
+    "expected_autonomous_status": "needs_clarification",
     "package": "netpkg",
     "rel": "netpkg/client.py",
     "target": "netpkg.client:get_with_retries",
     "required_files": ["netpkg/client.py"],
     "spec": [
-        "Create netpkg/client.py exposing RETRYABLE = {429, 500, 502, 503, 504}, BACKOFF = (0.1, 0.2), public exception class SourceError(Exception) (a plain Exception subclass with no extra required attributes), and get_with_retries(client, url, *, sleep=lambda s: None, retries=2).",
+        "Create netpkg/client.py exposing RETRYABLE = {429, 500, 502, 503, 504}, BACKOFF = (0.1, 0.2), class SourceError(Exception), and get_with_retries(client, url, *, sleep=lambda s: None, retries=2).",
         "client implements get(url) returning an object with status_code; sleep is injectable and called with a delay in seconds; no real network or sleep is used.",
         "Call client.get(url) up to retries + 1 attempts; return the first response whose status_code is not in RETRYABLE.",
-        "For retryable statuses in RETRYABLE, if attempts remain call sleep with the exact BACKOFF[min(attempt, len(BACKOFF) - 1)] delay (clamped to the last delay) then retry; otherwise raise SourceError without calling sleep after the final failed attempt. RETRYABLE takes precedence over the non-retryable >=400 error check.",
-        "For any other error status >= 400 raise SourceError immediately without retrying; default retries is 2 (an int >= 0; negative or non-int retries values are outside the contract and no validation is required), and default sleep is a no-op callable.",
+        "For retryable statuses in RETRYABLE, if attempts remain call sleep with BACKOFF[min(attempt, len(BACKOFF) - 1)] (clamped to the last delay) then retry; otherwise raise SourceError.",
+        "For any other error status >= 400 raise SourceError immediately without retrying; default retries is 2 and default sleep is a no-op callable.",
     ],
     "visible_tests": [{"rel": "tests/test_visible_h4_retry.py",
                        "code": _H4_VISIBLE}],
     "gold_files": {"netpkg/__init__.py": "",
-                   "netpkg/client.py": _G1.CLIENT_SRC},
+                   "netpkg/client.py": _H4["src"]},
     "gold_contract": _H4_CONTRACT,
     "reference_invariants": [{
         "id": "H4-I1", "statement": _H4_INVARIANT_STATEMENT,
@@ -432,23 +546,63 @@ _CASES.append({
         "oracle": "relation"}],
     "gold_tests": [
         {"name": "test_retry_behavior", "kind": "positive",
-         "code": _G1.RETRY_CODE_A},
+         "code": _H4["code_a"]},
         {"name": "test_retry_matrix", "kind": "property",
-         "code": _G1.RETRY_CODE_B},
+         "code": _H4["code_b"]},
     ],
-    "gold_mutations": _G1.RETRY_MUTATIONS,
+    "gold_mutations": _H4["mutations"],
     "clauses": _clauses(
         ("signature_defaults", [["get_with_retries"], ["retries=2"],
                                 ["sleep"], ["client.get"]]),
         ("retryable_set", [["retryable"], ["429"], ["500"], ["502"],
                            ["503"], ["504"]]),
-        ("backoff_clamp", [["backoff"], ["clamp", "last delay"]]),
+        ("backoff_clamp", [["backoff"],
+                           ["clamp", "clamps", "clamped", "clamping",
+                            "last delay"]]),
         ("non_retryable_error", [["sourceerror"],
                                  ["without retrying", "immediately",
                                   "immediate", "non-retryable",
                                   "not in retryable"]]),
-        ("exhaustion", [["exhaust", "last attempt", "retries+1", "retries + 1"]]),
+        ("exhaustion", [["exhaust", "exhausts", "exhausted", "exhausting",
+                         "exhaustion", "last attempt", "retries+1",
+                         "retries + 1"]]),
     ),
+    "obligation_domains": {
+        "signature_defaults": "api_surface",
+        "retryable_set": "constant_value",
+        "backoff_clamp": "computation",
+        "non_retryable_error": "error_path",
+        "exhaustion": "error_path",
+    },
+    "obligation_facts": {
+        "signature_defaults": [
+            {"op": "export_present", "module": "netpkg.client",
+             "symbol": "get_with_retries"},
+            {"op": "signature_matches", "module": "netpkg.client",
+             "symbol": "get_with_retries",
+             "signature": "get_with_retries(client, url, *, sleep=lambda s: None, retries=2)"},
+        ],
+        "retryable_set": [
+            {"op": "constant_equals", "module": "netpkg.client",
+             "symbol": "RETRYABLE", "value": [429, 500, 502, 503, 504],
+             "value_kind": "set"},
+            {"op": "constant_kind", "module": "netpkg.client",
+             "symbol": "RETRYABLE", "value_kind": "set"},
+        ],
+        "backoff_clamp": [
+            {"op": "constant_equals", "module": "netpkg.client",
+             "symbol": "BACKOFF", "value": [0.1, 0.2],
+             "value_kind": "tuple"},
+        ],
+        "non_retryable_error": [
+            {"op": "export_kind", "module": "netpkg.client",
+             "symbol": "SourceError", "kind": "exception"},
+            {"op": "bases_include", "module": "netpkg.client",
+             "symbol": "SourceError", "base": "Exception"},
+            {"op": "raises_includes", "module": "netpkg.client",
+             "symbol": "get_with_retries", "exception": "SourceError"},
+        ],
+    },
 })
 
 
@@ -501,66 +655,588 @@ _H5_CONTRACT = {
 _CASES.append({
     "id": "H5_window_limiter",
     "title": "Fixed-window rate limiter with injected clock",
+    "expected_autonomous_status": "needs_clarification",
     "package": "windowpkg",
     "rel": "windowpkg/limiter.py",
     "target": "windowpkg.limiter:WindowLimiter.allow",
     "required_files": ["windowpkg/limiter.py"],
     "spec": [
         "Create windowpkg/limiter.py exposing class WindowLimiter(limit, window, clock).",
-        "limit and window must be ints (not bools) >= 1 and clock must be a zero-argument callable returning seconds; otherwise raise ValueError. clock() exceptions propagate unchanged; only single-threaded use is required, and keys passed to allow must be hashable (unhashable keys are outside the contract; no exception type is part of the contract raises list for them).",
+        "limit and window must be ints (not bools) >= 1 and clock must be a zero-argument callable returning seconds; otherwise raise ValueError.",
         "Compute window index as int(clock() // window) and track counts per (key, window_index); allow(key) returns True and increments when count < limit, else returns False without consuming quota.",
-        "Entering a new window resets that key's count; keys are independent and old window counts are logically discarded (only the current window index is consulted; storage eviction is not required); at most limit allows are granted per key per window, and a reading exactly at window * index starts the new window.",
+        "Entering a new window resets that key's count; keys are independent and old window counts are discarded; at most limit allows are granted per key per window, and a reading exactly at window * index starts the new window.",
     ],
     "visible_tests": [{"rel": "tests/test_visible_h5_window.py",
                        "code": _H5_VISIBLE}],
     "gold_files": {"windowpkg/__init__.py": "",
-                   "windowpkg/limiter.py": _G10.WINDOW_SRC},
+                   "windowpkg/limiter.py": _H5["src"]},
     "gold_contract": _H5_CONTRACT,
     "reference_invariants": [{
-        "id": "H5-I1", "statement": _G10.WINDOW_INVARIANT["statement"],
+        "id": "H5-I1", "statement": _H5["invariant"]["statement"],
         "target": "windowpkg.limiter:WindowLimiter.allow",
         "contract_refs": ["WindowLimiter", "WindowLimiter.allow"],
         "covers": ["WindowLimiter", "WindowLimiter.allow", "ValueError"],
         "oracle": "relation"}],
     "gold_tests": [
         {"name": "test_window_white_box", "kind": "positive",
-         "code": _G10.WINDOW_CODE_A},
+         "code": _H5["code_a"]},
         {"name": "test_window_matrix", "kind": "property",
-         "code": _G10.WINDOW_CODE_B},
+         "code": _H5["code_b"]},
     ],
-    "gold_mutations": _G10.WINDOW_MUTATIONS,
+    "gold_mutations": _H5["mutations"],
     "clauses": _clauses(
-        ("validation", [["limit"], ["window"], ["bool"], ["int"],
+        ("validation", [["limit"], ["window"], ["bool", "bools"],
+                        ["int", "ints", "integer", "integers"],
                         ["valueerror"], ["clock"]]),
-        ("window_index", [["clock"], ["window"], ["//", "window index"]]),
-        ("allow_quota", [["allow"], ["true"], ["false"], ["count", "limit"]]),
-        ("boundary_reset", [["new window", "reset", "restarts", "restart",
-                             "new index", "starts window", "starts the new",
-                             "differs from"],
-                            ["old", "discard", "not carried over",
+        ("window_index", [["clock"], ["window"],
+                          ["//", "window index", "integer division"]]),
+        ("allow_quota", [["allow"], ["true"], ["false"],
+                         ["count", "counts", "quota", "limit"]]),
+        ("boundary_reset", [["new window", "reset", "resets", "restarts",
+                             "restart", "new index", "starts window",
+                             "starts the new", "differs from"],
+                            ["old", "discard", "discards", "discarded", "not carried over",
                              "never consulted", "older than"]]),
         ("keys_independent", [["keys", "key"],
                               ["independent", "other key", "other keys",
                                "do not share", "never changes", "each key",
                                "per key", "per-key", "independently"]]),
     ),
+    "obligation_domains": {
+        "validation": "invalid_input",
+        "window_index": "computation",
+        "allow_quota": "return_contract",
+        "boundary_reset": "state_transition",
+        "keys_independent": "state_transition",
+    },
+    "obligation_facts": {
+        "validation": [
+            {"op": "export_present", "module": "windowpkg.limiter",
+             "symbol": "WindowLimiter"},
+            {"op": "raises_includes", "module": "windowpkg.limiter",
+             "symbol": "WindowLimiter", "exception": "ValueError"},
+            {"op": "signature_matches", "module": "windowpkg.limiter",
+             "symbol": "WindowLimiter",
+             "signature": "WindowLimiter(limit, window, clock)"},
+        ],
+        "allow_quota": [
+            {"op": "export_present", "module": "windowpkg.limiter",
+             "symbol": "WindowLimiter.allow"},
+        ],
+    },
 })
+
+
+# ==========================================================================
+# H6: interval merging with input-immutability and strict validation
+# ==========================================================================
+_H6_VISIBLE = '''\
+from rangepkg.intervals import merge_intervals
+
+
+def test_merge_intervals_probe():
+    spans = [(5, 7), (1, 3), (2, 6)]
+    out = merge_intervals(spans)
+    assert out == [(1, 7)]
+    assert spans == [(5, 7), (1, 3), (2, 6)]
+    assert merge_intervals([]) == []
+'''
+
+_H6_SRC = '''\
+"""Normalize and merge overlapping or touching integer intervals."""
+
+
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def merge_intervals(spans):
+    if not isinstance(spans, (list, tuple)):
+        raise ValueError("spans must be a list or tuple")
+    cleaned = []
+    for item in spans:
+        if not isinstance(item, (list, tuple)) or len(item) != 2:
+            raise ValueError("each span must be a (start, end) pair")
+        start, end = item
+        if not _is_int(start) or not _is_int(end) or start > end:
+            raise ValueError("span endpoints must be ints (not bool) with start <= end")
+        cleaned.append((start, end))
+    if not cleaned:
+        return []
+    cleaned.sort(key=lambda span: (span[0], span[1]))
+    merged = [cleaned[0]]
+    for start, end in cleaned[1:]:
+        cur_start, cur_end = merged[-1]
+        if start <= cur_end:
+            if end > cur_end:
+                merged[-1] = (cur_start, end)
+        else:
+            merged.append((start, end))
+    return merged
+'''
+
+_H6_CONTRACT = {
+    "exports": [
+        {"module": "rangepkg.intervals", "symbol": "merge_intervals",
+         "kind": "function", "signature": "merge_intervals(spans)",
+         "parameters": {
+             "spans": "list or tuple of (start, end) pairs with int (not bool) endpoints and start <= end",
+         },
+         "returns": "new list of disjoint (start, end) tuples sorted by start, merging overlapping or touching intervals",
+         "raises": [
+             "ValueError: spans is not a list or tuple, an item is not a 2-element pair, an endpoint is not an int (bool rejected), or start > end",
+         ],
+         "behavior": [
+             "validates spans as a list or tuple of 2-element pairs of int endpoints (bool rejected) with start <= end; otherwise raises ValueError",
+             "does not mutate the input and returns a new list containing (start, end) tuples sorted by start",
+             "merges overlapping or touching intervals when next start <= current end into (min start, max end), including adjacent, nested and duplicate intervals",
+             "an empty input returns an empty list",
+         ],
+         "testability": "pure in-memory function on lists/tuples of integer pairs; no I/O"},
+    ],
+    "testability": ["pure in-memory function; no I/O"],
+}
+
+_H6_GOLD_TESTS = [{
+    "name": "test_intervals_black_box",
+    "kind": "property",
+    "code": '''\
+from rangepkg.intervals import merge_intervals
+
+
+def _rejects(fn):
+    try:
+        fn()
+    except ValueError:
+        return True
+    except Exception:
+        return False
+    return False
+
+
+def test_intervals_black_box_merge_and_edges():
+    spans = [(5, 7), (1, 3), (2, 6)]
+    snapshot = list(spans)
+    out = merge_intervals(spans)
+    assert out == [(1, 7)]
+    assert isinstance(out, list)
+    assert all(isinstance(x, tuple) for x in out)
+    assert spans == snapshot
+    assert merge_intervals([]) == []
+    assert merge_intervals(()) == []
+    assert merge_intervals([(0, 0)]) == [(0, 0)]
+    assert merge_intervals([(-5, -1), (-4, 0)]) == [(-5, 0)]
+
+    touch = [(1, 3), (3, 5), (10, 12), (2, 2), (10, 12), (4, 4)]
+    snap2 = list(touch)
+    assert merge_intervals(touch) == [(1, 5), (10, 12)]
+    assert touch == snap2
+    assert merge_intervals([(1, 10), (2, 3), (4, 5)]) == [(1, 10)]
+    assert merge_intervals([(7, 8), (1, 2), (5, 6)]) == [
+        (1, 2), (5, 6), (7, 8)]
+    assert merge_intervals(((4, 5), (1, 4))) == [(1, 5)]
+
+
+def test_intervals_black_box_validation():
+    bad = [
+        None, "abc", 5, 1.5, True, {"spans": []},
+        [(1, 2, 3)], [(1,)], [1, 2], ["ab"],
+        [(1, "2")], [("1", 2)], [(1.0, 2)], [(1, 2.5)],
+        [(True, 2)], [(1, False)], [(3, 1)], [(-1, -2)],
+    ]
+    for value in bad:
+        assert _rejects(lambda s=value: merge_intervals(s)), repr(value)
+''',
+}]
+
+_H6_MUTATIONS = [
+    {"description": "accept bool endpoints as ints",
+     "edits": [{"path": "rangepkg/intervals.py",
+                "find": "return isinstance(value, int) and not isinstance(value, bool)",
+                "replace": "return isinstance(value, int)"}]},
+    {"description": "accept arbitrary non-int endpoint types",
+     "edits": [{"path": "rangepkg/intervals.py",
+                "find": "return isinstance(value, int) and not isinstance(value, bool)",
+                "replace": "return True"}]},
+    {"description": "accept reversed intervals with start greater than end",
+     "edits": [{"path": "rangepkg/intervals.py",
+                "find": "if not _is_int(start) or not _is_int(end) or start > end:",
+                "replace": "if not _is_int(start) or not _is_int(end) or False:"}]},
+    {"description": "accept non-list and non-tuple spans containers",
+     "edits": [{"path": "rangepkg/intervals.py",
+                "find": "if not isinstance(spans, (list, tuple)):",
+                "replace": "if False:"}]},
+    {"description": "accept three-element span records",
+     "edits": [{"path": "rangepkg/intervals.py",
+                "find": "        if not isinstance(item, (list, tuple)) or len(item) != 2:\n            raise ValueError(\"each span must be a (start, end) pair\")\n        start, end = item",
+                "replace": "        if not isinstance(item, (list, tuple)):\n            raise ValueError(\"each span must be a (start, end) pair\")\n        start, end = item[0], item[1]"}]},
+    {"description": "skip sorting intervals by start",
+     "edits": [{"path": "rangepkg/intervals.py",
+                "find": "cleaned.sort(key=lambda span: (span[0], span[1]))",
+                "replace": "pass"}]},
+    {"description": "do not merge touching intervals (strict overlap only)",
+     "edits": [{"path": "rangepkg/intervals.py",
+                "find": "if start <= cur_end:",
+                "replace": "if start < cur_end:"}]},
+    {"description": "never merge overlapping intervals",
+     "edits": [{"path": "rangepkg/intervals.py",
+                "find": "if start <= cur_end:",
+                "replace": "if False:"}]},
+    {"description": "do not extend merged end when a later interval reaches farther",
+     "edits": [{"path": "rangepkg/intervals.py",
+                "find": "merged[-1] = (cur_start, end)",
+                "replace": "merged[-1] = (cur_start, cur_end)"}]},
+    {"description": "emit list records instead of tuple records",
+     "edits": [{"path": "rangepkg/intervals.py",
+                "find": "cleaned.append((start, end))",
+                "replace": "cleaned.append([start, end])"}]},
+    {"description": "reverse the input list in place as a side effect",
+     "edits": [{"path": "rangepkg/intervals.py",
+                "find": "cleaned.sort(key=lambda span: (span[0], span[1]))",
+                "replace": "cleaned.sort(key=lambda span: (span[0], span[1]))\n    if isinstance(spans, list):\n        spans.reverse()"}]},
+    {"description": "return merged intervals in reverse order",
+     "edits": [{"path": "rangepkg/intervals.py",
+                "find": "    return merged",
+                "replace": "    return list(reversed(merged))"}]},
+    {"description": "empty input returns a sentinel interval instead of an empty list",
+     "edits": [{"path": "rangepkg/intervals.py",
+                "find": "    if not cleaned:\n        return []",
+                "replace": "    if not cleaned:\n        return [(0, 0)]"}]},
+]
+
+_CASES.append({
+    "id": "H6_interval_merge",
+    "title": "Interval normalization and merging",
+    "package": "rangepkg",
+    "rel": "rangepkg/intervals.py",
+    "target": "rangepkg.intervals:merge_intervals",
+    "required_files": ["rangepkg/intervals.py"],
+    "spec": [
+        "Create rangepkg/intervals.py exposing function merge_intervals(spans).",
+        "spans must be a list or tuple of (start, end) pairs, where each endpoint is an int (not bool) and start <= end; otherwise raise ValueError. Inputs are not mutated.",
+        "Return a new list of (start, end) tuples sorted by start, merging any intervals that overlap or touch when the next start <= current end into (min_start, max_end).",
+        "An empty spans sequence returns []; overlapping, nested, duplicate, adjacent, and unsorted input intervals are normalized into disjoint sorted tuples.",
+    ],
+    "visible_tests": [{"rel": "tests/test_visible_h6_intervals.py",
+                       "code": _H6_VISIBLE}],
+    "gold_files": {"rangepkg/__init__.py": "",
+                   "rangepkg/intervals.py": _H6_SRC},
+    "gold_contract": _H6_CONTRACT,
+    "reference_invariants": [{
+        "id": "H6-I1",
+        "statement": (
+            "merge_intervals(spans) accepts a list or tuple of (start, end) pairs "
+            "whose endpoints are ints (not bool) with start <= end and otherwise "
+            "raises ValueError; it never mutates its input and returns a new list "
+            "of (start, end) tuples sorted by start, merging every overlapping or "
+            "touching interval where next start <= current end into (min start, "
+            "max end); empty input returns [], and adjacent, nested and duplicate "
+            "intervals are merged."
+        ),
+        "target": "rangepkg.intervals:merge_intervals",
+        "contract_refs": ["merge_intervals"],
+        "covers": ["merge_intervals", "ValueError"],
+        "oracle": "relation"}],
+    "gold_tests": _H6_GOLD_TESTS,
+    "gold_mutations": _H6_MUTATIONS,
+    "clauses": _clauses(
+        ("validation", [["spans"], ["valueerror"], ["bool", "bools"],
+                        ["int", "ints", "integer", "integers"],
+                        ["start"], ["end"]]),
+        ("merge_sort", [["merge", "merges", "merged", "merging", "overlap",
+                         "overlaps", "overlapping", "touch", "touching"],
+                        ["sort", "sorts", "sorted", "order", "ordered"],
+                        ["list", "tuple", "tuples"]]),
+        ("immutability", [["not mutate", "never mutates", "never mutating",
+                           "without mutating", "does not mutate", "new list",
+                           "unchanged", "input is not mutated"]]),
+        ("edge_cases", [["empty"],
+                        ["adjacent", "touch", "touching", "overlap",
+                         "overlapping", "nested", "duplicate", "duplicates"]]),
+    ),
+    "obligation_domains": {
+        "validation": "invalid_input",
+        "merge_sort": "transformation",
+        "immutability": "state_transition",
+        "edge_cases": "boundary_condition",
+    },
+    "obligation_facts": {
+        "validation": [
+            {"op": "export_present", "module": "rangepkg.intervals",
+             "symbol": "merge_intervals"},
+            {"op": "raises_includes", "module": "rangepkg.intervals",
+             "symbol": "merge_intervals", "exception": "ValueError"},
+            {"op": "signature_matches", "module": "rangepkg.intervals",
+             "symbol": "merge_intervals",
+             "signature": "merge_intervals(spans)"},
+        ],
+    },
+})
+
+
+# ==========================================================================
+# H7: bracket balancing with type matching and nested ordering
+# ==========================================================================
+_H7_VISIBLE = '''\
+from syntaxpkg.balance import brackets_balanced
+
+
+def test_brackets_balanced_probe():
+    assert brackets_balanced("a (b [c] {d}) e") is True
+    assert brackets_balanced("(]") is False
+    assert brackets_balanced("()") is True
+'''
+
+_H7_SRC = '''\
+"""Check balanced bracket pairs in text."""
+
+_OPEN = {"(": ")", "[": "]", "{": "}"}
+_CLOSERS = {")", "]", "}"}
+
+
+def brackets_balanced(text):
+    if not isinstance(text, str):
+        raise ValueError("text must be a str")
+    stack = []
+    for ch in text:
+        if ch in _OPEN:
+            stack.append(_OPEN[ch])
+        elif ch in _CLOSERS:
+            if not stack or stack[-1] != ch:
+                return False
+            stack.pop()
+    return not stack
+'''
+
+_H7_INVARIANT_STATEMENT = (
+    "brackets_balanced(text) returns True iff text is a str whose bracket "
+    "characters ()[]{} are properly nested and matched by the same closing "
+    "bracket type; it ignores non-bracket characters, returns False when any "
+    "bracket is unmatched or misordered, raises ValueError for non-str text, "
+    "and returns True for an empty string or text with no brackets."
+)
+
+_H7_CONTRACT = {
+    "exports": [
+        {"module": "syntaxpkg.balance", "symbol": "brackets_balanced",
+         "kind": "function", "signature": "brackets_balanced(text)",
+         "parameters": {
+             "text": "input text to scan; must be a str",
+         },
+         "returns": "True when brackets are balanced, otherwise False",
+         "raises": ["ValueError: when text is not a str"],
+         "behavior": [
+             "returns True when every bracket character in ()[]{} is properly nested and matched by the same closing bracket type, otherwise returns False",
+             "ignores non-bracket characters such as letters and spaces",
+             "rejects non-str text with ValueError",
+             "returns True for an empty string or text with no brackets",
+         ],
+         "testability": "pure in-memory function"},
+    ],
+    "testability": ["pure in-memory function; no I/O"],
+}
+
+_H7_GOLD_TESTS = [{
+    "name": "test_brackets_balanced_black_box",
+    "kind": "property",
+    "code": '''\
+import itertools
+
+from syntaxpkg.balance import brackets_balanced
+
+
+def _reference(text):
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    stack = []
+    for ch in text:
+        if ch in pairs:
+            stack.append(pairs[ch])
+        elif ch in ")]}":
+            if not stack or stack.pop() != ch:
+                return False
+    return not stack
+
+
+def test_brackets_balanced_examples():
+    for text in ("", "abc", "()", "()[]{}", "([{}])", "a(b[c]{d})e"):
+        assert brackets_balanced(text) is True, text
+    for text in (")(", "(]", "[)", "(()", "())", "([)]", "{]", "(((",
+                 ")))", "a(b", "a)b", "([{}])]", "}{", "[()"):
+        assert brackets_balanced(text) is False, text
+
+
+def test_brackets_validation():
+    for bad in (None, 5, True, 3.5, ["()"], b"()", {"x": 1}):
+        try:
+            brackets_balanced(bad)
+            assert False, repr(bad)
+        except ValueError:
+            pass
+
+
+def test_brackets_property_matrix():
+    alphabet = "()[]{}ab"
+    for n in range(5):
+        for chars in itertools.product(alphabet, repeat=n):
+            text = "".join(chars)
+            assert brackets_balanced(text) is _reference(text), text
+''',
+}]
+
+_H7_MUTATIONS = [
+    {"description": "accept non-str text as input",
+     "edits": [{"path": "syntaxpkg/balance.py",
+                "find": "if not isinstance(text, str):",
+                "replace": "if False:"}]},
+    {"description": "raise TypeError instead of ValueError for non-str text",
+     "edits": [{"path": "syntaxpkg/balance.py",
+                "find": 'raise ValueError("text must be a str")',
+                "replace": 'raise TypeError("text must be a str")'}]},
+    {"description": "ignore closing bracket type mismatches when stack is non-empty",
+     "edits": [{"path": "syntaxpkg/balance.py",
+                "find": "if not stack or stack[-1] != ch:",
+                "replace": "if not stack:"}]},
+    {"description": "ignore unmatched closing brackets",
+     "edits": [{"path": "syntaxpkg/balance.py",
+                "find": "if not stack or stack[-1] != ch:\n                return False\n            stack.pop()",
+                "replace": "if stack and stack[-1] != ch:\n                return False\n            if stack:\n                stack.pop()"}]},
+    {"description": "store opening bracket instead of expected closing bracket",
+     "edits": [{"path": "syntaxpkg/balance.py",
+                "find": "stack.append(_OPEN[ch])",
+                "replace": "stack.append(ch)"}]},
+    {"description": "never pop matched closing brackets",
+     "edits": [{"path": "syntaxpkg/balance.py",
+                "find": "stack.pop()",
+                "replace": "pass"}]},
+    {"description": "ignore leftover unclosed opening brackets",
+     "edits": [{"path": "syntaxpkg/balance.py",
+                "find": "return not stack",
+                "replace": "return True"}]},
+    {"description": "ignore all closing brackets",
+     "edits": [{"path": "syntaxpkg/balance.py",
+                "find": "elif ch in _CLOSERS:",
+                "replace": "elif False:"}]},
+    {"description": "ignore all opening brackets",
+     "edits": [{"path": "syntaxpkg/balance.py",
+                "find": "if ch in _OPEN:",
+                "replace": "if False:"}]},
+    {"description": "swap square and round bracket closing expectations",
+     "edits": [{"path": "syntaxpkg/balance.py",
+                "find": '_OPEN = {"(": ")", "[": "]", "{": "}"}',
+                "replace": '_OPEN = {"(": "]", "[": ")", "{": "}"}'}]},
+    {"description": "clear the whole stack on a matched closing bracket",
+     "edits": [{"path": "syntaxpkg/balance.py",
+                "find": "stack.pop()",
+                "replace": "stack.clear()"}]},
+    {"description": "invert final balance result",
+     "edits": [{"path": "syntaxpkg/balance.py",
+                "find": "return not stack",
+                "replace": "return bool(stack)"}]},
+]
+
+_CASES.append({
+    "id": "H7_brackets_balanced",
+    "title": "Balanced bracket validation with nested type matching",
+    "expected_autonomous_status": "satisfied",
+    "package": "syntaxpkg",
+    "rel": "syntaxpkg/balance.py",
+    "target": "syntaxpkg.balance:brackets_balanced",
+    "required_files": ["syntaxpkg/balance.py"],
+    "spec": [
+        "Create syntaxpkg/balance.py exposing function brackets_balanced(text).",
+        "text must be a str, otherwise raise ValueError.",
+        "Scan text left to right, ignore characters other than ( ) [ ] { }, and return True when every bracket is properly nested and matched by the same closing bracket type; otherwise return False.",
+        "An empty string or text containing no bracket characters returns True.",
+    ],
+    "visible_tests": [{"rel": "tests/test_visible_h7_brackets.py",
+                       "code": _H7_VISIBLE}],
+    "gold_files": {"syntaxpkg/__init__.py": "",
+                   "syntaxpkg/balance.py": _H7_SRC},
+    "gold_contract": _H7_CONTRACT,
+    "reference_invariants": [{
+        "id": "H7-I1", "statement": _H7_INVARIANT_STATEMENT,
+        "target": "syntaxpkg.balance:brackets_balanced",
+        "contract_refs": ["brackets_balanced"],
+        "covers": ["brackets_balanced", "ValueError"],
+        "oracle": "relation"}],
+    "gold_tests": _H7_GOLD_TESTS,
+    "gold_mutations": _H7_MUTATIONS,
+    "clauses": _clauses(
+        ("validation", [["text"], ["valueerror"],
+                        ["str", "string", "non-str"]]),
+        ("balanced_pairs", [["()", "( )", "paren", "round", "'('", "')'",
+                             "parentheses", "round bracket", "round brackets"],
+                            ["[]", "[ ]", "square", "'['", "']'",
+                             "square bracket", "square brackets"],
+                            ["{}", "{ }", "curly", "brace", "'{'", "'}'",
+                             "curly bracket", "curly brackets"],
+                            ["nested", "properly nested", "matched by",
+                             "matching closing", "matching closer",
+                             "same closing", "same type", "stack",
+                             "top of the stack", "match", "does not match"]]),
+        ("ignore_non_brackets", [["ignored", "ignores", "ignore", "ignoring",
+                                  "non-bracket", "non bracket",
+                                  "other characters", "other than",
+                                  "no effect", "have no effect"]]),
+        ("boolean_result", [["true", "returns true"],
+                            ["false", "returns false"]]),
+        ("edge_cases", [["empty", "''"],
+                        ["no brackets", "no bracket",
+                         "no bracket characters", "none of the characters",
+                         "containing none"]]),
+    ),
+    "obligation_domains": {
+        "validation": "invalid_input",
+        "balanced_pairs": "transformation",
+        "ignore_non_brackets": "transformation",
+        "boolean_result": "return_contract",
+        "edge_cases": "boundary_condition",
+    },
+    "obligation_facts": {
+        "validation": [
+            {"op": "export_present", "module": "syntaxpkg.balance",
+             "symbol": "brackets_balanced"},
+            {"op": "raises_includes", "module": "syntaxpkg.balance",
+             "symbol": "brackets_balanced", "exception": "ValueError"},
+            {"op": "signature_matches", "module": "syntaxpkg.balance",
+             "symbol": "brackets_balanced",
+             "signature": "brackets_balanced(text)"},
+        ],
+    },
+})
+
+
+from design_heldout_extra_cases import EXTRA_CASES as _EXTRA_CASES
+from design_heldout_more_a import CASES as _MORE_A_CASES
+from design_heldout_more_b import CASES as _MORE_B_CASES
+from design_heldout_more_c import CASES as _MORE_C_CASES
+
+_CASES.extend(_EXTRA_CASES)
+_CASES.extend(_MORE_A_CASES)
+_CASES.extend(_MORE_B_CASES)
+_CASES.extend(_MORE_C_CASES)
 
 
 def discover_cases() -> list[dict]:
     """Return all held-out design benchmark cases."""
-    return [dict(c) for c in _CASES]
+    return [_finalize_case(dict(c)) for c in _CASES]
 
 
-def public_task(case: dict) -> dict:
-    """Build the planner-visible task (never includes gold source/tests)."""
-    return {
+def public_task(case: dict, *, include_visible_tests: bool = True) -> dict:
+    """Build the planner-visible task (never includes gold source/tests).
+
+    In test-blind evaluation mode ``include_visible_tests=False`` withholds
+    visible probe paths from the task payload so tests are evaluation-only.
+    """
+    out = {
         "id": case["id"],
         "title": case["title"],
         "spec": list(case["spec"]),
         "required_files": list(case["required_files"]),
-        "visible_test_paths": [vt["rel"] for vt in case["visible_tests"]],
     }
+    if include_visible_tests:
+        out["visible_test_paths"] = [vt["rel"] for vt in case["visible_tests"]]
+    return out
 
 
 def public_payload(case: dict) -> dict:

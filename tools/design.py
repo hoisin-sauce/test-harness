@@ -86,8 +86,9 @@ CONTRACT_SYS = (
     "constant, exception and dependency-injection protocol must have stated "
     "behavior. Derive the contract from the task spec, requirements, visible "
     "tests and API INDEX; never invent hidden implementation details or rename "
-    "existing public APIs. For any HTTP/time/IO behavior, require an injected "
-    "protocol/callback (client, sleep, clock) and forbid real network/sleep. "
+    "existing public APIs. For any external I/O, time, or environment-dependent "
+    "behavior, require an injected protocol/callable dependency and forbid real "
+    "network, disk, time or external I/O access. "
     "If an exact value, signature, protocol or edge behavior is required but "
     "the spec is ambiguous, put a concise question in open_questions instead "
     "of guessing; record explicit greenfield decisions as assumptions. Reply "
@@ -105,33 +106,39 @@ CONTRACT_SYS = (
     "surface required by the spec, tests or invariants (names defined by the "
     "task's own package/module); do not list built-in exceptions such as "
     "ValueError, TypeError or KeyError as separate exports - record them in "
-    "the relevant export's raises list instead. Even when D1 requirements or "
+    "the relevant export's raises list instead. Do not declare module-level "
+    "helper constants, classes or functions as public exports unless the task "
+    "spec, requirements, invariants or public test surface name them as public "
+    "API; keep internal helper constants private. For constant, attribute or "
+    "module exports, signature may be the bare symbol name or a NAME: type "
+    "annotation; for exception exports it may be the bare symbol name or "
+    "constructor syntax such as ErrorType(*args, **kwargs). Do not invent "
+    "CONSTANT() call signatures for non-callable values. Even when D1 requirements or "
     "API INDEX are provided, the binding API CONTRACT and INVARIANTS you emit "
     "must restate every callable constant and exception required by the spec, "
     "tests or invariants, with its full signature, parameters, return value, "
     "raises and observable behavior. The invariants must collectively cover "
     "every observable contract behavior and transformation step (validation "
-    "rules, each transformation step such as case folding/lowercasing or "
-    "normalization, defaults, bounds, edge cases and error paths) as falsifiable "
+    "rules, each transformation, normalization, ordering or formatting step, "
+    "defaults, bounds, edge cases and error paths) as falsifiable "
     "statements; never omit a behavior or cover it only with a concrete example. "
     "Each export needs at least one contract_refs requirement id; each invariant "
     "must reference only contract symbols. Export kind rules: a constant must "
     "include the exact JSON 'value'; an exception must include 'when' (when it "
     "is raised) and 'bases' (e.g. [\"Exception\"]). Declare an injected "
     "dependency protocol export ONLY when the spec defines a method-bearing "
-    "interface on an injected parameter (for example a client object with "
-    "get(url)); use kind 'protocol', put the interface method as the symbol "
-    "'<parameter>.<method>' (e.g. 'client.get') in the module that uses it, "
+    "interface on an injected parameter; use kind 'protocol', put the interface "
+    "method as the symbol '<parameter>.<method>' in the module that uses it, "
     "with signature '<method>(args...)', parameter purposes, returns and "
-    "behavior. Simple injected callables such as sleep or clock are function "
-    "parameters and must not be added as extra protocol exports; do not invent "
-    "extra protocol class names that the spec does not name. For a Python set "
-    "constant, encode 'value' as a JSON array of its members (in ascending "
-    "order), never as a JSON object; for a tuple encode an ordered JSON array. "
+    "behavior. Simple injected callables are function parameters and must not "
+    "be added as extra protocol exports; do not invent extra protocol class "
+    "names that the spec does not name. For a set-like constant, encode 'value' "
+    "as a JSON array of its members (never as a JSON object) preserving set "
+    "semantics; for a sequence or tuple constant encode an ordered JSON array. "
     "The raises list must contain only exception types that are part of the "
-    "API contract; do not list incidental/out-of-contract errors (such as "
-    "TypeError from an unhashable key or an invalid type that the spec puts "
-    "outside the contract)."
+    "API contract; do not list incidental or out-of-contract errors (for "
+    "example natural runtime errors from inputs that the spec places outside "
+    "the contract)."
     + DESIGN_TOOL_HINT
 )
 
@@ -180,8 +187,9 @@ ALIGN_CRITICS = (
                   "invariants that warrant a clarifying question; respect RESOLVED CLARIFICATIONS."),
     ("contract", "Focus on contract+invariant co-design: every invariant must be observable "
                  "through contract APIs, every contract parameter/default/constant/exception/"
-                 "protocol must have defined behavior, and external HTTP/time/IO dependencies "
-                 "must be injectable. Ask questions when a required detail is unspecified."),
+                 "protocol must have defined behavior, and external I/O, time or environment "
+                 "dependencies must be injectable. Ask questions when a required detail is "
+                 "unspecified."),
 )
 
 
@@ -298,6 +306,8 @@ def _legacy_facade(name, target):
     return _facade
 
 _sync_design_globals = _legacy_facade('_sync_design_globals', _new_mod._sync_design_globals)
+current_stage_metadata = _legacy_facade('current_stage_metadata',
+                                        _new_mod.current_stage_metadata)
 norm_kind = _legacy_facade('norm_kind', _new_mod.norm_kind)
 norm_oracle = _legacy_facade('norm_oracle', _new_mod.norm_oracle)
 _default_design_fanout = _legacy_facade('_default_design_fanout', _new_mod._default_design_fanout)

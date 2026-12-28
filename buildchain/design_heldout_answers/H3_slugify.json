@@ -1,0 +1,44 @@
+{
+ "schema": "harness-clarifications-v1",
+ "clarifications": [
+  {
+   "id": "Q1",
+   "question": "Is 'non-alphanumeric' ASCII-only ([a-z0-9]) or Unicode-aware (str.isalnum / unicodedata)? This changes results for inputs like 'café', 'naïve', '日本語' and for characters such as '_' and 'é'. The contract assumes ASCII-only.",
+   "answer": "Unicode-aware: use Python's str.isalnum() semantics. A character is alphanumeric when str.isalnum() is True (ASCII letters/digits plus Unicode letters/digits); it is kept and lowercased. Every character for which str.isalnum() is False (spaces, punctuation, underscore, symbols, etc.) is non-alphanumeric and acts as a separator, collapsing into a single hyphen."
+  },
+  {
+   "id": "Q2",
+   "question": "Should an empty string, or a string containing only non-alphanumeric characters, return '' or raise ValueError? The contract assumes ''.",
+   "answer": "Return the empty string '' for an empty input or an input with no alphanumeric characters; do not raise ValueError. Only non-str text or invalid max_len raises ValueError."
+  },
+  {
+   "id": "Q3",
+   "question": "Should `max_len` truncation be applied to the already-stripped slug (contract assumption: yes, strip then truncate) or should the implementation re-strip after truncation? For all inputs these coincide, but the ordering should be confirmed.",
+   "answer": "Normalize and strip leading/trailing hyphens first; then, when max_len is not None and the slug is longer than max_len, truncate to the first max_len characters and strip any trailing hyphen left by truncation (rstrip('-'))."
+  },
+  {
+   "id": "Q4",
+   "question": "Should the module expose any additional public names (e.g. a DEFAULT_MAX_LEN constant or a SlugError subclass)? The API INDEX lists only `slugify`, so none are declared.",
+   "answer": "No additional public names: only slugify(text, *, max_len=None) is part of the public API. Do not add DEFAULT_MAX_LEN or a custom exception subclass."
+  },
+  {
+   "id": "Q5",
+   "question": "Does 'only public name' require an explicit __all__ = ['slugify'] in textpkg/slug.py, or is it sufficient that no other public (non-underscore) names exist?",
+   "answer": "No explicit __all__ is required: it is sufficient that slugify is defined at module level and no other public (non-underscore) names exist. Adding an optional __all__ is allowed only if needed, but is not required and not part of the contract."
+  }
+ ],
+ "lookup": {
+  "Is 'non-alphanumeric' ASCII-only ([a-z0-9]) or Unicode-aware (str.isalnum / unicodedata)? This changes results for inputs like 'café', 'naïve', '日本語' and for characters such as '_' and 'é'. The contract assumes ASCII-only.": "Unicode-aware: use Python's str.isalnum() semantics. A character is alphanumeric when str.isalnum() is True (ASCII letters/digits plus Unicode letters/digits); it is kept and lowercased. Every character for which str.isalnum() is False (spaces, punctuation, underscore, symbols, etc.) is non-alphanumeric and acts as a separator, collapsing into a single hyphen.",
+  "Should an empty string, or a string containing only non-alphanumeric characters, return '' or raise ValueError? The contract assumes ''.": "Return the empty string '' for an empty input or an input with no alphanumeric characters; do not raise ValueError. Only non-str text or invalid max_len raises ValueError.",
+  "Should `max_len` truncation be applied to the already-stripped slug (contract assumption: yes, strip then truncate) or should the implementation re-strip after truncation? For all inputs these coincide, but the ordering should be confirmed.": "Normalize and strip leading/trailing hyphens first; then, when max_len is not None and the slug is longer than max_len, truncate to the first max_len characters and strip any trailing hyphen left by truncation (rstrip('-')).",
+  "Should the module expose any additional public names (e.g. a DEFAULT_MAX_LEN constant or a SlugError subclass)? The API INDEX lists only `slugify`, so none are declared.": "No additional public names: only slugify(text, *, max_len=None) is part of the public API. Do not add DEFAULT_MAX_LEN or a custom exception subclass.",
+  "Does 'only public name' require an explicit __all__ = ['slugify'] in textpkg/slug.py, or is it sufficient that no other public (non-underscore) names exist?": "No explicit __all__ is required: it is sufficient that slugify is defined at module level and no other public (non-underscore) names exist. Adding an optional __all__ is allowed only if needed, but is not required and not part of the contract."
+ },
+ "by_id": {
+  "Q1": "Unicode-aware: use Python's str.isalnum() semantics. A character is alphanumeric when str.isalnum() is True (ASCII letters/digits plus Unicode letters/digits); it is kept and lowercased. Every character for which str.isalnum() is False (spaces, punctuation, underscore, symbols, etc.) is non-alphanumeric and acts as a separator, collapsing into a single hyphen.",
+  "Q2": "Return the empty string '' for an empty input or an input with no alphanumeric characters; do not raise ValueError. Only non-str text or invalid max_len raises ValueError.",
+  "Q3": "Normalize and strip leading/trailing hyphens first; then, when max_len is not None and the slug is longer than max_len, truncate to the first max_len characters and strip any trailing hyphen left by truncation (rstrip('-')).",
+  "Q4": "No additional public names: only slugify(text, *, max_len=None) is part of the public API. Do not add DEFAULT_MAX_LEN or a custom exception subclass.",
+  "Q5": "No explicit __all__ is required: it is sufficient that slugify is defined at module level and no other public (non-underscore) names exist. Adding an optional __all__ is allowed only if needed, but is not required and not part of the contract."
+ }
+}

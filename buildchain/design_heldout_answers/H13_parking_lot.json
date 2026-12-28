@@ -1,0 +1,42 @@
+{
+ "schema": "harness-clarifications-v1",
+ "clarifications": [
+  {
+   "id": "Q1",
+   "question": "Should ParkingLot expose a public capacity attribute, or is capacity kept private?",
+   "answer": "Capacity stays private implementation state. The supported public surface is only ParkingLot(capacity) plus park, leave, plates and available; callers and tests should read remaining room through available() rather than a public capacity attribute."
+  },
+  {
+   "id": "Q2",
+   "question": "How exactly should plates() order parked plates?",
+   "answer": "Sort with ordinary Python string ordering on the plate values: case-sensitive lexicographic order (Unicode code points), not locale collation and not case-insensitive folding."
+  },
+  {
+   "id": "Q3",
+   "question": "When park is given a plate that is already present, should it raise or return False?",
+   "answer": "It is a non-error no-op: return False and keep the lot and its available count unchanged. Duplicate plates are never stored twice; leave subsequently removes the single stored plate."
+  },
+  {
+   "id": "Q4",
+   "question": "Should subclass instances of int or str be accepted for capacity and plate, and how are bools treated?",
+   "answer": "Use isinstance semantics: integer subclasses are acceptable for capacity except bool (True and False must raise ValueError); str subclasses count as non-empty strings for plate. Other types and empty strings raise ValueError."
+  }
+ ],
+ "lookup": {
+  "Should ParkingLot expose a public capacity attribute, or is capacity kept private?": "Capacity stays private implementation state. The supported public surface is only ParkingLot(capacity) plus park, leave, plates and available; callers and tests should read remaining room through available() rather than a public capacity attribute.",
+  "How exactly should plates() order parked plates?": "Sort with ordinary Python string ordering on the plate values: case-sensitive lexicographic order (Unicode code points), not locale collation and not case-insensitive folding.",
+  "When park is given a plate that is already present, should it raise or return False?": "It is a non-error no-op: return False and keep the lot and its available count unchanged. Duplicate plates are never stored twice; leave subsequently removes the single stored plate.",
+  "Should subclass instances of int or str be accepted for capacity and plate, and how are bools treated?": "Use isinstance semantics: integer subclasses are acceptable for capacity except bool (True and False must raise ValueError); str subclasses count as non-empty strings for plate. Other types and empty strings raise ValueError."
+ },
+ "by_id": {
+  "Q1": "Capacity stays private implementation state. The supported public surface is only ParkingLot(capacity) plus park, leave, plates and available; callers and tests should read remaining room through available() rather than a public capacity attribute.",
+  "Q2": "Sort with ordinary Python string ordering on the plate values: case-sensitive lexicographic order (Unicode code points), not locale collation and not case-insensitive folding.",
+  "Q3": "It is a non-error no-op: return False and keep the lot and its available count unchanged. Duplicate plates are never stored twice; leave subsequently removes the single stored plate.",
+  "Q4": "Use isinstance semantics: integer subclasses are acceptable for capacity except bool (True and False must raise ValueError); str subclasses count as non-empty strings for plate. Other types and empty strings raise ValueError."
+ },
+ "question_aliases": {
+  "Should the capacity be exposed as a public attribute (e.g. lot.capacity) or remain private? The spec only requires ParkingLot(capacity) and available().": "Q1",
+  "Is plates() ordering expected to be plain case-sensitive lexicographic ordering, or case-insensitive/locale-aware? The spec says 'ascending alphabetical order' without qualification.": "Q2",
+  "Should duplicate plate strings be rejected by park, or is a plate simply treated as already parked (current contract: second park of the same plate returns False)?": "Q3"
+ }
+}

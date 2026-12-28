@@ -1,0 +1,23 @@
+{
+ "schema": "harness-clarifications-v1",
+ "clarifications": [
+  {
+   "id": "Q1",
+   "question": "Should capacity also be accepted as a keyword argument (RecentWindow(capacity=2))? The spec only says 'constructed with a capacity argument'; the contract treats it as positional-or-keyword.",
+   "answer": "Yes: capacity is a normal positional-or-keyword parameter, so both RecentWindow(2) and RecentWindow(capacity=2) are accepted."
+  },
+  {
+   "id": "Q2",
+   "question": "Should items() be exposed under an alternative name (e.g. __iter__ or values())? The spec names only items(), so only items() is part of the public surface.",
+   "answer": "No additional public methods or aliases: only RecentWindow.push(item) and RecentWindow.items() are part of the public API."
+  }
+ ],
+ "lookup": {
+  "Should capacity also be accepted as a keyword argument (RecentWindow(capacity=2))? The spec only says 'constructed with a capacity argument'; the contract treats it as positional-or-keyword.": "Yes: capacity is a normal positional-or-keyword parameter, so both RecentWindow(2) and RecentWindow(capacity=2) are accepted.",
+  "Should items() be exposed under an alternative name (e.g. __iter__ or values())? The spec names only items(), so only items() is part of the public surface.": "No additional public methods or aliases: only RecentWindow.push(item) and RecentWindow.items() are part of the public API."
+ },
+ "by_id": {
+  "Q1": "Yes: capacity is a normal positional-or-keyword parameter, so both RecentWindow(2) and RecentWindow(capacity=2) are accepted.",
+  "Q2": "No additional public methods or aliases: only RecentWindow.push(item) and RecentWindow.items() are part of the public API."
+ }
+}

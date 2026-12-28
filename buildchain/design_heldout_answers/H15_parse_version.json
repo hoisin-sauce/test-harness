@@ -1,0 +1,34 @@
+{
+ "schema": "harness-clarifications-v1",
+ "clarifications": [
+  {
+   "id": "Q1",
+   "question": "Is there an upper bound on the magnitude of parsed version components?",
+   "answer": "There is no magnitude cap. Any run of ASCII digits is parsed with Python arbitrary-precision ints; do not reject large values for being above 32-bit or 64-bit limits."
+  },
+  {
+   "id": "Q2",
+   "question": "Should parse_version accept str subclasses or require exact type str?",
+   "answer": "Accept any isinstance(text, str) value, including str subclasses; exact type identity is not required. Non-str values raise ValueError."
+  },
+  {
+   "id": "Q3",
+   "question": "Are Unicode decimal digits treated as numeric components?",
+   "answer": "No. Each component character must be in the ASCII range '0'..'9'; Unicode digit characters, signs and embedded whitespace make the input invalid with ValueError."
+  }
+ ],
+ "lookup": {
+  "Is there an upper bound on the magnitude of parsed version components?": "There is no magnitude cap. Any run of ASCII digits is parsed with Python arbitrary-precision ints; do not reject large values for being above 32-bit or 64-bit limits.",
+  "Should parse_version accept str subclasses or require exact type str?": "Accept any isinstance(text, str) value, including str subclasses; exact type identity is not required. Non-str values raise ValueError.",
+  "Are Unicode decimal digits treated as numeric components?": "No. Each component character must be in the ASCII range '0'..'9'; Unicode digit characters, signs and embedded whitespace make the input invalid with ValueError."
+ },
+ "by_id": {
+  "Q1": "There is no magnitude cap. Any run of ASCII digits is parsed with Python arbitrary-precision ints; do not reject large values for being above 32-bit or 64-bit limits.",
+  "Q2": "Accept any isinstance(text, str) value, including str subclasses; exact type identity is not required. Non-str values raise ValueError.",
+  "Q3": "No. Each component character must be in the ASCII range '0'..'9'; Unicode digit characters, signs and embedded whitespace make the input invalid with ValueError."
+ },
+ "question_aliases": {
+  "Does the spec impose any upper bound on component magnitude (e.g. 32-bit or 64-bit)? The spec is silent; assumed arbitrary-precision non-negative ints are accepted.": "Q1",
+  "Should str subclasses be accepted (isinstance(text, str)) or must the argument be exactly of type str? Assumed isinstance-based acceptance.": "Q2"
+ }
+}

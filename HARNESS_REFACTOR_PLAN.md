@@ -1,9 +1,9 @@
 # Longscope Harness Refactor Plan
 
-Status: implemented through phase 8 (design + GUI widget/controller split);
-canonical quality standard and agent entrypoint live in `CODE_QUALITY.md` /
-`AGENTS.md`; invariant-generator port intentionally deferred by user request
-Date: 2026-12-25
+Status: implemented through phase 8 (design + GUI widget/controller split) and
+the invariant-generator migration (2026-12-27); canonical quality standard and
+agent entrypoint live in `CODE_QUALITY.md` / `AGENTS.md`
+Date: 2026-12-27
 Root: `Z:\ivy-harness\research\bench\whack-arch`
 Scope: the longscope harness (`tools/` + `buildchain/longscope/`), with
 follow-up workstreams for the GUI, design stage, and invariant generator.
@@ -330,7 +330,10 @@ removed only after external callers migrated.
   pipeline stages; keep `design_contract.py` contract validation separate.
 - **Invariant generator**: package `invariant_tests.py` + 16 support modules;
   move experimental arms to `benchmarks/`/`research/` or mark deprecated; keep
-  gold fixtures and methodology guards.
+  gold fixtures and methodology guards. **Implemented 2026-12-27:** main engine
+  split into `harness/invariant/{config,prompts,execution}.py`, 16 support
+  modules moved to `harness/invariant/support/`, and all legacy
+  `tools/invariant*.py` imports remain as thin compatibility facades.
 - **Benchmarks/scripts**: optionally formalize benchmark CLIs/registries;
   keep task data semantics untouched.
 
@@ -873,3 +876,60 @@ Verification (2026-12-25, code commit `33dd6e2` before doc-only update):
     literal; mypy interpreter fallback no longer hardcodes a user path;
   - config/env defaults for deterministic fixers agree (off by default), and
     purity tokens include failure-fixture symbols.
+
+## Implementation log addendum (2026-12-26/27, feature additions + invariant port)
+
+Post-refactor benchmark/design features added and documented before/alongside
+the invariant-generator port:
+
+- `harness/design/contract_question_check.py`: quick citation-checked
+  check that resolves only clarifying questions explicitly answered by the
+  planner's own initial contract; verbatim evidence validation; applies to D1C
+  and supervisor questions; fail-closed (`test_contract_question_check.py`).
+- `harness/design/semantic_lookup.py` + `buildchain/calibrate_semantic_lookup.py`:
+  CPU-only static-embedding lookup for fixed-document clarification answers,
+  calibrated cosine cutoff `0.32` on `buildchain/semantic_lookup_calibration.json`
+  (41/52 TP, 0/28 FP; model `minishlab/potion-base-8M`), fail-closed fallback.
+- `buildchain/design_heldout_answers/H13`–`H24` fixed-document answer oracles
+  for ambiguous points; freeze manifest answer hashes updated.
+- `harness/design/test_audit.py`: opt-in pre-freeze adversarial test
+  audit/revision (`--test-audit` / `DESIGN_HELDOUT_TEST_AUDIT=1`); public
+  spec/contract/invariants/generated tests only, citation-filtered findings,
+  AST-guarded minimal patches, audit metadata; default off for baseline sweeps
+  (`test_test_audit.py`).
+- Non-callable contract signature validation in `contract_eval` /
+  `design_contract` / benchmark `grade_contract`; prompt guidance against
+  invented constant call signatures (`test_contract_signature_noncallable.py`);
+  focused H4 repair rounds dropped 1 → 0 and design time 377.5s → 199.3s.
+- Blind evaluation mode, test-blind planner/workspace isolation, one-shot
+  invariant generation and fail-closed clarification stops (documented in
+  `buildchain/BLIND_EVALUATION_IMPLEMENTATION_PLAN.md`).
+
+### Invariant-generator migration (2026-12-27)
+
+- Split `tools/invariant_tests.py` (1,565 lines, 19 broad handlers) into
+  `harness/invariant/`:
+  - `config.py` (20 lines) — paths, defaults, timeouts, copy ignores;
+  - `prompts.py` (759 lines) — normalization, API card, prompt construction,
+    parsing, static AST guards, target file mapping;
+  - `execution.py` (811 lines) — pytest/coverage runners, mutation edits,
+    parallel generation/repair/validation, reporting, HTTP chat and CLI.
+- Moved the 16 `tools/invariant_*.py` support modules into
+  `harness/invariant/support/` (largest 696 lines); every moved module
+  now has 0 broad `except Exception`/bare handlers.
+- Kept legacy compatibility imports:
+  - `tools/invariant_tests.py` is a 28-line facade re-exporting the package
+    API (supports `import invariant_tests as it` and likely monkeypatch use);
+  - each moved support import remains an 11-line shim re-exporting
+    `harness.invariant.support.<name>`.
+- Updated `tools/test_invariant_tests.py` meta-mutation check to mutate the
+  isolated package copy rather than the facade source, preserving the guard.
+- Verification:
+  - all 38 invariant test modules (`tools/test_invariant*.py`): **179 passed**
+    (includes the updated meta-mutation package-copy guard);
+  - `tools/run_cpu_checks.py --with-invariants`: **776 passed**;
+  - `test_harness_purity.py` + `test_oracle_free_hygiene.py`: **6 passed**;
+  - `quality_ratchet.check_ratchet()`: **ok=True, 0 violations, 0 line
+    violations**, all new `harness/invariant/**` modules comply with
+    1,000-line cap and zero broad-exception baseline;
+  - full 24-case blind CPU selftest: **24/24 strict 1.0**.

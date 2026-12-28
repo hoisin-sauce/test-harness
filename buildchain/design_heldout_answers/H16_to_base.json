@@ -1,0 +1,30 @@
+{
+ "schema": "harness-clarifications-v1",
+ "clarifications": [
+  {
+   "id": "Q1",
+   "question": "Should int subclasses be accepted for n and base, and how should bool be handled?",
+   "answer": "Use isinstance checks while explicitly excluding bool: int subclasses are valid, but True and False raise ValueError for either n or base. Non-int values also raise ValueError."
+  },
+  {
+   "id": "Q2",
+   "question": "Is any additional public name such as the digit alphabet or helper functions required?",
+   "answer": "No. The public API is only to_base(n, base); keep the digit alphabet and internal helpers private. Tests should import nothing else from the module."
+  },
+  {
+   "id": "Q3",
+   "question": "Are invalid numeric types, negative n, or out-of-range bases reported with ValueError or TypeError?",
+   "answer": "Always ValueError, including bool or non-int n or base, negative n and base outside 2..36; no TypeError or custom exception subclasses are part of the contract."
+  }
+ ],
+ "lookup": {
+  "Should int subclasses be accepted for n and base, and how should bool be handled?": "Use isinstance checks while explicitly excluding bool: int subclasses are valid, but True and False raise ValueError for either n or base. Non-int values also raise ValueError.",
+  "Is any additional public name such as the digit alphabet or helper functions required?": "No. The public API is only to_base(n, base); keep the digit alphabet and internal helpers private. Tests should import nothing else from the module.",
+  "Are invalid numeric types, negative n, or out-of-range bases reported with ValueError or TypeError?": "Always ValueError, including bool or non-int n or base, negative n and base outside 2..36; no TypeError or custom exception subclasses are part of the contract."
+ },
+ "by_id": {
+  "Q1": "Use isinstance checks while explicitly excluding bool: int subclasses are valid, but True and False raise ValueError for either n or base. Non-int values also raise ValueError.",
+  "Q2": "No. The public API is only to_base(n, base); keep the digit alphabet and internal helpers private. Tests should import nothing else from the module.",
+  "Q3": "Always ValueError, including bool or non-int n or base, negative n and base outside 2..36; no TypeError or custom exception subclasses are part of the contract."
+ }
+}

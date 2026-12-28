@@ -30,8 +30,8 @@ def test_retry_prompt_contains_example_and_rules(tmp_path):
     msgs = rp.build_retry_prompt(inv, ws, 2, include_source=True)
     assert msgs[0]["content"] == it.GENERATOR_SYS
     user = msgs[1]["content"]
-    assert "fake client class" in user
-    assert "sleep=sleeps.append" in user
+    assert "injected interface object" in user
+    assert "recording callable" in user
     assert "pytest.raises" in user
     assert "assert False" in user  # mentioned as forbidden, not used as test
     assert "def get_with_retries(client, url" in user  # source grounding kept
@@ -46,6 +46,6 @@ def test_retry_prompt_without_source_omits_source(tmp_path):
         "target": "netpkg.client:get_with_retries"}])[0]
     msgs = rp.build_retry_prompt(inv, ws, 2, include_source=False)
     user = msgs[1]["content"]
-    assert "fake client class" in user
-    assert "sleep=sleeps.append" in user
+    assert "injected interface object" in user
+    assert "recording callable" in user
     assert "SOURCE OF THE TARGET MODULE" not in user

@@ -1035,7 +1035,7 @@ def _mypy_python() -> str:
     cands = [_hp.default_repo_root() / ".venv" / "Scripts" / "python.exe"]
     if fallback:
         cands.append(Path(fallback).expanduser())
-    if any(bundled_mypy.glob("*.cp312-*.pyd")):
+    if any(MYPY_LIBS.glob("*.cp312-*.pyd")) and any(MYPY_LIBS.glob("librt/*.cp312-*.pyd")):
         for cand in cands:
             if cand.is_file():
                 return str(cand)

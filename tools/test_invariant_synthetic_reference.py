@@ -165,7 +165,7 @@ def test_blind_bundle_two_phase_and_repair(tmp_path):
 
 def test_demote_extra_public_helpers(tmp_path):
     inv = {"id": "I5",
-           "statement": "dedupe(records) sorts by identity key using SOURCE_RANK",
+           "statement": "dedupe(records) sorts by identity_key using SOURCE_RANK",
            "target": "mypkg.core:dedupe", "covers": []}
     code = ("SOURCE_RANK = {'a': 1}\n"
             "def normalize_title(t):\n    return t.lower()\n"
@@ -175,7 +175,7 @@ def test_demote_extra_public_helpers(tmp_path):
     assert "normalize_title" in names
     assert "def _normalize_title(" in dem
     assert "_normalize_title(rec" in dem
-    assert "def identity_key(" in dem  # allowed by 'identity key' bigram
+    assert "def identity_key(" in dem  # explicitly named identifier allowed
     assert sr.validate_implementation(inv, dem) == []
     assert "extra public helper Store.add" in str(sr.validate_implementation(
         {"id": "I6", "statement": "invalidate(prefix) clears rows",
@@ -200,10 +200,25 @@ def test_demote_extra_public_helpers(tmp_path):
     assert sr.validate_implementation(_inv(), stripped) == []
 
 
+def test_phrase_words_do_not_derive_allowed_public_identifiers():
+    inv = {"id": "I8",
+           "statement": "dedupe(records) sorts by identity key using SOURCE_RANK",
+           "target": "mypkg.core:dedupe", "covers": []}
+    code = ("SOURCE_RANK = {'a': 1}\n"
+            "def identity_key(rec):\n    return rec.get('t', '')\n"
+            "def dedupe(records):\n"
+            "    return [identity_key(r) for r in records]\n")
+    dem, names = sr.demote_extra_public_helpers(code, inv)
+    assert "identity_key" in names
+    assert "def _identity_key(" in dem
+    assert "def identity_key(" not in dem
+    assert sr.validate_implementation(inv, dem) == []
+
+
 def test_blind_bundle_demotes_extra_public_helper(tmp_path):
     ws = _ws(tmp_path)
     inv = {"id": "I7",
-           "statement": "dedupe keeps one record per identity key ranked by "
+           "statement": "dedupe keeps one record per identity_key ranked by "
                         "SOURCE_RANK; rank_records never emits duplicate "
                         "identities; titles are normalised",
            "target": "mypkg.core:dedupe", "covers": []}

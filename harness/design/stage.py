@@ -1,11 +1,21 @@
 """Design-stage helpers (requirements -> contract/invariants -> tests -> phases)."""
 from __future__ import annotations
 
+import contextvars
 import sys
 
 from harness.compat import CallProxy
+from harness.design import blind_eval as _blind, contract_question_check as _cqc
 
 LEGACY_MODULE = 'design'
+_STAGE_META_CTX: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
+    "design_stage_metadata", default=None)
+
+
+def current_stage_metadata() -> dict:
+    """Explicit metadata for the design stage call currently executing."""
+    meta = _STAGE_META_CTX.get()
+    return dict(meta) if isinstance(meta, dict) else {}
 
 
 def _sync_design_globals() -> None:
@@ -821,11 +831,17 @@ def _stage_ask(chat_fn, messages: list[dict], n_predict: int, valid, retries: in
             msgs = [system_msg, {"role": "user", "content": correction + user_text}]
         t0 = time.time()
         reply_error = ""
+        meta_token = _STAGE_META_CTX.set({
+            "stage": stage, "role": role, "phase": phase,
+            "attempt": attempt, "extra": dict(extra or {}),
+        })
         try:
             reply = chat_fn(msgs, n_predict)
         except Exception as exc:
             reply = None
             reply_error = f"{type(exc).__name__}: {exc}"
+        finally:
+            _STAGE_META_CTX.reset(meta_token)
         if not isinstance(reply, dict):
             reply = {}
         raw_content = reply.get("content")
@@ -1047,7 +1063,9 @@ def run_design_stage(ws: Path, task: dict, chat_fn, supervisor: bool = True,
 
     spec_lines = list(task.get("spec") or [])
     spec_text = "\n".join(spec_lines)
-    visible_text = _visible_source(ws, task)
+    test_blind = bool(task.get("test_blind"))
+    visible_text = "" if test_blind else _visible_source(ws, task)
+    design_prefix = clar_block + plan_block + _blind.blind_note(test_blind)
     api_index = _api_index(ws, task)
     required = ", ".join(task.get("required_files") or [])
     stages: dict[str, dict] = {}
@@ -1144,9 +1162,9 @@ def run_design_stage(ws: Path, task: dict, chat_fn, supervisor: bool = True,
         return None
 
     # D1 requirements
-    d1_user = (clar_block + plan_block
+    d1_user = (design_prefix
                + f"SPEC:\n" + "\n".join(f"{i + 1}. {s}" for i, s in enumerate(spec_lines))
-               + f"\n\nVISIBLE TESTS:\n{visible_text[:6000]}"
+               + ("" if test_blind else f"\n\nVISIBLE TESTS:\n{visible_text[:6000]}")
                + f"\n\nREQUIRED FILES:\n{required}")
     d1, calls = _stage_ask(
         chat_fn, [{"role": "system", "content": REQ_SYS}, {"role": "user", "content": d1_user}],
@@ -1167,10 +1185,10 @@ def run_design_stage(ws: Path, task: dict, chat_fn, supervisor: bool = True,
     # D1C paired API contract + invariants (co-designed before tests/code)
     reqs_d1 = d1.get("requirements") or []
     reqs_json = json.dumps(reqs_d1, separators=(",", ":"))
-    dc_user = (clar_block + plan_block
+    dc_user = (design_prefix
                + f"SPEC:\n" + "\n".join(f"{i + 1}. {s}" for i, s in enumerate(spec_lines))
                + f"\n\nREQUIREMENTS:\n{reqs_json}"
-               + f"\n\nVISIBLE TESTS:\n{visible_text[:5000]}"
+               + ("" if test_blind else f"\n\nVISIBLE TESTS:\n{visible_text[:5000]}")
                + f"\n\nAPI INDEX:\n{api_index}"
                + f"\n\nREQUIRED FILES:\n{required}")
 
@@ -1195,20 +1213,7 @@ def run_design_stage(ws: Path, task: dict, chat_fn, supervisor: bool = True,
         return isinstance(inv_raw, list)
 
     def _contract_questions(o, contract: dict) -> list[dict]:
-        raw = []
-        for container in (o, contract):
-            if not isinstance(container, dict):
-                continue
-            for key in ("open_questions", "questions"):
-                val = container.get(key)
-                if isinstance(val, list):
-                    raw.extend(val)
-        raw_q = []
-        for q in raw:
-            if isinstance(q, str) and q.strip():
-                raw_q.append({"text": q.strip()})
-            elif isinstance(q, dict):
-                raw_q.append(q)
+        raw_q = _cqc.raw_contract_questions(o)
         if not raw_q:
             return []
         kept, _dropped = filter_questions(raw_q, spec_text, visible_text,
@@ -1248,22 +1253,25 @@ def run_design_stage(ws: Path, task: dict, chat_fn, supervisor: bool = True,
     # Explicit contract ambiguities stop before tests/code unless answered.
     c_questions = _contract_questions(dc, api_contract)
     if c_questions:
-        partial_design = {"requirements": reqs_d1,
-                          "api_contract": api_contract,
-                          "invariants": contract_invariants,
-                          "tests": [], "phases": []}
-        resolved = resolve_questions(c_questions, "contract clarification", partial_design)
-        if resolved is not None:
-            return resolved
-        return finish("needs_clarification", partial_design, 0,
-                      "clarifying questions required", questions=c_questions)
+        c_questions, resolved_q, check_meta = _cqc.check_questions(chat_fn, _stage_ask, api_contract, c_questions)
+        stages["contract"]["clarification_check"] = check_meta
+        if c_questions:
+            partial_design = {"requirements": reqs_d1,
+                              "api_contract": api_contract,
+                              "invariants": contract_invariants,
+                              "tests": [], "phases": []}
+            resolved = resolve_questions(c_questions, "contract clarification", partial_design)
+            if resolved is not None:
+                return resolved
+            return finish("needs_clarification", partial_design, 0,
+                          "clarifying questions required", questions=c_questions)
 
     # Deterministic contract+invariant co-design gate (bounded repair).
     def contract_repair(cur_contract: dict, cur_invariants: list, fails: list[dict]):
         hints = []
         for f in fails[:12]:
             hints.append(f"- {f.get('id')} {f.get('item', '')}: {f.get('evidence', '')}")
-        prompt = (clar_block + plan_block
+        prompt = (design_prefix
                   + f"SPEC:\n{spec_text}\n\nREQUIREMENTS:\n{reqs_json}\n\n"
                   + f"CURRENT API CONTRACT:\n{json.dumps(cur_contract, separators=(',', ':'))}\n\n"
                   + f"CURRENT INVARIANTS:\n{json.dumps(cur_invariants, separators=(',', ':'))}\n\n"
@@ -1349,13 +1357,13 @@ def run_design_stage(ws: Path, task: dict, chat_fn, supervisor: bool = True,
 
         # Identical system and shared user prefix for every group so one parent
         # prefill can be forked into the parallel slots; the assignment is the tail.
-        d2_common = (clar_block + plan_block
+        d2_common = (design_prefix
                      + f"SPEC:\n{spec_text}\n\n"
                      + f"ALL REQUIREMENT IDS (reference only):\n{reqs_json}"
                      + f"\n\nAPI CONTRACT (binding):\n{contract_json}"
                      + f"\n\nINVARIANTS (binding):\n{invariants_json}"
                      + f"\n\nAPI INDEX:\n{api_index}"
-                     + f"\n\nVISIBLE TEST NAMES (each must be in covers of a black-box test): {vis_names}"
+                     + ("" if test_blind else f"\n\nVISIBLE TEST NAMES (each must be in covers of a black-box test): {vis_names}")
                      + f"\n\nREQUIRED FILES:\n{required}")
 
         def run_test_group(group):
@@ -1389,12 +1397,12 @@ def run_design_stage(ws: Path, task: dict, chat_fn, supervisor: bool = True,
         d2_subagents = [{"requirements": r["requirements"], "ok": r["obj"] is not None,
                          "calls": r["calls"]} for r in results]
     else:
-        d2_user = (clar_block + plan_block
+        d2_user = (design_prefix
                    + f"SPEC:\n{spec_text}\n\nREQUIREMENTS:\n{reqs_json}"
                    + f"\n\nAPI CONTRACT (binding):\n{contract_json}"
                    + f"\n\nINVARIANTS (binding):\n{invariants_json}"
                    + f"\n\nAPI INDEX:\n{api_index}"
-                   + f"\n\nVISIBLE TEST NAMES (each must be in covers of a black-box test): {vis_names}"
+                   + ("" if test_blind else f"\n\nVISIBLE TEST NAMES (each must be in covers of a black-box test): {vis_names}")
                    + f"\n\nREQUIRED FILES:\n{required}")
         d2, calls = _stage_ask(
             chat_fn, [{"role": "system", "content": TEST_SYS}, {"role": "user", "content": d2_user}],
@@ -1414,7 +1422,7 @@ def run_design_stage(ws: Path, task: dict, chat_fn, supervisor: bool = True,
 
     # D3 phases
     tests_json = json.dumps(d2.get("tests"), separators=(",", ":"))
-    d3_user = (clar_block + plan_block
+    d3_user = (design_prefix
                + f"SPEC:\n{spec_text}\n\nREQUIREMENTS:\n{reqs_json}"
                + f"\n\nAPI CONTRACT (binding):\n{contract_json}"
                + f"\n\nINVARIANTS (binding):\n{invariants_json}"
@@ -1483,9 +1491,9 @@ def run_design_stage(ws: Path, task: dict, chat_fn, supervisor: bool = True,
     def alignment_turn(d: dict):
         if not supervisor:
             return [], [], {"verdict": "skipped"}
-        msg = (clar_block + plan_block
+        msg = (design_prefix
                + "SPEC:\n" + "\n".join(f"{i + 1}. {s}" for i, s in enumerate(spec_lines))
-               + f"\n\nVISIBLE TESTS:\n{visible_text[:5000]}"
+               + ("" if test_blind else f"\n\nVISIBLE TESTS:\n{visible_text[:5000]}")
                + f"\n\nDESIGN:\n{json.dumps(d, separators=(',', ':'))[:5000]}")
         def align_valid(o):
             if not (isinstance(o.get("issues"), list)
@@ -1541,6 +1549,16 @@ def run_design_stage(ws: Path, task: dict, chat_fn, supervisor: bool = True,
             outputs = [raw]
         kept_i, kept_q, dropped_i, dropped_q = merge_alignment_outputs(
             outputs, spec_text, visible_text, d, clarifications)
+        if kept_q:
+            kept_q, resolved_q, check_meta = _cqc.check_questions(
+                chat_fn, _stage_ask, d.get("api_contract") or {}, kept_q,
+                role="supervisor")
+            align_stats.setdefault("clarification_checks", []).append(check_meta)
+            if resolved_q:
+                dropped_q = list(dropped_q) + [{
+                    "reason": "answered by api_contract", "id": r["id"],
+                    "text": r["text"], "answer": r["answer"],
+                    "evidence": r["evidence"]} for r in resolved_q]
         align_stats["issues_kept"] += len(kept_i)
         align_stats["issues_dropped"] += len(dropped_i)
         align_stats["questions_kept"] += len(kept_q)
@@ -1580,13 +1598,9 @@ def run_design_stage(ws: Path, task: dict, chat_fn, supervisor: bool = True,
             elif fid == "visible_coverage":
                 hints.append(f"- visible_coverage {item}: add {item} to covers of a black-box test")
             elif fid == "requirements_source":
-                vis_names = sorted({
-                    n for names in visible_test_names(ws, task).values()
-                    for n in names})
-                hints.append(
-                    f"- requirements_source {item}: {f.get('evidence', '')}; "
-                    f"use spec:1..spec:{len(spec_lines)} (spec:0 is also accepted) "
-                    f"or test:<name> where visible test names are {vis_names}")
+                hints.append(_blind.requirements_source_hint(
+                    item, f.get("evidence", ""), len(spec_lines),
+                    test_blind, visible_test_names(ws, task)))
             elif str(fid).startswith(("contract_", "invariant_contract")):
                 hints.append(f"- {fid} {item}: {f.get('evidence', '')} "
                              f"(repair api_contract and/or invariants together)")
@@ -1596,7 +1610,7 @@ def run_design_stage(ws: Path, task: dict, chat_fn, supervisor: bool = True,
             else:
                 hints.append(f"- {fid} {item}: {f.get('evidence', '')}")
         sections = ("requirements", "tests", "phases", "invariants", "api_contract")
-        prompt = (clar_block + plan_block
+        prompt = (design_prefix
                   + f"CURRENT DESIGN:\n{json.dumps(d, separators=(',', ':'))}\n\n"
                   "FAILED CHECKS:\n" + "\n".join(hints)
                   + "\n\nReturn ONLY the sections that must change (JSON object with one or more of "
@@ -1700,7 +1714,8 @@ def run_design_stage(ws: Path, task: dict, chat_fn, supervisor: bool = True,
         if not kept_q and not kept_i and meta.get("verdict") == "questions":
             dropped_q = meta.get("dropped_questions") or []
             resolved_only = bool(dropped_q) and all(
-                d.get("reason") in ("already answered", "duplicate question")
+                d.get("reason") in ("already answered", "duplicate question",
+                                    "answered by api_contract")
                 for d in dropped_q if isinstance(d, dict))
             if not resolved_only:
                 q_failures = [{"id": "alignment_supervisor", "item": "questions",

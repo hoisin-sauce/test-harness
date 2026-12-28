@@ -61,11 +61,27 @@ FORBIDDEN_BLIND_TERMS = (
 )
 
 BLIND_PROMPT_MODULES = (
+    "design.py",
+    "design_contract.py",
+    "harness/design/stage.py",
+    "harness/design/contract_eval.py",
     "invariant_synthetic_reference.py",
     "invariant_contract.py",
     "invariant_tests.py",
+    "invariant_retry_prompt.py",
+    "invariant_prompt_variants.py",
+    "invariant_clause_split.py",
+    "invariant_clause_critic.py",
     "invariant_checklist_critic.py",
     "invariant_obligations.py",
+    "invariant_adversarial.py",
+    "invariant_adversarial_repair.py",
+    "invariant_mutation_repair.py",
+    "invariant_plan_first.py",
+    "invariant_repair_think.py",
+    "invariant_repair_v2.py",
+    "invariant_selection.py",
+    "invariant_source_mutants.py",
 )
 
 
@@ -159,3 +175,45 @@ def test_neutral_blind_prompts_contain_no_fixture_terms(tmp_path):
     # Gold test/mutant function names must not appear either.
     assert "test_prefix_deletes_only_matching_rows" not in blob
     assert "lowest source rank wins" not in low
+    ph, manifest = _vocab_manifest()
+    contamination = ph.find_contamination(blob, manifest)
+    assert contamination["ok"], contamination
+
+
+def _vocab_manifest():
+    from harness.design import prompt_hygiene as ph
+    return ph, ph.load_vocabulary_manifest(
+        ROOT / "buildchain" / "design_heldout_vocab.json")
+
+
+def test_all_prompt_modules_have_zero_heldout_vocabulary_contamination():
+    ph, manifest = _vocab_manifest()
+    hits = []
+    for name in BLIND_PROMPT_MODULES:
+        path = TOOLS / name
+        if not path.exists():
+            continue
+        for text in ph.prompt_module_strings(path):
+            res = ph.find_contamination(text, manifest)
+            if not res["ok"]:
+                hits.append((name, res["hits"]))
+    assert not hits, f"held-out vocabulary in prompt modules: {hits}"
+
+
+def test_prompt_contamination_gate_rejects_literal_and_semantic_leaks():
+    ph, manifest = _vocab_manifest()
+    controls = [
+        "Use slugify on queuepkg.window for the fixture.",
+        "The RETRYABLE set and BACKOFF tuple drive retries.",
+        "Client responses expose status_code and support get_with_retries.",
+    ]
+    assert manifest["answer_phrases"]
+    assert manifest["mutant_descriptions"]
+    controls.append(str(manifest["answer_phrases"][0]))
+    controls.append(str(manifest["mutant_descriptions"][0]))
+    for text in controls:
+        res = ph.find_contamination(text, manifest)
+        assert res["ok"] is False, (text, res)
+        assert res["total_hits"] > 0
+    clean = "Return a schema-valid contract with complete observable behavior."
+    assert ph.find_contamination(clean, manifest)["ok"] is True

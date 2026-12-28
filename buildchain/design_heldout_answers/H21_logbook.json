@@ -1,0 +1,33 @@
+{
+ "schema": "harness-clarifications-v1",
+ "clarifications": [
+  {
+   "id": "Q1",
+   "question": "Which values of count(level) are invalid and what exception is raised?",
+   "answer": "None means total. Every other value that is not exactly one of the lowercase strings 'info', 'warn' or 'error' raises ValueError, including non-str objects such as 0, True, bytes and uppercase or mixed-case strings."
+  },
+  {
+   "id": "Q2",
+   "question": "What does recent(limit) return when limit exceeds the number of stored entries?",
+   "answer": "It returns a fresh list of all stored entries in insertion order, same as limit=None. limit=0 yields [] and negative, bool or non-int limits raise ValueError."
+  },
+  {
+   "id": "Q3",
+   "question": "Are message/level str subclasses accepted, and must level strings be lowercase?",
+   "answer": "Level must compare equal to one of the exact lowercase strings 'info', 'warn', 'error'; other casing or spacing is rejected with ValueError. message accepts any isinstance(str) value including subclasses. Failed append leaves state unchanged."
+  }
+ ],
+ "lookup": {
+  "Which values of count(level) are invalid and what exception is raised?": "None means total. Every other value that is not exactly one of the lowercase strings 'info', 'warn' or 'error' raises ValueError, including non-str objects such as 0, True, bytes and uppercase or mixed-case strings.",
+  "What does recent(limit) return when limit exceeds the number of stored entries?": "It returns a fresh list of all stored entries in insertion order, same as limit=None. limit=0 yields [] and negative, bool or non-int limits raise ValueError.",
+  "Are message/level str subclasses accepted, and must level strings be lowercase?": "Level must compare equal to one of the exact lowercase strings 'info', 'warn', 'error'; other casing or spacing is rejected with ValueError. message accepts any isinstance(str) value including subclasses. Failed append leaves state unchanged."
+ },
+ "by_id": {
+  "Q1": "None means total. Every other value that is not exactly one of the lowercase strings 'info', 'warn' or 'error' raises ValueError, including non-str objects such as 0, True, bytes and uppercase or mixed-case strings.",
+  "Q2": "It returns a fresh list of all stored entries in insertion order, same as limit=None. limit=0 yields [] and negative, bool or non-int limits raise ValueError.",
+  "Q3": "Level must compare equal to one of the exact lowercase strings 'info', 'warn', 'error'; other casing or spacing is rejected with ValueError. message accepts any isinstance(str) value including subclasses. Failed append leaves state unchanged."
+ },
+ "question_aliases": {
+  "The API contract for LogBook.count is truncated at 'Raises ValueError when leve'. Does the count method raise ValueError for any non-None, non-valid-level argument (including non-str types like None, 0, bytes, etc.), or only for strings not in the valid set?": "Q1"
+ }
+}

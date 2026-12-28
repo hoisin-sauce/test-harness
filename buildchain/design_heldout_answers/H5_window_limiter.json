@@ -1,0 +1,37 @@
+{
+ "schema": "harness-clarifications-v1",
+ "clarifications": [
+  {
+   "id": "Q1",
+   "question": "Should allow() propagate exceptions raised by clock(), or should clock failures be treated as a denial?",
+   "answer": "Propagate exceptions raised by clock() unchanged; do not catch them and do not convert them to False or a denial."
+  },
+  {
+   "id": "Q2",
+   "question": "Are keys required to be hashable, and should an unhashable key raise ValueError (consistent with other validation) or TypeError?",
+   "answer": "Keys must be hashable. Unhashable keys are outside the contract; they may raise the natural TypeError from dictionary lookup, but no exception type is part of the contract's raises list for unhashable keys and no explicit ValueError validation of keys is required."
+  },
+  {
+   "id": "Q3",
+   "question": "Is thread-safety / concurrent allow() required, or is single-threaded use assumed?",
+   "answer": "Single-threaded use only: no thread-safety, locking or concurrent allow() behavior is required."
+  },
+  {
+   "id": "Q4",
+   "question": "Should 'stale window counts are discarded' mean logical discarding only, or must old keys be evicted from storage?",
+   "answer": "Logical discarding only: only counts for the current window index affect allow(); old-window counts are never consulted and need not be evicted from internal storage."
+  }
+ ],
+ "lookup": {
+  "Should allow() propagate exceptions raised by clock(), or should clock failures be treated as a denial?": "Propagate exceptions raised by clock() unchanged; do not catch them and do not convert them to False or a denial.",
+  "Are keys required to be hashable, and should an unhashable key raise ValueError (consistent with other validation) or TypeError?": "Keys must be hashable. Unhashable keys are outside the contract; they may raise the natural TypeError from dictionary lookup, but no exception type is part of the contract's raises list for unhashable keys and no explicit ValueError validation of keys is required.",
+  "Is thread-safety / concurrent allow() required, or is single-threaded use assumed?": "Single-threaded use only: no thread-safety, locking or concurrent allow() behavior is required.",
+  "Should 'stale window counts are discarded' mean logical discarding only, or must old keys be evicted from storage?": "Logical discarding only: only counts for the current window index affect allow(); old-window counts are never consulted and need not be evicted from internal storage."
+ },
+ "by_id": {
+  "Q1": "Propagate exceptions raised by clock() unchanged; do not catch them and do not convert them to False or a denial.",
+  "Q2": "Keys must be hashable. Unhashable keys are outside the contract; they may raise the natural TypeError from dictionary lookup, but no exception type is part of the contract's raises list for unhashable keys and no explicit ValueError validation of keys is required.",
+  "Q3": "Single-threaded use only: no thread-safety, locking or concurrent allow() behavior is required.",
+  "Q4": "Logical discarding only: only counts for the current window index affect allow(); old-window counts are never consulted and need not be evicted from internal storage."
+ }
+}

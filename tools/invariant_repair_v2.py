@@ -1,20 +1,11 @@
-"""Multi-failure repair prompt.
+"""Compatibility shim for moved invariant support module.
 
-The implementation now lives in `invariant_tests` (`failing_tests` and
-`repair_messages_multi`) so `generate_validated` can use it without a circular
-import; this module keeps the experiment entry points as shims.
+Implementation: harness.invariant.support.invariant_repair_v2
 """
 from __future__ import annotations
 
-import invariant_tests as it
+from harness.invariant.support import invariant_repair_v2 as _impl
 
-MAX_FAILURES = it.MAX_REPAIR_FAILURES
-
-
-def failing_tests(chk: dict, tests: list[dict]) -> list[dict]:
-    return it.failing_tests(chk, tests)
-
-
-def repair_messages_multi(msgs: list[dict], prev_reply: str,
-                          failures: list[dict]) -> list[dict]:
-    return it.repair_messages_multi(msgs, prev_reply, failures)
+for _name, _val in vars(_impl).items():
+    if not _name.startswith("__"):
+        globals()[_name] = _val

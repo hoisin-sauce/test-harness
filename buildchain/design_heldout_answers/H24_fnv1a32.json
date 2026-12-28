@@ -1,0 +1,26 @@
+{
+ "schema": "harness-clarifications-v1",
+ "clarifications": [
+  {
+   "id": "Q1",
+   "question": "Should the FNV offset basis and prime constants be public module attributes?",
+   "answer": "Keep the offset basis, prime and mask private implementation details; only fnv1a32(text) is required public API. Tests should not require or inspect public constant names."
+  },
+  {
+   "id": "Q2",
+   "question": "Are str subclasses accepted and what exception is raised for non-str inputs?",
+   "answer": "Use isinstance(text, str) so str subclasses are accepted. Non-str inputs such as bytes, None or numbers raise ValueError (not TypeError); no encoding coercion is applied."
+  }
+ ],
+ "lookup": {
+  "Should the FNV offset basis and prime constants be public module attributes?": "Keep the offset basis, prime and mask private implementation details; only fnv1a32(text) is required public API. Tests should not require or inspect public constant names.",
+  "Are str subclasses accepted and what exception is raised for non-str inputs?": "Use isinstance(text, str) so str subclasses are accepted. Non-str inputs such as bytes, None or numbers raise ValueError (not TypeError); no encoding coercion is applied."
+ },
+ "by_id": {
+  "Q1": "Keep the offset basis, prime and mask private implementation details; only fnv1a32(text) is required public API. Tests should not require or inspect public constant names.",
+  "Q2": "Use isinstance(text, str) so str subclasses are accepted. Non-str inputs such as bytes, None or numbers raise ValueError (not TypeError); no encoding coercion is applied."
+ },
+ "question_aliases": {
+  "Should the FNV offset basis (2166136261) and prime (16777619) also be exposed as public module-level constants in hashpkg.fnv, or remain private implementation details?": "Q1"
+ }
+}

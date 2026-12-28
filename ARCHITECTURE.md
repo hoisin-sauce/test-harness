@@ -8,8 +8,9 @@ local `model2vec` embeddings; the coding-agent path is a separate harness.
 > product architecture. The maintained longscope harness layout and refactor
 > state are documented in `HARNESS_REFACTOR_PLAN.md`; code lives under
 > `harness/` (`config`, `context`, `compat`, `runtime/`, `prompting/`,
-> `analysis`, `editing`, `repair/`, `phase/`, `runner/`, `gui/`, `design/`) with
-> legacy facades in `longscope_twoagent.py` / `longscope_task.py`. Keep changes
+> `analysis`, `editing`, `repair/`, `phase/`, `runner/`, `gui/`, `design/`,
+> `invariant/`) with legacy facades in `longscope_twoagent.py` /
+> `longscope_task.py` / `invariant_tests.py`. Keep changes
 > in the new package layout and follow the engineering standard in
 > `AGENTS.md` / `CODE_QUALITY.md`; treat this document as background/provenance
 > only.

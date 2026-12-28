@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import builtins
+import contextvars
 import difflib
 import hashlib
 import http.client
@@ -22,6 +23,7 @@ import threading
 import time
 import urllib.request
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 
 import agent_log as _agent_log
@@ -50,6 +52,119 @@ DEFAULT_SLOT_CTX = 32768
 DEFAULT_CTX = 131072
 from .concurrency import CancelToken, RequestCancelled, request_broker_for
 is_template_echo_edit = ExternalProxy("is_template_echo_edit")
+
+_REASONING_BUDGET_CTX: contextvars.ContextVar[int | None] = contextvars.ContextVar(
+    "design_reasoning_budget_tokens", default=None)
+
+
+@dataclass(frozen=True)
+class ChatOptions:
+    """Per-call transport options (avoid process-global env mutation)."""
+    model: str | None = None
+    enable_thinking: bool | None = None
+    reasoning_budget_tokens: int | None = None
+    reasoning_budget_message: str | None = None
+    temperature: float | None = None
+    top_k: int | None = None
+    seed: int | None = None
+
+
+def _merge_options(options: ChatOptions | None, **overrides) -> ChatOptions:
+    base = options if isinstance(options, ChatOptions) else ChatOptions()
+    vals = {
+        "model": base.model, "enable_thinking": base.enable_thinking,
+        "reasoning_budget_tokens": base.reasoning_budget_tokens,
+        "reasoning_budget_message": base.reasoning_budget_message,
+        "temperature": base.temperature, "top_k": base.top_k,
+        "seed": base.seed,
+    }
+    for key, value in overrides.items():
+        if value is not None:
+            vals[key] = value
+    return ChatOptions(**vals)
+
+
+def _kv_unified_active() -> bool:
+    env = os.environ.get("HARNESS_KV_UNIFIED")
+    if env is not None:
+        return env == "1"
+    profile = os.environ.get("HARNESS_PROFILE", "").strip().lower()
+    return profile in ("throughput", "fast", "batched")
+
+
+def slot_context_limit_tokens() -> int:
+    """Best-effort per-request KV context limit matching llama-server layout."""
+    try:
+        ctx = int(os.environ.get("HARNESS_CTX",
+                                 str(_legacy_value("DEFAULT_CTX", DEFAULT_CTX))))
+    except (TypeError, ValueError):
+        ctx = int(DEFAULT_CTX)
+    try:
+        npar = max(1, int(os.environ.get("HARNESS_NP",
+                                         str(_legacy_value("DEFAULT_NP", DEFAULT_NP)))))
+    except (TypeError, ValueError):
+        npar = max(1, int(DEFAULT_NP))
+    if ctx <= 0:
+        ctx = int(DEFAULT_CTX)
+    if _kv_unified_active():
+        return max(1, ctx)
+    seq = ctx // npar
+    if seq <= 0:
+        return max(1, ctx)
+    # llama.cpp pads n_ctx_seq up to a multiple of 256.
+    return max(1, ((seq + 255) // 256) * 256)
+
+
+def _estimate_text_tokens(text: object) -> int:
+    s = str(text or "")
+    return max(1, (len(s) + 2) // 3 + 64)
+
+
+def _estimate_messages_tokens(messages: object) -> int:
+    total = 0
+    for m in messages or []:
+        if not isinstance(m, dict):
+            continue
+        content = m.get("content")
+        if not isinstance(content, str):
+            content = json.dumps(content, default=str)
+        total += len(content) + 32
+    return max(1, (total + 2) // 3 + 64)
+
+
+def _available_output_tokens(prompt_tokens_est: int) -> int:
+    try:
+        margin = max(0, int(os.environ.get("HARNESS_CONTEXT_SAFETY_MARGIN", "512")))
+    except (TypeError, ValueError):
+        margin = 512
+    return max(1, slot_context_limit_tokens() - margin - max(0, int(prompt_tokens_est)))
+
+
+def _clamp_generation_tokens(prompt_tokens_est: int, n_predict: int) -> int:
+    asked = max(1, int(n_predict))
+    if os.environ.get("HARNESS_DISABLE_CONTEXT_CLAMP", "0") == "1":
+        return asked
+    return max(1, min(asked, _available_output_tokens(prompt_tokens_est)))
+
+
+def _design_generation_budget(messages: object, answer_tokens: int,
+                              extra: int) -> tuple[int, int]:
+    """Return (max_tokens, reasoning_budget) reserving room for the answer."""
+    answer = max(1, int(answer_tokens))
+    raw = os.environ.get("HARNESS_DESIGN_REASONING_BUDGET")
+    if raw is None or not str(raw).strip():
+        budget = max(0, int(extra))
+    else:
+        try:
+            budget = int(str(raw).strip())
+        except (TypeError, ValueError):
+            budget = max(0, int(extra))
+        if budget < 0:
+            budget = 0
+    available = _available_output_tokens(_estimate_messages_tokens(messages))
+    total = max(1, min(answer + budget, available))
+    reasoning_budget = min(budget, max(0, total - answer))
+    return int(total), int(reasoning_budget)
 
 
 def _cancellable_http_json(port: int, path: str, body: dict, timeout: float,
@@ -147,23 +262,37 @@ def _cancellable_http_json(port: int, path: str, body: dict, timeout: float,
 
 def chat(port: int, messages: list[dict], n_predict: int, timeout: int = 3600,
          draft_n: int | None = None, slot: int | None = None,
-         cancel: CancelToken | None = None) -> dict:
-    """Raw /completion with a '{' prefill.
+         cancel: CancelToken | None = None,
+         options: ChatOptions | None = None) -> dict:
+    """Raw completion for a single-turn prompt (message-preserving fallback).
 
-    The chat template applied to a user turn that starts mid-file makes this
-    model emit EOS immediately (measured: empty content in v4/v5). Feeding the
-    same text through /completion, with the constant system text first and a
-    literal '{' prefill, keeps the prefix stable for the cache and forces the
-    JSON continuation.
+    The legacy single-turn prompt sends only the first system message and the
+    last user message.  Multi-turn/tool conversations are routed to
+    :func:`chat_raw_transcript` so intermediate turns and tool results are
+    never dropped by a raw fallback.
 
     ``slot`` pins the request to a llama-server slot (``id_slot``) so parallel
     attempts keep their cached prefixes isolated.
     """
-    system = messages[0]["content"] if messages and messages[0].get("role") == "system" else ""
-    user = messages[-1]["content"] if messages else ""
+    msgs = [m for m in (messages or []) if isinstance(m, dict)]
+    first_is_system = bool(msgs and msgs[0].get("role") == "system")
+    has_history = (len(msgs) > 2) or (len(msgs) == 2 and not first_is_system)
+    if has_history:
+        if options is None:
+            return chat_raw_transcript(
+                port, msgs, n_predict, timeout=timeout, draft_n=draft_n,
+                slot=slot, cancel=cancel)
+        return chat_raw_transcript(
+            port, msgs, n_predict, timeout=timeout, draft_n=draft_n,
+            slot=slot, cancel=cancel, options=options)
+    system = msgs[0]["content"] if first_is_system else ""
+    user = msgs[-1]["content"] if msgs else ""
     prompt = (system.strip() + "\n\n" + user.strip() + "\n\n{").strip()
+    if options is None:
+        return _post(port, prompt, n_predict, timeout=timeout, draft_n=draft_n,
+                     slot=slot, cancel=cancel)
     return _post(port, prompt, n_predict, timeout=timeout, draft_n=draft_n,
-                 slot=slot, cancel=cancel)
+                 slot=slot, cancel=cancel, options=options)
 
 
 def _http_json(port: int, path: str, body: dict, timeout: int,
@@ -425,15 +554,22 @@ def _post_stream_completion(port: int, body: dict, timeout: float,
 def _post(port: int, prompt: str, n_predict: int, timeout: int = 3600,
           draft_n: int | None = None, slot: int | None = None,
           cancel: CancelToken | None = None,
-          grammar: str | None = None) -> dict:
+          grammar: str | None = None,
+          options: ChatOptions | None = None) -> dict:
+    n_predict = _clamp_generation_tokens(_estimate_text_tokens(prompt), n_predict)
     use_stream = bool(
         n_predict > 1
         and prompt.rstrip().endswith("{")
         and os.environ.get("HARNESS_STOP_AT_JSON", "1") != "0")
+    opts = _merge_options(options)
     body = {"prompt": prompt, "n_predict": n_predict,
-            "temperature": float(os.environ.get("HARNESS_TEMPERATURE", "0.0")),
-            "top_k": int(os.environ.get("HARNESS_TOP_K", "1")),
+            "temperature": float(opts.temperature if opts.temperature is not None
+                                 else os.environ.get("HARNESS_TEMPERATURE", "0.0")),
+            "top_k": int(opts.top_k if opts.top_k is not None
+                         else os.environ.get("HARNESS_TOP_K", "1")),
             "stream": use_stream, "cache_prompt": True}
+    if opts.model:
+        body["model"] = str(opts.model)
     if grammar:
         body["grammar"] = grammar
     # The model sometimes keeps generating prompt-like sections (markdown file
@@ -449,7 +585,9 @@ def _post(port: int, prompt: str, n_predict: int, timeout: int = 3600,
         body["id_slot"] = int(slot)
     if os.environ.get("HARNESS_TOP_P", "").strip():
         body["top_p"] = float(os.environ["HARNESS_TOP_P"])
-    if os.environ.get("HARNESS_SEED", "").strip():
+    if opts.seed is not None:
+        body["seed"] = int(opts.seed)
+    elif os.environ.get("HARNESS_SEED", "").strip():
         body["seed"] = int(os.environ["HARNESS_SEED"])
     if draft_n is not None:
         # per-request draft depth. The schema resolves names with
@@ -498,7 +636,8 @@ def _native_chat(port: int, messages: list[dict], n_predict: int,
                  timeout: int = 3600, draft_n: int | None = None,
                  slot: int | None = None, cancel: CancelToken | None = None,
                  enable_thinking: bool = False,
-                 grammar: str | None = None) -> dict:
+                 grammar: str | None = None,
+                 options: ChatOptions | None = None) -> dict:
     """Raw completion replacement using llama-server's native chat template.
 
     Sends proper chat messages to ``/v1/chat/completions`` so Qwen4 gets its
@@ -514,21 +653,30 @@ def _native_chat(port: int, messages: list[dict], n_predict: int,
         if not isinstance(content, str):
             content = json.dumps(content, default=str)
         msgs.append({"role": role, "content": content})
+    n_predict = _clamp_generation_tokens(_estimate_messages_tokens(messages), n_predict)
+    opts = _merge_options(options)
     body = {
-        "model": os.environ.get("HARNESS_CHAT_MODEL", "local-model"),
+        "model": str(opts.model or os.environ.get("HARNESS_CHAT_MODEL", "local-model")),
         "messages": msgs,
         "max_tokens": int(n_predict),
-        "temperature": float(os.environ.get("HARNESS_TEMPERATURE", "0.0")),
-        "top_k": int(os.environ.get("HARNESS_TOP_K", "1")),
+        "temperature": float(opts.temperature if opts.temperature is not None
+                             else os.environ.get("HARNESS_TEMPERATURE", "0.0")),
+        "top_k": int(opts.top_k if opts.top_k is not None
+                     else os.environ.get("HARNESS_TOP_K", "1")),
         "stream": False,
         "cache_prompt": True,
-        "chat_template_kwargs": {"enable_thinking": bool(enable_thinking)},
+        "chat_template_kwargs": {
+            "enable_thinking": bool(
+                opts.enable_thinking if opts.enable_thinking is not None
+                else enable_thinking)},
     }
     if grammar:
         body["grammar"] = grammar
     if os.environ.get("HARNESS_TOP_P", "").strip():
         body["top_p"] = float(os.environ["HARNESS_TOP_P"])
-    if os.environ.get("HARNESS_SEED", "").strip():
+    if opts.seed is not None:
+        body["seed"] = int(opts.seed)
+    elif os.environ.get("HARNESS_SEED", "").strip():
         body["seed"] = int(os.environ["HARNESS_SEED"])
     if draft_n is not None:
         body["speculative.n_max"] = int(draft_n)
@@ -564,7 +712,8 @@ def _native_chat(port: int, messages: list[dict], n_predict: int,
 def chat_raw_transcript(port: int, messages: list[dict], n_predict: int,
                         timeout: int = 3600, draft_n: int | None = None,
                         slot: int | None = None,
-                        cancel: CancelToken | None = None) -> dict:
+                        cancel: CancelToken | None = None,
+                        options: ChatOptions | None = None) -> dict:
     """Raw /completion with multi-turn transcript (for tool rounds on raw path)."""
     msgs = [m for m in (messages or []) if isinstance(m, dict)]
     system = msgs[0]["content"] if msgs and msgs[0].get("role") == "system" else ""
@@ -577,13 +726,21 @@ def chat_raw_transcript(port: int, messages: list[dict], n_predict: int,
         if content.strip():
             parts.append(f"{str(m.get('role') or 'user').upper()}:\n{content.strip()}")
     prompt = (str(system).strip() + "\n\n" + "\n\n".join(parts) + "\n\n{").strip()
+    if options is None:
+        return _post(port, prompt, n_predict, timeout=timeout, draft_n=draft_n,
+                     slot=slot, cancel=cancel)
     return _post(port, prompt, n_predict, timeout=timeout, draft_n=draft_n,
-                 slot=slot, cancel=cancel)
+                 slot=slot, cancel=cancel, options=options)
 
 
 def chat_reasoning(port: int, messages: list[dict], n_predict: int, timeout: int = 3600,
                    draft_n: int | None = None, slot: int | None = None,
-                   cancel: CancelToken | None = None) -> dict:
+                   cancel: CancelToken | None = None,
+                   reasoning_budget_tokens: int | None = None,
+                   reasoning_budget_message: str | None = None,
+                   options: ChatOptions | None = None,
+                   model: str | None = None,
+                   enable_thinking: bool | None = None) -> dict:
     """Design-stage chat call through /v1/chat/completions with thinking enabled.
 
     Unlike raw ``chat()`` (which prefills '{' and suppresses the thinking
@@ -599,25 +756,56 @@ def chat_reasoning(port: int, messages: list[dict], n_predict: int, timeout: int
         content = m.get("content")
         msgs.append({"role": role,
                      "content": content if isinstance(content, str) else json.dumps(content)})
+    n_predict = _clamp_generation_tokens(_estimate_messages_tokens(messages), n_predict)
+    opts = _merge_options(options, model=model,
+                          enable_thinking=enable_thinking,
+                          reasoning_budget_tokens=reasoning_budget_tokens,
+                          reasoning_budget_message=reasoning_budget_message)
     body = {
-        "model": os.environ.get("HARNESS_CHAT_MODEL", "local-model"),
+        "model": str(opts.model or os.environ.get("HARNESS_CHAT_MODEL", "local-model")),
         "messages": msgs,
         "max_tokens": int(n_predict),
-        "temperature": float(os.environ.get("HARNESS_TEMPERATURE", "0.0")),
-        "top_k": int(os.environ.get("HARNESS_TOP_K", "1")),
+        "temperature": float(opts.temperature if opts.temperature is not None
+                             else os.environ.get("HARNESS_TEMPERATURE", "0.0")),
+        "top_k": int(opts.top_k if opts.top_k is not None
+                     else os.environ.get("HARNESS_TOP_K", "1")),
         "stream": False,
         "cache_prompt": True,
     }
     if os.environ.get("HARNESS_TOP_P", "").strip():
         body["top_p"] = float(os.environ["HARNESS_TOP_P"])
-    if os.environ.get("HARNESS_SEED", "").strip():
+    if opts.seed is not None:
+        body["seed"] = int(opts.seed)
+    elif os.environ.get("HARNESS_SEED", "").strip():
         body["seed"] = int(os.environ["HARNESS_SEED"])
     if draft_n is not None:
         body["speculative.n_max"] = int(draft_n)
     if slot is not None:
         body["id_slot"] = int(slot)
-    if os.environ.get("HARNESS_DESIGN_ENABLE_THINKING", "1") != "0":
+    thinking_opt = opts.enable_thinking
+    thinking_env = os.environ.get("HARNESS_DESIGN_ENABLE_THINKING", "1") != "0"
+    if (thinking_opt if thinking_opt is not None else thinking_env):
         body["chat_template_kwargs"] = {"enable_thinking": True}
+        budget = opts.reasoning_budget_tokens
+        if budget is None:
+            budget = _REASONING_BUDGET_CTX.get()
+        if budget is None:
+            raw_budget = os.environ.get("HARNESS_DESIGN_REASONING_BUDGET")
+            if raw_budget is not None and str(raw_budget).strip():
+                try:
+                    budget = int(str(raw_budget).strip())
+                except (TypeError, ValueError):
+                    budget = None
+        if budget is not None and int(budget) >= 0:
+            # Never let a forced reasoning phase consume the entire answer
+            # window (the server forces the thinking end tag at this limit).
+            budget = min(int(budget), max(0, int(n_predict) - 1))
+            body["reasoning_budget_tokens"] = budget
+            msg = opts.reasoning_budget_message
+            if msg is None:
+                msg = os.environ.get("HARNESS_DESIGN_REASONING_BUDGET_MESSAGE", "")
+            if str(msg or "").strip():
+                body["reasoning_budget_message"] = str(msg).strip()
     else:
         body["chat_template_kwargs"] = {"enable_thinking": False}
     try:
@@ -644,21 +832,54 @@ def chat_reasoning(port: int, messages: list[dict], n_predict: int, timeout: int
 
 def chat_for_design(port: int, messages: list[dict], n_predict: int, timeout: int = 3600,
                     draft_n: int | None = None, slot: int | None = None,
-                    cancel: CancelToken | None = None) -> dict:
+                    cancel: CancelToken | None = None,
+                    options: ChatOptions | None = None,
+                    model: str | None = None,
+                    enable_thinking: bool | None = None) -> dict:
     """Select reasoning (default on) or raw JSON chat for the design stage.
 
     HARNESS_DESIGN_REASONING=0 restores the old raw '{' prefill path.
     HARNESS_DESIGN_REASONING_EXTRA adds output-token headroom for thinking
     before the final JSON so the answer is not truncated by the thought.
+    HARNESS_DESIGN_REASONING_BUDGET caps reasoning tokens (default: extra)
+    while reserving the requested answer-token budget.
     """
+    explicit_opts = (options is not None or model is not None
+                     or enable_thinking is not None)
     if os.environ.get("HARNESS_DESIGN_REASONING", "1") != "0":
         extra = int(os.environ.get("HARNESS_DESIGN_REASONING_EXTRA", "1600"))
+        answer_tokens = max(1, int(n_predict))
+        total, budget = _design_generation_budget(messages, answer_tokens, extra)
+        opts = _merge_options(
+            options, model=model, enable_thinking=enable_thinking,
+            reasoning_budget_tokens=budget) if explicit_opts else None
+        budget_token = _REASONING_BUDGET_CTX.set(budget)
+        try:
+            if explicit_opts:
+                if slot is not None or cancel is not None:
+                    return chat_reasoning(port, messages, total,
+                                          timeout=timeout, draft_n=draft_n,
+                                          slot=slot, cancel=cancel,
+                                          options=opts)
+                return chat_reasoning(port, messages, total,
+                                      timeout=timeout, draft_n=draft_n,
+                                      options=opts)
+            if slot is not None or cancel is not None:
+                return chat_reasoning(port, messages, total,
+                                      timeout=timeout, draft_n=draft_n, slot=slot,
+                                      cancel=cancel)
+            return chat_reasoning(port, messages, total,
+                                  timeout=timeout, draft_n=draft_n)
+        finally:
+            _REASONING_BUDGET_CTX.reset(budget_token)
+    if explicit_opts:
+        opts = _merge_options(options, model=model,
+                              enable_thinking=enable_thinking)
         if slot is not None or cancel is not None:
-            return chat_reasoning(port, messages, max(1, int(n_predict) + extra),
-                                  timeout=timeout, draft_n=draft_n, slot=slot,
-                                  cancel=cancel)
-        return chat_reasoning(port, messages, max(1, int(n_predict) + extra),
-                              timeout=timeout, draft_n=draft_n)
+            return chat(port, messages, n_predict, timeout=timeout,
+                        draft_n=draft_n, slot=slot, cancel=cancel, options=opts)
+        return chat(port, messages, n_predict, timeout=timeout,
+                    draft_n=draft_n, options=opts)
     if slot is not None or cancel is not None:
         return chat(port, messages, n_predict, timeout=timeout, draft_n=draft_n,
                     slot=slot, cancel=cancel)

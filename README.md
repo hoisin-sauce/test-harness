@@ -9,16 +9,16 @@ for a 322-file / 1,506-test Python repo. No cloud LLM or embedding inference.
 > pass `tools/run_cpu_checks.py`, keep the purity test and broad-exception
 > ratchet green, and update docs with behavior changes.
 
-> **Harness code layout (2026-12-25 refactor):** the longscope harness is
+> **Harness code layout (2026-12-27 refactor):** the longscope harness is
 > implemented under `harness/` (`config`, `context`, `compat`, `runtime/`,
 > `prompting/`, `analysis`, `editing`, `repair/`, `phase/`, `runner/`, `gui/`,
-> `design/`), with legacy top-level modules (`longscope_twoagent.py`,
+> `design/`, `invariant/`), with legacy top-level modules (`longscope_twoagent.py`,
 > `longscope_task.py`, `design.py`, `harness_gui.py`, `gui_config.py`,
-> `contract_repair`) kept as compatibility facades. See
+> `contract_repair`, `invariant_tests.py`) kept as compatibility facades. See
 > `HARNESS_REFACTOR_PLAN.md` for the layout, completed phases, and verification
 > commands (`tools/run_cpu_checks.py`). Quality gates and agent standards are in
-> `CODE_QUALITY.md` / `AGENTS.md`; the invariant generator is intentionally
-> deferred until requested.
+> `CODE_QUALITY.md` / `AGENTS.md`; the invariant generator package and its 16
+> support modules are now migrated into `harness/invariant/`.
 
 - `AGENTS.md` — agent entrypoint rules and required verification commands.
 - `CODE_QUALITY.md` — canonical quality standard, architecture map, quality

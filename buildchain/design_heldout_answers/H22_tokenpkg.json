@@ -1,0 +1,34 @@
+{
+ "schema": "harness-clarifications-v1",
+ "clarifications": [
+  {
+   "id": "Q1",
+   "question": "Is insertion order of keys in the token_counts result required to be first-seen?",
+   "answer": "No key ordering requirement is part of the contract; compare the returned dict by key set and values. Returning a normal Python dict naturally preserves first encounter order, but tests must not rely on key order."
+  },
+  {
+   "id": "Q2",
+   "question": "Should tokenpkg/__init__.py re-export tokenize and token_counts, or remain empty?",
+   "answer": "Keep __init__.py as an empty package marker. Imports are from tokenpkg.tokens and tokenpkg.freq; no re-export or __all__ is required or part of the public surface."
+  },
+  {
+   "id": "Q3",
+   "question": "Do both functions accept str subclasses and treat Unicode letters as separators?",
+   "answer": "Both use isinstance(text, str) so subclasses are accepted; non-str raises ValueError. Only ASCII A-Z, a-z and 0-9 form tokens; every other character including Unicode letters, Unicode digits and underscores is a separator."
+  }
+ ],
+ "lookup": {
+  "Is insertion order of keys in the token_counts result required to be first-seen?": "No key ordering requirement is part of the contract; compare the returned dict by key set and values. Returning a normal Python dict naturally preserves first encounter order, but tests must not rely on key order.",
+  "Should tokenpkg/__init__.py re-export tokenize and token_counts, or remain empty?": "Keep __init__.py as an empty package marker. Imports are from tokenpkg.tokens and tokenpkg.freq; no re-export or __all__ is required or part of the public surface.",
+  "Do both functions accept str subclasses and treat Unicode letters as separators?": "Both use isinstance(text, str) so subclasses are accepted; non-str raises ValueError. Only ASCII A-Z, a-z and 0-9 form tokens; every other character including Unicode letters, Unicode digits and underscores is a separator."
+ },
+ "by_id": {
+  "Q1": "No key ordering requirement is part of the contract; compare the returned dict by key set and values. Returning a normal Python dict naturally preserves first encounter order, but tests must not rely on key order.",
+  "Q2": "Keep __init__.py as an empty package marker. Imports are from tokenpkg.tokens and tokenpkg.freq; no re-export or __all__ is required or part of the public surface.",
+  "Q3": "Both use isinstance(text, str) so subclasses are accepted; non-str raises ValueError. Only ASCII A-Z, a-z and 0-9 form tokens; every other character including Unicode letters, Unicode digits and underscores is a separator."
+ },
+ "question_aliases": {
+  "Is the insertion order of the dict returned by token_counts required to be first-seen? The contract assumes plain Python dict semantics (first-seen key order) but tests should assert on key sets and counts rather than key order.": "Q1",
+  "Should tokenpkg/__init__.py re-export tokenize and token_counts (e.g. from .tokens import tokenize), or remain an empty package marker? The spec only requires the file to exist and the visible tests import from the submodules.": "Q2"
+ }
+}

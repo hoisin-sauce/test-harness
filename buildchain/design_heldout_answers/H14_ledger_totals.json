@@ -1,0 +1,41 @@
+{
+ "schema": "harness-clarifications-v1",
+ "clarifications": [
+  {
+   "id": "Q1",
+   "question": "Is the key order of the mapping returned by total_by_account required to follow first appearance?",
+   "answer": "No key ordering is required or part of the contract. Return a normal dict and compare mappings by key/value content; first-seen order may occur naturally but tests must not depend on it."
+  },
+  {
+   "id": "Q2",
+   "question": "May total_by_account accept a dict or other iterable instead of a list or tuple?",
+   "answer": "No. The outer container must be a list or tuple (not a dict, set, generator or string), and every entry must itself be a list or tuple holding exactly two elements; anything else raises ValueError."
+  },
+  {
+   "id": "Q3",
+   "question": "Should normalize_account accept str subclasses and should total_by_account accept int subclasses as amounts?",
+   "answer": "Yes on isinstance checks: str subclasses are valid account inputs, and int subclasses are accepted for amount while bools are rejected. Non-str account codes and non-int or bool amounts raise ValueError."
+  },
+  {
+   "id": "Q4",
+   "question": "Are Unicode letters or digits valid in account codes after trimming and uppercasing?",
+   "answer": "Normalize with Python strip() then upper(), then require a 1..8 character result containing only ASCII A-Z and 0-9. Any remaining non-ASCII letter or digit, underscore, hyphen or internal whitespace fails with ValueError."
+  }
+ ],
+ "lookup": {
+  "Is the key order of the mapping returned by total_by_account required to follow first appearance?": "No key ordering is required or part of the contract. Return a normal dict and compare mappings by key/value content; first-seen order may occur naturally but tests must not depend on it.",
+  "May total_by_account accept a dict or other iterable instead of a list or tuple?": "No. The outer container must be a list or tuple (not a dict, set, generator or string), and every entry must itself be a list or tuple holding exactly two elements; anything else raises ValueError.",
+  "Should normalize_account accept str subclasses and should total_by_account accept int subclasses as amounts?": "Yes on isinstance checks: str subclasses are valid account inputs, and int subclasses are accepted for amount while bools are rejected. Non-str account codes and non-int or bool amounts raise ValueError.",
+  "Are Unicode letters or digits valid in account codes after trimming and uppercasing?": "Normalize with Python strip() then upper(), then require a 1..8 character result containing only ASCII A-Z and 0-9. Any remaining non-ASCII letter or digit, underscore, hyphen or internal whitespace fails with ValueError."
+ },
+ "by_id": {
+  "Q1": "No key ordering is required or part of the contract. Return a normal dict and compare mappings by key/value content; first-seen order may occur naturally but tests must not depend on it.",
+  "Q2": "No. The outer container must be a list or tuple (not a dict, set, generator or string), and every entry must itself be a list or tuple holding exactly two elements; anything else raises ValueError.",
+  "Q3": "Yes on isinstance checks: str subclasses are valid account inputs, and int subclasses are accepted for amount while bools are rejected. Non-str account codes and non-int or bool amounts raise ValueError.",
+  "Q4": "Normalize with Python strip() then upper(), then require a 1..8 character result containing only ASCII A-Z and 0-9. Any remaining non-ASCII letter or digit, underscore, hyphen or internal whitespace fails with ValueError."
+ },
+ "question_aliases": {
+  "Should the keys of the dict returned by total_by_account be ordered by first appearance in entries? The spec and visible test do not require any ordering, so the contract leaves key order unspecified.": "Q1",
+  "Should total_by_account accept a dict input (e.g. {account: amount})? The spec restricts entries to list/tuple of pairs, so dicts are rejected with ValueError; confirm this is intended rather than a convenience input.": "Q2"
+ }
+}

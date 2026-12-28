@@ -1,10 +1,14 @@
 # Repo skeleton / symbol index skill
 
-> **Engineering standard:** the harness integration and `tools/repo_index.py`
-> follow `AGENTS.md` / `CODE_QUALITY.md` (generic-only core, compatibility
-> contracts, regression tests, no new broad exception handlers, green
-> `tools/run_cpu_checks.py`/purity/ratchet/task lint, `gpuq` for live runs).
-> Keep this skill's examples generic; task data stays under
+> **Start here:** `ONBOARDING.md` is the new-agent quickstart, with
+> `AGENTS.md` / `CODE_QUALITY.md` as canonical rules and `TASK_RUN_CLI.md` for
+> task runs/restores. This is a historical design plan; current implementation
+> lives under repository-root `harness/design/` with legacy facades in
+> `tools/design*.py`. The harness integration and `tools/repo_index.py` must
+> stay generic (no task ids/domain symbols), preserve compatibility contracts,
+> add regression tests, avoid new broad exception handlers, and keep
+> CPU/purity/ratchet/task-lint gates green; use `gpuq` for live runs. Keep this
+> skill's examples generic; task data stays under
 > `buildchain/longscope/<task>/`.
 
 A compact deterministic skeleton + symbol index replaces the full-repository

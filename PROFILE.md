@@ -1,10 +1,12 @@
 # whack-26 target profile
 
-> **Engineering standard:** context/profile note. Any harness/code change
-> derived from it follows `AGENTS.md` / `CODE_QUALITY.md` (generic-only core,
-> compatibility/contract preservation, regression tests for failures, no new
-> broad exception handlers, green `tools/run_cpu_checks.py`/purity/ratchet/task
-> lint; `gpuq` for live GPU/model runs).
+> **Status:** historical target-profile background, not onboarding or current
+> operating rules. Start with `ONBOARDING.md`, `AGENTS.md`, and
+> `CODE_QUALITY.md`. Any harness/code change follows those standards
+> (generic-only core, compatibility/contract preservation, regression tests for
+> failures, no new broad exception handlers, green
+> `tools/run_cpu_checks.py`/purity/ratchet/task lint; `gpuq` for live
+> GPU/model runs).
 
 Measured from the local clone at `research/bench/whack-26` (2026-11-25).
 

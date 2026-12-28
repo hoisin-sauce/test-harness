@@ -1,12 +1,12 @@
 # Local-model architecture for whack-26-scale work — plan and status
 
-> **Engineering standard:** harness work performed against this plan follows
-> `AGENTS.md` and `CODE_QUALITY.md`: generic-only core code/prompts/comments/
-> defaults/heuristics, task data under `buildchain/longscope/<task>/`,
-> compatibility facade/CLI/env/result-contract preservation, regression tests
-> for every failure, no new broad exception handlers (ratchet), and green
-> `tools/run_cpu_checks.py`, purity, ratchet, task lint, and relevant
-> audit/probe/GUI suites. Live GPU/model runs go through `gpuq`.
+> **Status:** historical research plan/status, not onboarding or current
+> operating rules. Start with `ONBOARDING.md`, `AGENTS.md`, and
+> `CODE_QUALITY.md`; use `TASK_RUN_CLI.md` for current task/kernel/restore runs.
+> Harness work follows those standards (generic-only core,
+> compatibility/CLI/env/result-contract preservation, regression tests, no new
+> broad exception handlers, green CPU/purity/ratchet/task-lint gates; live
+> GPU/model work goes through `gpuq`).
 
 Goal: a local multi-model agent stack for a 322-file / 1,506-test Python repo,
 with high code accuracy and acceptable speed; models swapped by role; all

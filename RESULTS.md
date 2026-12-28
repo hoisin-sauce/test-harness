@@ -1,11 +1,11 @@
 # Measured results and evidence
 
-> **Engineering standard:** results/evidence log. Any harness/code change
-> derived from these measurements follows `AGENTS.md` / `CODE_QUALITY.md`
-> (generic-only core, compatibility/contract preservation, regression tests for
-> failures, no new broad exception handlers, green `tools/run_cpu_checks.py`/
-> purity/ratchet/task lint; `gpuq` for live GPU/model runs and honest
-> provenance). Do not rewrite prior evidence; append new results.
+> **Status:** historical results/evidence log, not onboarding or current
+> operating rules. Start with `ONBOARDING.md`, `AGENTS.md`, and
+> `CODE_QUALITY.md`. Any harness/code change follows those standards (do not
+> rewrite prior evidence; append new results; keep changes generic, add
+> regression tests, pass the CPU/purity/ratchet/task-lint gates, and use `gpuq`
+> for live GPU/model runs).
 
 All commands run on the local RX 9060 XT / Windows machine. Local inference only.
 

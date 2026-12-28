@@ -1,5 +1,7 @@
 # Plan: allow non-callable contract signatures without repair
 
+> **Onboarding/rules:** start with `ONBOARDING.md` (quickstart), `AGENTS.md` and `CODE_QUALITY.md` (canonical rules); use `TASK_RUN_CLI.md` for task/kernel/restore runs. This page is a subsystem/research/evidence note, not the canonical onboarding or operating rules.
+
 ## Problem
 
 `design_contract.contract_check` validates the `signature` field for every export
@@ -41,7 +43,7 @@ emit for constants (`RETRYABLE()` etc.).
 ### 1. Explicit signature validation by kind
 
 Move the kind-aware signature check into a small shared helper in
-`tools/harness/design/contract_eval.py` (or a new <=1000-line
+`harness/design/contract_eval.py` (or a new <=1000-line
 `harness/design/contract_signature.py`) so production `contract_check` and
 benchmark grading share it. Proposed `non_callable_signature_problem(kind,
 symbol, signature) -> str`:

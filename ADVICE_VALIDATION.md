@@ -1,10 +1,11 @@
 # Validation of the local-LLM advice (RX 9060 XT 16 GB / 32 GB RAM)
 
-> **Engineering standard:** research evidence note. Any harness/code change
-> derived from it follows `AGENTS.md` / `CODE_QUALITY.md` (generic-only core,
-> compatibility/contract preservation, regression tests for failures, no new
-> broad exception handlers, green `tools/run_cpu_checks.py`/purity/ratchet/task
-> lint; `gpuq` for live GPU/model runs).
+> **Status:** historical research evidence, not onboarding or current operating
+> rules. Start with `ONBOARDING.md`, `AGENTS.md`, and `CODE_QUALITY.md`. Any
+> harness/code change follows those standards (generic-only core,
+> compatibility preservation, regression tests, no new broad exception
+> handlers, green CPU/purity/ratchet/task-lint gates; `gpuq` for live GPU/model
+> runs).
 
 Source: `C:\Users\Clancy\Downloads\local-llm-opencode-conversation.txt`
 Validated: 2026-11-28 on the actual machine.

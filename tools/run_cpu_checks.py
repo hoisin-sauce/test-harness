@@ -39,6 +39,7 @@ CORE_TESTS = [
     "test_harness_refactor.py",
     "test_repair_reasoning.py",
     "test_task_run_cli.py",
+    "test_onboarding_docs.py",
 ]
 
 INVARIANT_TESTS = [

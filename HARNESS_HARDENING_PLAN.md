@@ -1,15 +1,15 @@
 # Harness Hardening & Parallel Implementation Plan
 
-> **Historical implementation plan + current quality bar:** this document
-> records the WP1-WP7 hardening work and follow-up evidence. Current engineering
-> standards and required quality gates are canonical in `AGENTS.md` and
-> `CODE_QUALITY.md` (with `HARNESS_DECOUPLING.md`, `HARNESS_IMPROVEMENT.md`,
-> `HARNESS_MISTAKES.md`, and `HARNESS_REFACTOR_PLAN.md` as companions). New
-> agents must keep `tools/run_cpu_checks.py`, `tools/test_harness_purity.py`,
-> `harness/quality_ratchet.py`, and
-> `harness/runner/task_lint.py` green, keep core code/prompts generic,
-> preserve compatibility/contracts, add regression tests for every failure, and
-> update docs with behavior changes.
+> **Status: historical implementation plan + evidence, not current onboarding,
+> tree layout, or operating rules.** Start with `ONBOARDING.md`, `AGENTS.md`,
+> and `CODE_QUALITY.md`; use `TASK_RUN_CLI.md` for current task runs/restores.
+> This document records the WP1-WP7 hardening work and follow-up evidence, with
+> `HARNESS_DECOUPLING.md`, `HARNESS_IMPROVEMENT.md`, `HARNESS_MISTAKES.md`, and
+> `HARNESS_REFACTOR_PLAN.md` as historical companions. New agents must keep
+> `tools/run_cpu_checks.py`, `tools/test_harness_purity.py`,
+> `harness/quality_ratchet.py`, and `harness/runner/task_lint.py` green, keep
+> core code/prompts generic, preserve compatibility/contracts, add regression
+> tests for every failure, and update docs with behavior changes.
 
 Status: implemented; maintained as historical hardening/evidence plan
 Scope: `research/bench/whack-arch/tools/` and `research/bench/whack-arch/buildchain/ls_e2e_bench.py`

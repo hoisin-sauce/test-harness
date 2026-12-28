@@ -4,13 +4,14 @@ A running record of mistakes made while designing/fixing the harness, so the
 same mistakes are not repeated. Add an entry whenever a harness design choice
 turns out to be wrong, rejected, or causes a regression.
 
-> **Current quality standard:** `AGENTS.md` + `CODE_QUALITY.md` are canonical;
-> `HARNESS_DECOUPLING.md` is the purity rule and `HARNESS_IMPROVEMENT.md` is the
-> failure-replay/verification workflow. Every future agent must keep
-> `tools/run_cpu_checks.py`, `tools/test_harness_purity.py`,
-> `harness/quality_ratchet.py`, and `harness/runner/task_lint.py`
-> green, preserve compatibility facades/contracts, and add regression tests for
-> every failure.
+> **Start here:** `ONBOARDING.md`, `AGENTS.md`, and `CODE_QUALITY.md` are
+> canonical. This file is a historical lessons log: `HARNESS_DECOUPLING.md` is
+> the purity rule, `HARNESS_IMPROVEMENT.md` is the failure-replay/verification
+> workflow, and `TASK_RUN_CLI.md` is the canonical way to run/restore tasks.
+> Every future agent must keep `tools/run_cpu_checks.py`,
+> `tools/test_harness_purity.py`, `harness/quality_ratchet.py`, and
+> `harness/runner/task_lint.py` green, preserve compatibility facades/contracts,
+> and add regression tests for every failure.
 
 ## Rules derived from past mistakes
 
@@ -595,6 +596,21 @@ turns out to be wrong, rejected, or causes a regression.
       diagnostic comparison.
     - Regression tests: `tools/test_blind_evaluation.py`,
       `run_cpu_checks.py` 685 passed, blind selftest 24/24 strict 1.0.
+
+47. **New-agent documentation drifted from the moved layout and mixed history with rules.**
+    - Failure: after `harness/` moved to the repository root, several docs
+      still described the old nested harness location under `tools/`, some read-order lists
+      omitted new canonical docs, historical plans looked current, and stale
+      setup commands could mislead new agents even though runtime code worked.
+    - Fix: added `ONBOARDING.md` as the single quickstart/environment/workflow/
+      documentation map; aligned `AGENTS.md` and `CODE_QUALITY.md`; marked
+      historical/research docs explicitly as background; updated
+      `TASK_RUN_CLI.md`, `tools/README.md`, and subsystem building blocks; and
+      removed stale nested paths and obsolete `sys.path` setup snippets.
+    - Regression test: `tools/test_onboarding_docs.py` (registered in
+      `tools/run_cpu_checks.py`) checks the canonical links, root-doc
+      onboarding pointers, current layout/CLI agreement, and absence of stale
+      nested harness paths.
 
 ## Log entry template
 

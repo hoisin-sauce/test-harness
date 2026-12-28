@@ -1,12 +1,13 @@
 # Contract + invariant co-design in the planning agent
 
-> **Engineering standard:** design-stage/contract code lives under
-> `tools/harness/design/` / `design_contract.py` with legacy facades preserved,
-> and follows `AGENTS.md` / `CODE_QUALITY.md`: keep core logic generic,
-> preserve CLI/env/result/schema contracts, add regression tests for every
-> failure, don't add broad exception handlers (ratchet), and keep
-> `tools/run_cpu_checks.py`, purity, ratchet, task lint, plus relevant
-> audit/design/GUI suites green. Task data remains under
+> **Start here:** `ONBOARDING.md`, `AGENTS.md`, and `CODE_QUALITY.md` are the
+> canonical onboarding and rules; use `TASK_RUN_CLI.md` for task runs/restores.
+> This subsystem note covers design-stage/contract code under root
+> `harness/design/` and `tools/design_contract.py` (legacy facades preserved).
+> Keep core logic generic, preserve CLI/env/result/schema contracts, add
+> regression tests for every failure, don't add broad exception handlers
+> (ratchet), and keep `tools/run_cpu_checks.py`, purity, ratchet, task lint,
+> plus relevant audit/design/GUI suites green. Task data remains under
 > `buildchain/longscope/<task>/`; use `gpuq` for live model runs.
 
 Design mode now treats the public API contract and invariants as one paired
@@ -14,14 +15,14 @@ artifact before tests or code are generated:
 
 1. **D1 requirements** (`REQ_SYS`) as before.
 2. **D1C contract + invariants** (`CONTRACT_SYS`, prompt constants live in
-   `tools/design.py`; stage execution in `tools/harness/design/stage.py`): the
+   `tools/design.py`; stage execution in `harness/design/stage.py`): the
    model returns a lenient `api_contract` document and candidate `invariants`
    together. `tools/design_contract.py` normalises it into public exports with
    module, symbol, kind, signature, per-parameter purposes, return contract,
    raises, observable behavior, requirement links, and global
    dependency-injection / testability rules. Shared contract predicates
    (signatures, raises parsing, constants, testability, API surface, obligated
-   facts, target validation) live in `tools/harness/design/contract_eval.py`.
+   facts, target validation) live in `harness/design/contract_eval.py`.
    Signatures encode parameter order, explicit defaults and keyword-only
    markers; class signatures describe constructor parameters.
 3. **Deterministic co-design gate** (`design_contract.contract_check`, also

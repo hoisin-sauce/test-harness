@@ -1,41 +1,77 @@
-# whack-26 local-model architecture
+# whack-arch local-model harness
 
-Artifacts for designing and validating a fully local multi-model agent stack
-for a 322-file / 1,506-test Python repo. No cloud LLM or embedding inference.
+`whack-arch` is the local-model harness workspace for the `whack-26`-scale
+project: task bundles, the longscope phase/repair harness, local model/kernel
+builds, and supporting tests and research artifacts. No cloud LLM or embedding
+inference is used.
 
-> **New agents start here:** read `AGENTS.md` for the entrypoint checklist and
-> `CODE_QUALITY.md` for the canonical engineering standard and required quality
-> gates. All harness changes must stay generic, preserve compatibility facades,
-> pass `tools/run_cpu_checks.py`, keep the purity test and broad-exception
-> ratchet green, and update docs with behavior changes.
+## Start here
 
-> **Harness code layout (2026-12-27 refactor):** the longscope harness is
-> implemented under `harness/` (`config`, `context`, `compat`, `runtime/`,
-> `prompting/`, `analysis`, `editing`, `repair/`, `phase/`, `runner/`, `gui/`,
-> `design/`, `invariant/`), with legacy top-level modules (`longscope_twoagent.py`,
-> `longscope_task.py`, `design.py`, `harness_gui.py`, `gui_config.py`,
-> `contract_repair`, `invariant_tests.py`) kept as compatibility facades. See
-> `HARNESS_REFACTOR_PLAN.md` for the layout, completed phases, and verification
-> commands (`tools/run_cpu_checks.py`). Quality gates and agent standards are in
-> `CODE_QUALITY.md` / `AGENTS.md`; the invariant generator package and its 16
-> support modules are now migrated into `harness/invariant/`.
+**New agents:** read `ONBOARDING.md` first for the quickstart, environment,
+workflow, and documentation map. Then read `AGENTS.md` (required checklist) and
+`CODE_QUALITY.md` (canonical engineering standard and exact quality gates).
 
-- `AGENTS.md` — agent entrypoint rules and required verification commands.
-- `CODE_QUALITY.md` — canonical quality standard, architecture map, quality
-  gates, review checklist, and definition of done.
-- `HARNESS_DECOUPLING.md` — generic-harness/purity rule and enforcement.
-- `HARNESS_IMPROVEMENT.md` — failure classification, offline replay, and
-  verification workflow.
-- `HARNESS_MISTAKES.md` — running log of harness mistakes and derived rules.
-- `HARNESS_REFACTOR_PLAN.md` — package layout, completed phases, verification
-  history.
-- `PROFILE.md` — target repo scale, cloud baseline, constraints.
-- `ARCHITECTURE.md` — roles, routing, context/indexing, patch/test loop,
-  orchestration, swapping, fine-tuning, acceptance, and current-harness pointer.
-- `MODELS.md` — measured model/quant matrix, serving configs, fine-tune
-  feasibility, checked-but-rejected candidates.
-- `RESULTS.md` — commands and measured evidence.
-- `PLAN.md` — batch status and next experiments.
+Core expectations:
+
+- keep `harness/` and maintained `tools/` code generic; task data belongs under
+  `buildchain/longscope/<task>/`
+- preserve CLI/env/result/journal/task-bundle contracts and compatibility facades
+- add a regression test for every failure; never weaken/skip existing tests
+- keep `tools/run_cpu_checks.py`, purity, the quality ratchet, and task lint green
+- use `tools/run_tasks.py` for fresh task/kernel runs and historical restores
+- use `gpuq` for any GPU/model/serving work
+- inspect `git status` before editing and never commit concurrent unrelated work
+
+## Current layout
+
+- **`harness/`** — maintained package implementation:
+  `config`, `context`, `compat`, `runtime/`, `prompting/`, `editing.py`,
+  `analysis.py`, `repair/`, `phase/`, `runner/`, `design/`, `gui/`,
+  `invariant/`, and `quality_ratchet.py`.
+- **`tools/`** — task-run entrypoints, compatibility facades/services, generic
+  fixers under `contract_repair/`, tests, and historical probe/benchmark scripts.
+  `tools/run_tasks.py` is the central task/kernel/restore CLI; legacy
+  `longscope_task.py` / `longscope_twoagent.py` / `run_all_e2e_tasks.py` remain
+  compatibility surfaces.
+- **`buildchain/longscope/<task>/`** — task bundles (metadata, visible/hidden
+  tests, relations, corpus, reference material).
+- **`buildchain/`** — local kernel builds and run artifacts.
+- **`results/`**, **`models/`**, **`agent/`**, **`finetune/`** — local
+  experiment outputs, model weights, run workspaces, and fine-tune adapters.
+
+## Documentation index
+
+**Canonical rules and workflow:**
+- `ONBOARDING.md` — start here; environment, first checks, change workflow, doc map
+- `AGENTS.md` — required agent checklist and operating rules
+- `CODE_QUALITY.md` — canonical standard, gates, checklists, definition of done
+- `TASK_RUN_CLI.md` — central task/kernel/restore CLI and run output layout
+- `HARNESS_DECOUPLING.md` — generic-harness/purity rule
+- `HARNESS_IMPROVEMENT.md` — failure classification, replay, verification workflow
+- `HARNESS_MISTAKES.md` — recurring mistakes and derived rules
+- `HARNESS_ADAPTER_REMOVAL.md` — legacy adapter inventory and removal plan
+- `tools/README.md` — tools layout and commands
+- `tools/REPO_INDEX_SKILL.md` — symbol index skill
+
+**Layout and subsystem notes:**
+- `ARCHITECTURE.md` — earlier product architecture and background provenance
+- `HARNESS_REFACTOR_PLAN.md` — layout/refactor history and completed phases
+- `buildchain/LONG_SCOPE_PLANNING.md`, `buildchain/GS_TASKS_DESIGN.md`,
+  `buildchain/DESIGN_CONTRACT_CODESIGN.md`, `buildchain/GUI_DESIGN.md`,
+  `buildchain/GUI_TEST_SUITE.md` — subsystem/task authoring notes
+
+**Historical research/evidence (not operating rules):**
+- `PROFILE.md`, `MODELS.md`, `RESULTS.md`, `PLAN.md`, `STQ_PORT.md`,
+  `ADVICE_VALIDATION.md`, `HADRIAN_KERNELS_REVIEW.md`,
+  `HADRIAN_LABS_REVIEW.md`, `HARNESS_HARDENING_PLAN.md`,
+  `HARNESS_REVIEW_AGENT_INSTRUCTIONS.md`
+
+## Research context (historical)
+
+The material below describes earlier product/research work and artifacts. It is
+kept for provenance; current operating rules are in `ONBOARDING.md`,
+`AGENTS.md`, and `CODE_QUALITY.md`.
+
 - `agent/` — context patcher, repo QA retriever, task fixtures:
   - `tasks/t1_infer_target_boundary` — single-function patch.
   - `tasks/t3_research_top_k` — two-file feature.

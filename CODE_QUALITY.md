@@ -1,17 +1,19 @@
 # Code quality standard (required for all repository agents)
 
-This is the canonical engineering-quality contract for `whack-arch`. Read it
+This is the canonical engineering-quality contract for `whack-arch`. Read
+`ONBOARDING.md` first for the quickstart and documentation map, then this file
 before changing code, tests, task bundles, prompts, GUI/design code, or docs.
 `AGENTS.md` is the short entrypoint checklist; this file defines the standard
 and the exact quality gates.
 
 ## 1. Non-negotiable rules
 
-1. **The harness is generic.** Core harness code under `tools/` must never
-   contain task/scenario ids, repository/package names, domain symbols, SQL
-   table/column names, prompt examples, default strings, comments, or
-   near-task-specific heuristics tied to a benchmark scenario. Task data lives
-   only under `buildchain/longscope/<task>/`.
+1. **The harness is generic.** Core harness code under repository-root
+   `harness/` and maintained `tools/` modules must never contain task/scenario
+   ids, repository/package names, domain symbols, SQL table/column names,
+   prompt examples, default strings, comments, or near-task-specific heuristics
+   tied to a benchmark scenario. Task data lives only under
+   `buildchain/longscope/<task>/`.
    - Task-side `harness_plugin.py` hooks or `harness_plugin` metadata are
      forbidden.
    - Deterministic repair code must derive names, columns, keywords, fields,
@@ -85,25 +87,26 @@ and the exact quality gates.
 ## 2. Architecture and modularity map
 
 ```text
-tools/
-├─ longscope_task.py             # CLI/task runner facade
-├─ longscope_twoagent.py         # compatibility facade over harness packages
-├─ contract_repair/              # generic repair fixers + registry metadata
-├─ harness/
-│  ├─ config.py, context.py, compat.py
+repository root/
+├─ ONBOARDING.md, AGENTS.md, CODE_QUALITY.md, TASK_RUN_CLI.md
+├─ harness/                      # maintained package implementation
+│  ├─ config.py, context.py, compat.py, editing.py, analysis.py
 │  ├─ runtime/                   # server, slots, concurrency, transport
 │  ├─ prompting/                 # context, files, prompts, protocol, parsing
-│  ├─ editing.py                 # edits, apply, checkpoints, branching
-│  ├─ analysis.py                # symbols, preflight, static analysis, fixers
 │  ├─ repair/                    # strategies, prompts, prefetch, stubs
 │  ├─ phase/                     # runner.py, executor.py, stage loop
-│  ├─ runner/                    # task_loader, process, gates, attempts, cli, task_lint
-│  ├─ design/                    # design stage implementation
-│  ├─ gui/                       # config, controller, widgets
-│  └─ quality_ratchet.py         # broad-exception ratchet
-├─ test_*.py                     # regression/contract/integration tests
-└─ failure_fixtures/             # replayable failure fixtures
-buildchain/longscope/<task>/     # task data only: task.json, tests, relations, corpus
+│  ├─ runner/                    # task_loader, process, gates, attempts, cli,
+│  │                             # task_lint, central run/restore modules
+│  ├─ design/, gui/, invariant/
+│  └─ quality_ratchet.py         # broad-exception + module-size ratchet
+├─ tools/
+│  ├─ run_tasks.py               # central task/kernel/restore CLI
+│  ├─ longscope_task.py          # lower-level CLI/task runner facade
+│  ├─ longscope_twoagent.py      # compatibility facade over harness packages
+│  ├─ contract_repair/           # generic repair fixers + registry metadata
+│  ├─ test_*.py                  # regression/contract/integration tests
+│  └─ failure_fixtures/          # replayable failure fixtures
+└─ buildchain/longscope/<task>/  # task data only: task.json, tests, relations, corpus
 ```
 
 Rules for changes:
@@ -121,7 +124,13 @@ Rules for changes:
   callers and documenting it.
 - **Task bundles:** new task data belongs under `buildchain/longscope/<task>/`
   (or staging per current sweep policy) and must pass
-  `harness/runner/task_lint.py`. No task-specific code in `tools/`.
+  `harness/runner/task_lint.py`. No task-specific code in core harness or
+  maintained `tools/` modules.
+- **Running tasks/kernels/restores:** use `tools/run_tasks.py` (see
+  `TASK_RUN_CLI.md`); do not add one-off scripts with hardcoded kernel paths or
+  env combinations. Legacy wrappers remain compatibility surfaces only.
+- **Legacy facades:** `HARNESS_ADAPTER_REMOVAL.md` tracks what still needs
+  migrating out of `tools/` before adapters can be removed.
 - **Invariant generator:** migrated 2026-12-27 into
   `harness/invariant/` (`config.py`, `prompts.py`, `execution.py`) with
   `harness/invariant/support/` for the 16 support helpers; legacy
@@ -138,6 +147,13 @@ CPU Python (used for the fast quality gate):
 
 ```powershell
 $py = '..\whack-26\.venv\Scripts\python.exe'
+```
+
+Model-free orientation commands:
+
+```powershell
+& $py tools\run_tasks.py list
+& $py tools\run_tasks.py run --kernel <build-name|path> --tasks <task-id> --dry-run
 ```
 
 ### 3.1 Mandatory fast gate (run before finishing any code/doc change)
@@ -159,7 +175,7 @@ keep them green):
 & $py -m pytest tools\test_harness_purity.py -q
 
 # Maintainability ratchet (broad-exception counts + module size; must be ok)
-& $py -c "import sys; sys.path.insert(0,'tools'); from harness.quality_ratchet import check_ratchet; r=check_ratchet(); print(r['ok'], r['total'], r['violations'], r['line_violations'], r['line_cap']); assert r['ok']"
+& $py -c "from harness.quality_ratchet import check_ratchet; r=check_ratchet(); print(r['ok'], r['total'], r['violations'], r['line_violations'], r['line_cap']); assert r['ok']"
 
 # Task bundle schema/asset/relation/corpus linter
 & $py harness\runner\task_lint.py
@@ -255,8 +271,8 @@ full sweep.
 ### Documentation-only changes
 
 - Keep historical logs/log addendums accurate; do not rewrite prior evidence.
-- Ensure new-agent guidance points to `AGENTS.md` + `CODE_QUALITY.md` and the
-  exact current commands.
+- Ensure new-agent guidance points to `ONBOARDING.md` + `AGENTS.md` +
+  `CODE_QUALITY.md` and the exact current commands.
 - Check links/paths and remove stale claims about layout/verification commands.
 - Prefer updating the canonical doc and linking it from companion docs rather
   than duplicating contradictory rules.
@@ -292,15 +308,22 @@ A change is done only when:
 
 ## 7. Canonical reading order for new agents
 
-1. `AGENTS.md` — short entrypoint checklist.
-2. `CODE_QUALITY.md` — this standard and commands.
-3. `HARNESS_DECOUPLING.md` — purity/generic-harness rule.
-4. `HARNESS_IMPROVEMENT.md` — failure classification, offline replay, workflow.
-5. `HARNESS_MISTAKES.md` — past mistakes and derived rules.
-6. `HARNESS_REFACTOR_PLAN.md` — current package layout and refactor state.
-7. `ARCHITECTURE.md`, `README.md`, `tools/README.md` — system context, layout,
-   and tool index.
-8. `buildchain/GUI_TEST_SUITE.md`, `buildchain/GUI_DESIGN.md`,
-   `buildchain/LONG_SCOPE_PLANNING.md`, `buildchain/GS_TASKS_DESIGN.md`,
-   `buildchain/DESIGN_CONTRACT_CODESIGN.md`, and `tools/REPO_INDEX_SKILL.md` —
-   subsystem/task-specific docs; all inherit the rules above.
+1. `ONBOARDING.md` — quickstart, environment, workflow, documentation map.
+2. `AGENTS.md` — short entrypoint checklist and operating rules.
+3. `CODE_QUALITY.md` — this standard and exact quality gates.
+4. `TASK_RUN_CLI.md` — central task/kernel/restore CLI and output layout.
+5. `HARNESS_DECOUPLING.md` — purity/generic-harness rule.
+6. `HARNESS_IMPROVEMENT.md` — failure classification, offline replay, workflow.
+7. `HARNESS_MISTAKES.md` — past mistakes and derived rules.
+8. `HARNESS_ADAPTER_REMOVAL.md` — legacy adapter inventory and cleanup plan.
+9. `README.md`, `ARCHITECTURE.md`, `HARNESS_REFACTOR_PLAN.md`, `tools/README.md`
+   — system context, layout history, and tool index (background; rules in this
+   file win).
+10. `buildchain/LONG_SCOPE_PLANNING.md`, `buildchain/GS_TASKS_DESIGN.md`,
+    `buildchain/DESIGN_CONTRACT_CODESIGN.md`, `buildchain/GUI_DESIGN.md`,
+    `buildchain/GUI_TEST_SUITE.md`, `tools/REPO_INDEX_SKILL.md` — subsystem
+    authoring notes; all inherit the rules above.
+11. Historical/research-only docs (`HARNESS_HARDENING_PLAN.md`,
+    `HARNESS_REVIEW_AGENT_INSTRUCTIONS.md`, `PROFILE.md`, `MODELS.md`,
+    `RESULTS.md`, `PLAN.md`, `STQ_PORT.md`, `ADVICE_VALIDATION.md`, Hadrian
+    reviews) — evidence/background, not current operating instructions.

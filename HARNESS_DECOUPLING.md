@@ -1,19 +1,20 @@
 # Harness decoupling rule
 
-**Start with `AGENTS.md` and `CODE_QUALITY.md` for the full engineering standard
-and required quality gates.** See `HARNESS_MISTAKES.md` for past mistakes and
-derived rules, `HARNESS_IMPROVEMENT.md` for the failure
-classification/replay/verification workflow, and `HARNESS_REFACTOR_PLAN.md` for
-the current package layout.
+**Start with `ONBOARDING.md`, `AGENTS.md`, and `CODE_QUALITY.md` for the
+quickstart, full engineering standard, and required quality gates.** See
+`HARNESS_MISTAKES.md` for past mistakes and derived rules,
+`HARNESS_IMPROVEMENT.md` for the failure classification/replay/verification
+workflow, `TASK_RUN_CLI.md` for running/restoring tasks, and
+`HARNESS_REFACTOR_PLAN.md` for layout history.
 
 ## Rule
 
-Core harness modules (the runtime/GUI/design entrypoints under `tools/` and the
-local modules they import, including `harness/` subpackages,
-`contract_repair/`, `longscope_task.py`, `longscope_twoagent.py`,
-`gui_config.py`, `harness_gui.py`, `design.py`, `oracle.py`, `mutation.py`,
-`run_all_e2e_tasks.py`, `workspace_guard.py`, etc.) must stay generic and must
-not contain:
+Core harness modules (the maintained implementation under repository-root
+`harness/`, plus relevant `tools/` entrypoints and support/facade modules they
+import, including `contract_repair/`, `longscope_task.py`,
+`longscope_twoagent.py`, `gui_config.py`, `harness_gui.py`, `design.py`,
+`oracle.py`, `mutation.py`, `run_all_e2e_tasks.py`, `workspace_guard.py`, etc.)
+must stay generic and must not contain:
 
 - task/scenario ids (`buildchain/longscope/<task>` directory names),
 - scenario-specific repository/package names,
@@ -47,7 +48,8 @@ Task data under `buildchain/longscope/<task>/` (metadata, visible/hidden tests,
 relations, corpus, reference implementation) is input to the harness, not a
 place for harness fixes. In particular there must be no per-task
 `harness_plugin.py` hooks or `harness_plugin` metadata; deterministic repair
-logic must be generic and live in `tools/`.
+logic must be generic and live in the maintained harness/tools packages (for
+fixers, `tools/contract_repair/`).
 
 Benchmark/dev probe scripts and tests may reference scenarios; they are not
 part of the core harness import graph. Prompt/example text in core modules must
@@ -69,7 +71,7 @@ $py = '..\whack-26\.venv\Scripts\python.exe'
 & $py -m pytest tools\test_harness_purity.py -q
 
 # broad-exception ratchet (must report ok=True, no violations)
-& $py -c "import sys; sys.path.insert(0,'tools'); from harness.quality_ratchet import check_ratchet; r=check_ratchet(); print(r['ok'], r['total'], r['violations']); assert r['ok']"
+& $py -c "from harness.quality_ratchet import check_ratchet; r=check_ratchet(); print(r['ok'], r['total'], r['violations']); assert r['ok']"
 
 # task bundle lint (all bundles must be ok with no errors)
 & $py harness\runner\task_lint.py

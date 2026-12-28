@@ -1,5 +1,10 @@
 # Removing the legacy adapters
 
+**Start here:** `ONBOARDING.md` is the new-agent quickstart, with `AGENTS.md` /
+`CODE_QUALITY.md` as canonical rules and `TASK_RUN_CLI.md` for the current
+task/kernel/restore CLI. This page is the legacy-facade inventory and removal
+plan, not the current harness layout guide.
+
 Status after moving the package out of `tools/` to the repository-root
 `harness/` directory.
 

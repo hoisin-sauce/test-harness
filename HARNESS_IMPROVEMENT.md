@@ -3,9 +3,11 @@
 How harness defects are classified, reproduced, fixed, and verified without
 GPU/model reruns as the primary proof.
 
-> **Quality standard:** follow `AGENTS.md` and `CODE_QUALITY.md` for every
-> change. This document is the failure-classification/replay workflow companion
-> to the generic-harness rule in `HARNESS_DECOUPLING.md`.
+> **Start here:** `ONBOARDING.md`, `AGENTS.md`, and `CODE_QUALITY.md` are
+> canonical for every change. This document is the
+> failure-classification/replay workflow companion to the generic-harness rule
+> in `HARNESS_DECOUPLING.md`; use `TASK_RUN_CLI.md` to run live tasks or restore
+> historical checkpoints.
 
 ## 1. Classify the failure
 
@@ -20,13 +22,13 @@ class the failure belongs to:
   unexpressed.
 - **infrastructure** — shared GPU queue, model server startup, timeout.
 
-Only harness defects change core `tools/` behavior. Model-quality failures get
-generic, evidence-driven deterministic repair or stronger generic tests, never
-task-specific branches or plugins. Near-specific heuristics/literals/defaults in
-generic-named code, prompt examples, or docstrings are also harness defects:
-derive specifics from AST/SQL/visible-test/oracle evidence and prove the fix
-with non-scenario-name regression tests. Task data stays under
-`buildchain/longscope/<task>/`.
+Only harness defects change core `harness/`/maintained `tools/` behavior.
+Model-quality failures get generic, evidence-driven deterministic repair or
+stronger generic tests, never task-specific branches or plugins. Near-specific
+heuristics/literals/defaults in generic-named code, prompt examples, or
+docstrings are also harness defects: derive specifics from
+AST/SQL/visible-test/oracle evidence and prove the fix with non-scenario-name
+regression tests. Task data stays under `buildchain/longscope/<task>/`.
 
 ## 2. Record a replayable failure fixture
 
@@ -102,7 +104,8 @@ requires a GPU.
   Exception`/bare handlers. Preserve compatibility facades and external
   CLI/env/result schemas.
 - Only after offline replay + tests pass, and red/reference task checks pass
-  for task changes, run checkpoint-resume on GPU (via `gpuq`) to verify
+  for task changes, run checkpoint-resume on GPU (via `gpuq` or
+  `tools/run_tasks.py resume --queue --notify`; see `TASK_RUN_CLI.md`) to verify
   integration and `success_verified`, then rerun the full sweep.
 - Append the mistake/rule to `HARNESS_MISTAKES.md` with the regression fixture
   that prevents recurrence. Keep docs (`HARNESS_DECOUPLING.md`,

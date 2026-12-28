@@ -1,18 +1,22 @@
 # Longscope Harness Refactor Plan
 
-Status: implemented through phase 8 (design + GUI widget/controller split) and
-the invariant-generator migration (2026-12-27); canonical quality standard and
-agent entrypoint live in `CODE_QUALITY.md` / `AGENTS.md`
+Status: historical refactor record; implemented through phase 8 (design + GUI
+widget/controller split) and the invariant-generator migration (2026-12-27).
+Current quickstart and documentation map live in `ONBOARDING.md`; canonical
+quality standard/agent entrypoint are `CODE_QUALITY.md` / `AGENTS.md`; current
+task CLI is `TASK_RUN_CLI.md`.
 Date: 2026-12-27
 Root: `Z:\ivy-harness\research\bench\whack-arch`
-Scope: the longscope harness (`tools/` + `buildchain/longscope/`), with
-follow-up workstreams for the GUI, design stage, and invariant generator.
+Scope (historical): the longscope harness (`harness/` at repository root,
+`tools/`, and `buildchain/longscope/`), with follow-up workstreams for the GUI,
+design stage, and invariant generator.
 
-> **New agents:** read `AGENTS.md` and `CODE_QUALITY.md` first. They define the
-> mandatory quality bar (generic-only harness, compatibility facades, no broad
-> exception additions, regression tests, purity, ratchet, task linter, CPU/audit/
-> probe/GUI gates, docs updates). This plan records layout and completed phases;
-> when historical text conflicts with `CODE_QUALITY.md`, the latter wins.
+> **New agents:** read `ONBOARDING.md`, `AGENTS.md`, and `CODE_QUALITY.md`
+> first. They define the mandatory quality bar (generic-only harness,
+> compatibility facades, no broad exception additions, regression tests,
+> purity, ratchet, task linter, CPU/audit/probe/GUI gates, docs updates). This
+> plan is a historical layout/phase record; when it conflicts with
+> `ONBOARDING.md` or `CODE_QUALITY.md`, those canonical docs win.
 
 ## Goals
 
@@ -337,7 +341,11 @@ removed only after external callers migrated.
 - **Benchmarks/scripts**: optionally formalize benchmark CLIs/registries;
   keep task data semantics untouched.
 
-## Target directory layout (after core phases)
+## Target directory layout (historical refactor snapshot; superseded by root `harness/`)
+
+> The repository root `harness/` package is the current implementation layout;
+> see `ONBOARDING.md`, `README.md`, and `tools/README.md`. This historical
+> snapshot records the refactor plan and is not a current tree diagram.
 
 ```text
 tools/
@@ -525,14 +533,14 @@ Verification run (2026-12-25):
 
 Deferred / follow-up work:
 
-- Phase 8 invariant-generator port: intentionally deferred per user request
-  ("do not port the invariant generator yet as part of stage 8"). It remains
-  in `tools/invariant*.py` unchanged.
-- Module-size ratchet is now enforced in `quality_ratchet.py` (1,000-line cap
-  for new/under-cap modules and no-growth baselines for frozen legacy
-  oversized modules; see the 2026-12-25 addendum below). Further extraction to
-  lower those frozen baselines remains staged follow-up work; broad-exception
-  reduction is already enforced by the baseline ratchet.
+- Phase 8 invariant-generator port was subsequently completed on 2026-12-27:
+  the implementation lives in `harness/invariant/` with legacy
+  `tools/invariant*.py` compatibility facades (see the goal notes above).
+- Module-size ratchet is now enforced in `harness/quality_ratchet.py`
+  (1,000-line cap for new/under-cap modules and no-growth baselines for frozen
+  legacy oversized modules; see the 2026-12-25 addendum below). Further
+  extraction to lower those frozen baselines remains staged follow-up work;
+  broad-exception reduction is already enforced by the baseline ratchet.
 
 ## Implementation log addendum (2026-12-25, Phase 4a/4d)
 
@@ -717,7 +725,7 @@ Phase 7 (cleanup / ratchet / docs):
 - Synced `README.md` and `ARCHITECTURE.md` to the new `harness/` layout
   and pointed historical architecture notes to `HARNESS_REFACTOR_PLAN.md`.
 
-Phase 8 (subsystem splits; invariant generator intentionally deferred):
+Phase 8 (subsystem splits; invariant-generator port completed separately on 2026-12-27):
 
 - Design: moved design-stage functions from `tools/design.py` into
   `harness/design/stage.py` (~1,790 lines, 28 functions) with
@@ -816,7 +824,7 @@ Verification (2026-12-25, code commit `33dd6e2` before doc-only update):
 # 1 passed, 65 deselected in 5.29s
 
 & '..\whack-26\.venv\Scripts\python.exe' -c `
-  "import sys; sys.path.insert(0,'tools'); from harness.quality_ratchet import check_ratchet; r=check_ratchet(); print(r['ok'], r['total'], r['violations'])"
+  "from harness.quality_ratchet import check_ratchet; r=check_ratchet(); print(r['ok'], r['total'], r['violations'])"
 # True 215 []
 ```
 

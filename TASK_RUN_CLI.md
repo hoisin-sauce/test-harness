@@ -1,8 +1,10 @@
 # Central task-run CLI
 
 `tools/run_tasks.py` is the single entrypoint for running, listing, and
-restoring longscope task runs with an explicit kernel build. It wraps the
-backend in `harness/runner/{batch,batch_cli,kernels,profiles,restore_points}.py`.
+restoring longscope task runs with an explicit kernel build. Start onboarding
+with `ONBOARDING.md`, `AGENTS.md`, and `CODE_QUALITY.md`; this page is the task
+run/restore reference. It wraps the backend in
+`harness/runner/{batch,batch_cli,kernels,profiles,restore_points}.py`.
 
 ## Commands
 

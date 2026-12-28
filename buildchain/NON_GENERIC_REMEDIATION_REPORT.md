@@ -4,7 +4,14 @@ Date: 2026-12-25
 Scope: `Z:\ivy-harness\research\bench\whack-arch`
 Sources: subagent codebase audit, follow-up inspection of current harness/runtime, and held-out benchmark runs.
 
-> Note: during the audit `tools/design.py` was partially refactored into `tools/harness/design/stage.py` by another session. Prompt constants such as `CONTRACT_SYS` may still live in `tools/design.py` while execution is in `tools/harness/design/stage.py`. Paths should be re-checked after the refactor settles.
+> **Start here:** `ONBOARDING.md` is the new-agent quickstart, with
+> `AGENTS.md` / `CODE_QUALITY.md` as canonical rules and `TASK_RUN_CLI.md` for
+> task runs/restores. This file documents a historical hardening/remediation
+> plan, not current operating instructions. During the audit `tools/design.py`
+> was partially refactored into `harness/design/stage.py` by another session;
+> prompt constants such as `CONTRACT_SYS` may still live in `tools/design.py`
+> while execution is in `harness/design/stage.py`. Re-check current paths in
+> `ONBOARDING.md` / `README.md` before acting.
 
 ## 0. Execution status (2026-12-25)
 
@@ -21,7 +28,7 @@ Phases 0–3 from §8 landed in this workspace:
   `clarification_stops`, `unmatched_question_stops`; `--mode
   auto|autonomous|recovery` is explicit.
 - **Phase 1 (structured/discriminative grading)**: shared predicates in
-  `tools/harness/design/contract_eval.py` (signature/raises/constants/
+  `harness/design/contract_eval.py` (signature/raises/constants/
   testability/API surface/obligation facts/target validation) are used by both
   production `design_contract.contract_check` and benchmark grading; fixtures
   carry separate `contract_clauses`/`invariant_clauses` and structured

@@ -5,27 +5,27 @@ calls. The product's `LLMClient` seam now has a local llama.cpp adapter and
 local `model2vec` embeddings; the coding-agent path is a separate harness.
 
 > **Current harness architecture:** this file describes the earlier local-model
-> product architecture. The maintained longscope harness layout and refactor
-> state are documented in `HARNESS_REFACTOR_PLAN.md`; code lives under
-> `harness/` (`config`, `context`, `compat`, `runtime/`, `prompting/`,
-> `analysis`, `editing`, `repair/`, `phase/`, `runner/`, `gui/`, `design/`,
-> `invariant/`) with legacy facades in `longscope_twoagent.py` /
-> `longscope_task.py` / `invariant_tests.py`. Keep changes
-> in the new package layout and follow the engineering standard in
-> `AGENTS.md` / `CODE_QUALITY.md`; treat this document as background/provenance
-> only.
+> product architecture. Start new-agent work with `ONBOARDING.md`, `AGENTS.md`,
+> and `CODE_QUALITY.md`; run/restore tasks with
+> `tools/run_tasks.py` (see `TASK_RUN_CLI.md`). The maintained harness code lives
+> under repository-root `harness/` (`config`, `context`, `compat`, `runtime/`,
+> `prompting/`, `analysis`, `editing`, `repair/`, `phase/`, `runner/`, `gui/`,
+> `design/`, `invariant/`) with legacy facades in `tools/` (`longscope_twoagent.py`
+> / `longscope_task.py` / `design*.py` / `invariant_tests.py`). Treat the rest
+> of this document as background/provenance only.
 
 ## 0. Engineering quality requirements (all agents)
 
-New agents must read `AGENTS.md` and `CODE_QUALITY.md` before changing code or
-docs. In particular:
+New agents must read `ONBOARDING.md`, `AGENTS.md`, and `CODE_QUALITY.md` before
+changing code or docs. In particular:
 
-- core `tools/` code, prompts, comments, defaults, and docstrings stay generic;
-  task data stays under `buildchain/longscope/<task>/`;
+- core `harness/` and maintained `tools/` code, prompts, comments, defaults,
+  and docstrings stay generic; task data stays under
+  `buildchain/longscope/<task>/`;
 - preserve compatibility facades, CLI/env/result formats, and monkeypatch
   behavior; add regression tests for every failure;
-- no new broad exception handlers; keep `quality_ratchet.py`, purity, task
-  lint, and `tools/run_cpu_checks.py` green;
+- no new broad exception handlers; keep `harness/quality_ratchet.py`, purity,
+  task lint, and `tools/run_cpu_checks.py` green;
 - new code belongs in `harness/<area>/` or `tools/contract_repair/`
   (fixer metadata/order in `contract_repair/registry.py`), with config/state
   passed through `HarnessConfig`/`RunContext`/`PhaseContext`;

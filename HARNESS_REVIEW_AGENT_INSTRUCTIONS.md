@@ -1,13 +1,13 @@
 # Agent Instructions: Review & Complete Harness Hardening
 
-> **Current status / precedence:** this file originated as the hardening review
-> plan and remains useful for review streams and file-ownership rules, but the
-> canonical engineering standard is now `CODE_QUALITY.md` with the short
-> entrypoint in `AGENTS.md`. Read both before acting. Where this document
-> conflicts with `CODE_QUALITY.md`, follow `CODE_QUALITY.md`. See also
+> **Status: historical review-workstream instructions, not current onboarding
+> or operating rules.** Start with `ONBOARDING.md`, `AGENTS.md`, and
+> `CODE_QUALITY.md`; use `TASK_RUN_CLI.md` for current task/kernel/restore runs.
+> This file originated as the hardening review plan and remains useful only as
+> historical review-stream/file-ownership context. Where it conflicts with
+> `ONBOARDING.md` or `CODE_QUALITY.md`, those canonical docs win. See
 > `HARNESS_DECOUPLING.md`, `HARNESS_IMPROVEMENT.md`, `HARNESS_MISTAKES.md`, and
-> `HARNESS_REFACTOR_PLAN.md` for the purity rule, replay workflow, lessons, and
-> current package layout.
+> `HARNESS_REFACTOR_PLAN.md` for history/companions.
 
 You are working in:
 
@@ -24,15 +24,15 @@ The hardening work packages were partially/fully implemented already (new files 
 
 ## 1. Operating rules
 
-0. **Code quality standard (mandatory):** read `AGENTS.md` and
-   `CODE_QUALITY.md` first and follow them throughout. The harness must stay
-   generic (no task ids/domain symbols/near-task-specific literals, prompts,
-   defaults, comments, or heuristics in core `tools/`), preserve compatibility
-   facades and CLI/env/result schemas, add regression tests for every failure,
-   never add broad `except Exception`/bare handlers (ratchet in
-   `harness/quality_ratchet.py`), keep fixer metadata/order in
-   `contract_repair/registry.py`, and update docs with behavior changes.
-   Required gates: `tools/run_cpu_checks.py`,
+0. **Code quality standard (mandatory):** start with `ONBOARDING.md`; read
+   `AGENTS.md` and `CODE_QUALITY.md` first and follow them throughout. The
+   harness must stay generic (no task ids/domain symbols/near-task-specific
+   literals, prompts, defaults, comments, or heuristics in core `harness/` or
+   maintained `tools/`), preserve compatibility facades and CLI/env/result
+   schemas, add regression tests for every failure, never add broad
+   `except Exception`/bare handlers (ratchet in `harness/quality_ratchet.py`),
+   keep fixer metadata/order in `contract_repair/registry.py`, and update docs
+   with behavior changes. Required gates: `tools/run_cpu_checks.py`,
    `tools/test_harness_purity.py`, `quality_ratchet.py`, and
    `harness/runner/task_lint.py`; use the relevant audit/probe/GUI
    suites in `CODE_QUALITY.md` §3.2/3.3.
@@ -248,7 +248,7 @@ $py = '..\whack-26\.venv\Scripts\python.exe'
 
 & $py tools\run_cpu_checks.py
 & $py -m pytest tools\test_harness_purity.py -q
-& $py -c "import sys; sys.path.insert(0,'tools'); from harness.quality_ratchet import check_ratchet; r=check_ratchet(); print(r['ok'], r['total'], r['violations']); assert r['ok']"
+& $py -c "from harness.quality_ratchet import check_ratchet; r=check_ratchet(); print(r['ok'], r['total'], r['violations']); assert r['ok']"
 & $py harness\runner\task_lint.py
 
 & $py -m pytest `

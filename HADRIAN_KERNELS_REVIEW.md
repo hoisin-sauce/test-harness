@@ -1,10 +1,11 @@
 # Hadrian Labs Aether kernel review
 
-> **Engineering standard:** external research review note. Any harness/code
-> change derived from it follows `AGENTS.md` / `CODE_QUALITY.md` (generic-only
-> core, compatibility/contract preservation, regression tests for failures, no
-> new broad exception handlers, green `tools/run_cpu_checks.py`/purity/ratchet/
-> task lint; `gpuq` for live GPU/model runs).
+> **Status:** historical external research review, not onboarding or current
+> operating rules. Start with `ONBOARDING.md`, `AGENTS.md`, and
+> `CODE_QUALITY.md`. Any harness/code change follows those standards
+> (generic-only core, compatibility preservation, regression tests, no new
+> broad exception handlers, green CPU/purity/ratchet/task-lint gates; `gpuq`
+> for live GPU/model runs).
 
 Date: 2026-12-22
 Repo: https://github.com/hadrian-labs/aether (MIT; C++/CUDA, Blackwell `sm_120`/`sm_121` only)

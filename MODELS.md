@@ -1,10 +1,11 @@
 # Model and quantization matrix (measured on this machine)
 
-> **Engineering standard:** measured model evidence note. Any harness/code
-> change derived from it follows `AGENTS.md` / `CODE_QUALITY.md` (generic-only
-> core, compatibility/contract preservation, regression tests for failures, no
-> new broad exception handlers, green `tools/run_cpu_checks.py`/purity/ratchet/
-> task lint; `gpuq` for live GPU/model runs and honest provenance).
+> **Status:** historical measured model evidence, not onboarding or current
+> operating rules. Start with `ONBOARDING.md`, `AGENTS.md`, and
+> `CODE_QUALITY.md`. Any harness/code change follows those standards
+> (generic-only core, compatibility preservation, regression tests for
+> failures, no new broad exception handlers, green CPU/purity/ratchet/task-lint
+> gates; `gpuq` for live GPU/model runs and honest provenance).
 
 Hardware: RX 9060 XT 16 GB, 265 GB/s measured, 40 TFLOPS FP16, 9800X3D,
 32 GB RAM, Windows, llama.cpp HIP b12128. All models local; no cloud calls.

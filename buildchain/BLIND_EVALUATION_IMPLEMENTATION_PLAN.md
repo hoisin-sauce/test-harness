@@ -1,5 +1,7 @@
 # Blind Invariant Evaluation Implementation Plan
 
+> **Onboarding/rules:** start with `ONBOARDING.md` (quickstart), `AGENTS.md` and `CODE_QUALITY.md` (canonical rules); use `TASK_RUN_CLI.md` for task/kernel/restore runs. This page is a subsystem/research/evidence note, not the canonical onboarding or operating rules.
+
 Date: 2026-12-26
 Scope: `Z:\ivy-harness\research\bench\whack-arch`
 
@@ -38,7 +40,7 @@ inputs and must never be folded into the public spec.
 
 1. `design_heldout_bench.materialise_planner` writes visible probe test files
    into the planner workspace, and `public_task` exposes `visible_test_paths`.
-2. `tools/harness/design/stage.py` includes visible test source/names in D1,
+2. `harness/design/stage.py` includes visible test source/names in D1,
    D1C, D2, alignment, and supervisor prompts (`_visible_source`,
    `visible_test_names`), and validates visible-test coverage in `design_check`.
 3. `design_heldout_bench.run_case` calls `invariant_tests.generate_validated`
@@ -112,7 +114,7 @@ compatibility facades:
    - test-aware mode keeps current behavior;
    - add a guard/assertion that the planner workspace contains no test files in
      blind mode.
-3. Update `tools/harness/design/stage.py` to support `task["test_blind"]`:
+3. Update `harness/design/stage.py` to support `task["test_blind"]`:
    - `_visible_source` returns `""` when blind (never read test files);
    - D1 requirement sources must be `spec:<n>` only; `_source_problem` knows
      visible names are empty;

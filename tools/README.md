@@ -1,8 +1,8 @@
-# `tools/` — harness core, compatibility facades, and tests
+# `tools/` — entrypoints, compatibility facades, fixers, and tests
 
-Read `AGENTS.md` and `CODE_QUALITY.md` at the repository root before editing
-anything here. They are the canonical engineering standard; this file is only
-a layout/command index.
+Read `ONBOARDING.md`, `AGENTS.md`, and `CODE_QUALITY.md` at the repository root
+before editing anything here. They are the canonical onboarding and engineering
+standard; this file is only a layout/command index.
 
 ## Layout
 
@@ -40,8 +40,13 @@ $py = '..\whack-26\.venv\Scripts\python.exe'
 
 # focused guardrails
 & $py -m pytest tools\test_harness_purity.py -q
-& $py -c "import sys; sys.path.insert(0,'tools'); from harness.quality_ratchet import check_ratchet; r=check_ratchet(); print(r['ok'], r['total'], r['violations']); assert r['ok']"
+& $py -m pytest tools\test_onboarding_docs.py -q
+& $py -c "from harness.quality_ratchet import check_ratchet; r=check_ratchet(); print(r['ok'], r['total'], r['violations']); assert r['ok']"
 & $py harness\runner\task_lint.py
+
+# model-free task/kernel orientation (see ../TASK_RUN_CLI.md)
+& $py tools\run_tasks.py list
+& $py tools\run_tasks.py run --kernel <build-name|path> --tasks <task-id> --dry-run
 ```
 
 Additional audit/probe/model-failure suites and PySide6 GUI suites (via

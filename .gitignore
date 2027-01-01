@@ -16,6 +16,9 @@ buildchain/*
 !buildchain/adaptive_plan_probe/
 buildchain/adaptive_plan_probe/*
 !buildchain/adaptive_plan_probe/*.md
+!buildchain/plans/
+buildchain/plans/*
+!buildchain/plans/*.md
 
 # Vendored trees / caches
 tools/llama.cpp/

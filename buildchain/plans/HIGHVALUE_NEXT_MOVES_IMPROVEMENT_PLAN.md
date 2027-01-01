@@ -7,7 +7,7 @@ Status: planning document from read-only codebase and root-cause review. No harn
 Inputs reviewed by four subagents:
 
 - `buildchain/HIGHVALUE_NONSTRICT_AND_FAILURE_ROOT_CAUSES.md`
-- `buildchain/HIGH_VALUE_GENERIC_FIXES_PLAN.md`, `SPEEDUP_IMPLEMENTATION_PLAN.md`, `AUDIT_TIME_OPTIMIZATION_PLAN.md`, `GENERIC_BRANCH_ISOLATION_PLAN.md`, `GENERIC_SEMANTIC_DEFECT_FIX_PLAN.md`
+- `buildchain/plans/HIGH_VALUE_GENERIC_FIXES_PLAN.md`, `buildchain/plans/SPEEDUP_IMPLEMENTATION_PLAN.md`, `buildchain/plans/AUDIT_TIME_OPTIMIZATION_PLAN.md`, `buildchain/plans/GENERIC_BRANCH_ISOLATION_PLAN.md`, `buildchain/plans/GENERIC_SEMANTIC_DEFECT_FIX_PLAN.md`
 - Current `harness/invariant/support/`, `harness/design/`, `harness/invariant/execution.py`, prompts, and design-bench pipeline
 - CPU test registration and quality-ratchet constraints
 

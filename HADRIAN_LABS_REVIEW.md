@@ -60,7 +60,7 @@ The repo is a clean, MIT-licensed, OpenAI-compatible evaluation and speed harnes
 
 ## 4. Kernel microbenchmark methodology (portable from Aether)
 
-`src/program/kernel_bench.cpp` is a self-contained synthetic kernel benchmark; the *method*, not the CUDA code, is useful for our HIP kernel work (`KERNEL_PLAN.md`, QSA/MoE/quant probes):
+`src/program/kernel_bench.cpp` is a self-contained synthetic kernel benchmark; the *method*, not the CUDA code, is useful for our HIP kernel work (`buildchain/plans/KERNEL_PLAN.md`, QSA/MoE/quant probes):
 
 - **Realistic fixed geometry:** Qwen4 MoE `H=2048, F=512, E=256, K=8`, with deterministic routing seeds and preallocated weight blobs (no model file required).
 - **Cold-DRAM discipline:** 64 MiB L2-flush buffer overwritten before **every** timed decode iteration (2x physical L2), so reads cannot be hidden by cache residency.
@@ -75,7 +75,7 @@ Our current probes mostly measure end-to-end server tok/s; we should add a stand
 
 ### 5.1 PLE/Engram table placement and page-fault reduction (high relevance)
 
-Our `buildchain/KERNEL_PLAN.md` revised bottleneck hypotheses point at **PLE page faults**: the 10.73 GiB per-layer token embedding/N-gram table is gathered 16 rows/token with page-granular random touches (~3.3 s/chunk estimate). Hadrian's Aether Qwen4 design takes the table seriously:
+Our `buildchain/plans/KERNEL_PLAN.md` revised bottleneck hypotheses point at **PLE page faults**: the 10.73 GiB per-layer token embedding/N-gram table is gathered 16 rows/token with page-granular random touches (~3.3 s/chunk estimate). Hadrian's Aether Qwen4 design takes the table seriously:
 
 - Aether's `--ple-io ram` pins the ~10.7 GiB N-gram table in host RAM; default `--ple-io direct` streams rows from NVMe; `--resident-experts` keeps CPU-side experts in RAM instead of disk.
 - `include/aether/core/mapped_table.hpp` allocates the device-readable table in mapped page-locked host memory (`cudaHostAllocMapped`) and falls back to VRAM if pinning fails; `conversation_prefault.hpp` pre-touches pages in segments on a worker before they are used.
@@ -100,7 +100,7 @@ Portable experiment for us: calibrate per-head/per-channel reciprocal scales on 
 
 ### 5.3 Elastic KV growth (medium-high relevance for our fixed 262K pool)
 
-Aether's `elastic_kv.hpp` documents sessions backing 32K cells at start (4K per slot), borrowing extra VRAM from the expert cache when a request grows and returning it afterward, with a reported ceiling line. Our harness currently reserves `-c 262144` across slots and saves/restores 386 MB slot files; `buildchain/RADIX_CONTEXT_PLAN.md` already uses unified KV/fork to share prefixes.
+Aether's `elastic_kv.hpp` documents sessions backing 32K cells at start (4K per slot), borrowing extra VRAM from the expert cache when a request grows and returning it afterward, with a reported ceiling line. Our harness currently reserves `-c 262144` across slots and saves/restores 386 MB slot files; `buildchain/plans/RADIX_CONTEXT_PLAN.md` already uses unified KV/fork to share prefixes.
 
 Borrowable idea: grow KV allocation per active session/slot on demand from shared/pooled VRAM instead of statically reserving the full max context per the pool, and report a ceiling at startup. This is a design/implementation change in our llama.cpp KV pool (medium-high effort), potentially allowing more slots/longer context on 16 GB.
 
@@ -154,4 +154,4 @@ Our harness already has artifact logs, planner/executor separation, oracle/hidde
 - https://hadrianlabs.ai
 - Secondary: https://github.com/hadriansecurity/OpenHack and https://hadrian.io/blog/openhack-giving-defenders-the-ai-workflow-for-vulnerability-discovery
 
-Local references used for fit assessment: `README.md`, `MODELS.md`, `buildchain/KERNEL_PLAN.md`, `buildchain/DECODE_LEVERS.md`, `buildchain/RADIX_CONTEXT_PLAN.md`, `tools/bench_prefill.py`, `tools/bench_ple.py`, `tools/bench_harness_primed.py`.
+Local references used for fit assessment: `README.md`, `MODELS.md`, `buildchain/plans/KERNEL_PLAN.md`, `buildchain/DECODE_LEVERS.md`, `buildchain/plans/RADIX_CONTEXT_PLAN.md`, `tools/bench_prefill.py`, `tools/bench_ple.py`, `tools/bench_harness_primed.py`.

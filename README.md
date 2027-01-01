@@ -1,9 +1,11 @@
-# whack-arch local-model harness
+# test-harness
 
-`whack-arch` is the local-model harness workspace for the `whack-26`-scale
+`test-harness` is the local-model harness workspace for the `whack-26`-scale
 project: task bundles, the longscope phase/repair harness, local model/kernel
-builds, and supporting tests and research artifacts. No cloud LLM or embedding
-inference is used.
+builds, and supporting tests and research artifacts. The GitHub repository is
+[hoisin-sauce/test-harness](https://github.com/hoisin-sauce/test-harness); the
+local checkout directory is `Z:\ivy-harness\research\bench\whack-arch`. No cloud
+LLM or embedding inference is used.
 
 ## Start here
 
@@ -35,6 +37,8 @@ Core expectations:
   compatibility surfaces.
 - **`buildchain/longscope/<task>/`** — task bundles (metadata, visible/hidden
   tests, relations, corpus, reference material).
+- **`buildchain/plans/`** — grouped planning, remediation, hardening, and
+  evaluation-expansion documents (background; not operating rules).
 - **`buildchain/`** — local kernel builds and run artifacts.
 - **`results/`**, **`models/`**, **`agent/`**, **`finetune/`** — local
   experiment outputs, model weights, run workspaces, and fine-tune adapters.
@@ -56,9 +60,13 @@ Core expectations:
 **Layout and subsystem notes:**
 - `ARCHITECTURE.md` — earlier product architecture and background provenance
 - `HARNESS_REFACTOR_PLAN.md` — layout/refactor history and completed phases
-- `buildchain/LONG_SCOPE_PLANNING.md`, `buildchain/GS_TASKS_DESIGN.md`,
+- `buildchain/plans/LONG_SCOPE_PLANNING.md`, `buildchain/GS_TASKS_DESIGN.md`,
   `buildchain/DESIGN_CONTRACT_CODESIGN.md`, `buildchain/GUI_DESIGN.md`,
   `buildchain/GUI_TEST_SUITE.md` — subsystem/task authoring notes
+- `buildchain/plans/` — grouped planning/remediation/hardening documents
+  (e.g. `buildchain/plans/H_TASK_EVALUATION_EXPANSION_PLAN.md`,
+  `buildchain/plans/TAILORING_REMEDIATION_PLAN.md`); historical/background
+  context, not operating rules
 
 **Historical research/evidence (not operating rules):**
 - `PROFILE.md`, `MODELS.md`, `RESULTS.md`, `PLAN.md`, `STQ_PORT.md`,

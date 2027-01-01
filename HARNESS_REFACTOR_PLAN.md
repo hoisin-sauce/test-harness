@@ -911,7 +911,7 @@ the invariant-generator port:
   focused H4 repair rounds dropped 1 → 0 and design time 377.5s → 199.3s.
 - Blind evaluation mode, test-blind planner/workspace isolation, one-shot
   invariant generation and fail-closed clarification stops (documented in
-  `buildchain/BLIND_EVALUATION_IMPLEMENTATION_PLAN.md`).
+  `buildchain/plans/BLIND_EVALUATION_IMPLEMENTATION_PLAN.md`).
 
 ### Invariant-generator migration (2026-12-27)
 
@@ -970,8 +970,8 @@ the invariant-generator port:
   extensions to contract, invariant, blind-evaluation, heldout-bench and
   hardening tests.
 - Details and A/B validation notes live in
-  `buildchain/INVARIANT_GENERATOR_IMPROVEMENT_PLAN.md`.
-- Follow-up hardening plan executed (`buildchain/INVARIANT_RECOVERY_HARDENING_PLAN.md`):
+  `buildchain/plans/INVARIANT_GENERATOR_IMPROVEMENT_PLAN.md`.
+- Follow-up hardening plan executed (`buildchain/plans/INVARIANT_RECOVERY_HARDENING_PLAN.md`):
   added pytest collection/schema validation, runtime/environment guards,
   test-quality contradiction/evidence checks, optional public contract
   formula/examples evaluation, protocol-fake conformance, structured
@@ -996,7 +996,7 @@ the invariant-generator port:
   parametrize rows caught pre-freeze and still unfixable after two static
   (H14 malformed parametrize rows caught pre-freeze and still unfixable after
   two static turns; H2 semantic assertion failures had no static signal).
-- Follow-up recovery hardening (`buildchain/INVARIANT_RECOVERY_HARDENING_PLAN.md`):
+- Follow-up recovery hardening (`buildchain/plans/INVARIANT_RECOVERY_HARDENING_PLAN.md`):
   expanded pytest/runtime/test-quality/protocol/public-rule static checks,
   structured parametrize preprocessing, patch-only/fresh fallback recovery,
   generic rubric semantic normalization, collection-vs-import taxonomy, and

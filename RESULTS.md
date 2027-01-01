@@ -347,7 +347,7 @@ grows with prompt size.
 
 T20's compact prompts are short, so a 26 % engine win buys ~3 % wall. This is
 the empirical case for the QSA sparse-attention work: the payoff is in the
-long-context tail, not in short-prompt tasks. See `buildchain/KERNEL_PLAN.md`.
+long-context tail, not in short-prompt tasks. See `buildchain/plans/KERNEL_PLAN.md`.
 
 ### Model speed matrix (2026-12-12, 2,969-token prompt, 128 out)
 

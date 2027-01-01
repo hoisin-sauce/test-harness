@@ -161,7 +161,7 @@ remain green.
 
 ### Test-blind evaluation mode (2026-12-26)
 
-Executed `BLIND_EVALUATION_IMPLEMENTATION_PLAN.md`: scored held-out runs now
+Executed `buildchain/plans/BLIND_EVALUATION_IMPLEMENTATION_PLAN.md`: scored held-out runs now
 default to `evaluation_mode=blind` (`design_heldout_bench.py --run`,
 `design_heldout_live_run.py`, env `DESIGN_HELDOUT_EVALUATION_MODE`), while
 `test_aware` remains explicit legacy diagnostic mode. In blind mode:

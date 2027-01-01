@@ -133,7 +133,7 @@ Applicability: the **KVC1 calibration + rotated asymmetric KV** design is fully 
 
 Files: `src/models/qwen4exp/kernels/{ngram.cpp,ple.cu}`, `src/ngram/ple_reader.cpp`, `include/aether/ngram/ple_reader.hpp`, `include/aether/core/mapped_table.hpp`.
 
-`ngram.cpp` contains an explicit diagnosis of the problem we hypothesized in `KERNEL_PLAN.md`:
+`ngram.cpp` contains an explicit diagnosis of the problem we hypothesized in `buildchain/plans/KERNEL_PLAN.md`:
 
 > "SIXTEEN SERIAL PAGE FAULTS ... the table is 320,001,536 rows of 90 B in a 26.8 GB mapping ... sixteen reads into sixteen different 4 KB pages scattered across 26.8 GB, taken ONE AT A TIME ... Sixteen serial NVMe reads add up to milliseconds."
 

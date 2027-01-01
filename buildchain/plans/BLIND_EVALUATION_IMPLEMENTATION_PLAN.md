@@ -24,7 +24,7 @@ The comparison live run is recorded at the end of implementation.
 
 ## Invariant-generator grounding, sizing and conformance implementation (2026-12-28)
 
-Implemented the plan in `buildchain/INVARIANT_GENERATOR_IMPROVEMENT_PLAN.md`:
+Implemented the plan in `buildchain/plans/INVARIANT_GENERATOR_IMPROVEMENT_PLAN.md`:
 source-blind prompt mode (fix 1), deterministic public-contract API cards
 (fix 2), statement-only clause/obligation cards with stable IDs (fix 4),
 obligation-driven test sizing with explicit AST deduplication and

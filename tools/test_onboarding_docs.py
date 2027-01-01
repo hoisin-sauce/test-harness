@@ -64,6 +64,8 @@ def test_docs_have_no_stale_nested_harness_paths_or_old_ratchet_hacks():
     roots.append(TOOLS)
     if (ROOT / "buildchain").is_dir():
         roots.append(ROOT / "buildchain")
+    if (ROOT / "buildchain" / "plans").is_dir():
+        roots.append(ROOT / "buildchain" / "plans")
     offenders: list[str] = []
     for base in roots:
         for path in sorted(base.glob("*.md")):
@@ -82,10 +84,26 @@ def test_existing_subsystem_docs_have_onboarding_banner_when_present():
     buildchain = ROOT / "buildchain"
     if not buildchain.is_dir():
         return
-    for path in sorted(buildchain.glob("*.md")):
-        if path.name.startswith("resume-") or path.name.endswith(".agent_log.md"):
-            continue
-        if not path.is_file():
-            continue
-        text = _read(path)
-        assert "ONBOARDING.md" in text[:1200], path.name
+    roots = [buildchain]
+    plans = buildchain / "plans"
+    if plans.is_dir():
+        roots.append(plans)
+    for base in roots:
+        for path in sorted(base.glob("*.md")):
+            if path.name.startswith("resume-") or path.name.endswith(".agent_log.md"):
+                continue
+            if not path.is_file():
+                continue
+            text = _read(path)
+            assert "ONBOARDING.md" in text[:1200], path.relative_to(ROOT).as_posix()
+
+
+def test_planning_docs_are_grouped_under_buildchain_plans():
+    plans = ROOT / "buildchain" / "plans"
+    assert plans.is_dir()
+    assert any(plans.glob("*.md"))
+    for name in ("README.md", "AGENTS.md", "ONBOARDING.md"):
+        assert "buildchain/plans/" in _read(ROOT / name), name
+    stray = [p.name for p in (ROOT / "buildchain").glob("*.md")
+             if "PLAN" in p.name.upper()]
+    assert not stray, f"planning docs should live under buildchain/plans/: {stray}"

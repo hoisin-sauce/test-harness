@@ -1,10 +1,11 @@
-# AGENTS.md — agent instructions for whack-arch
+# AGENTS.md — agent instructions for test-harness
 
 **Read `ONBOARDING.md` first for the quickstart and documentation map, then
 `CODE_QUALITY.md` (canonical quality standard and exact commands) before editing
 anything.**
 
-Repository root: `Z:\ivy-harness\research\bench\whack-arch`
+Repository root (local checkout): `Z:\ivy-harness\research\bench\whack-arch`  
+GitHub repository: `https://github.com/hoisin-sauce/test-harness`
 
 ## Required quality bar for every agent
 
@@ -98,8 +99,9 @@ GPU/model work must go through `gpuq`.
 - Read current files/docs and inspect `git status` before editing; never
   overwrite unrelated work or commit concurrent changes you did not make.
 - Start new work from `ONBOARDING.md` / `CODE_QUALITY.md`. Treat
-  `HARNESS_REFACTOR_PLAN.md` and the hardening/review plans as history/background,
-  not as permission to reintroduce old one-off scripts or stale paths.
+  `HARNESS_REFACTOR_PLAN.md`, documents under `buildchain/plans/`, and the
+  hardening/review plans as history/background, not as permission to
+  reintroduce old one-off scripts or stale paths.
 - Use `tools/run_tasks.py` for fresh task/kernel runs and historical restores
   (see `TASK_RUN_CLI.md`); top-level `tools/` facades remain compatibility
   surfaces, with remaining cleanup tracked in `HARNESS_ADAPTER_REMOVAL.md`.
@@ -128,7 +130,8 @@ GPU/model work must go through `gpuq`.
 7. `HARNESS_ADAPTER_REMOVAL.md` — legacy adapter inventory and removal plan.
 8. `HARNESS_REFACTOR_PLAN.md`, `ARCHITECTURE.md`, `README.md`,
    `tools/README.md` — layout/history/context (not rules).
-9. `buildchain/LONG_SCOPE_PLANNING.md`, `buildchain/GS_TASKS_DESIGN.md`,
+9. `buildchain/plans/` — grouped planning/remediation/hardening documents,
+   including `buildchain/plans/LONG_SCOPE_PLANNING.md`; plus subsystem authoring
+   notes at `buildchain/GS_TASKS_DESIGN.md`,
    `buildchain/DESIGN_CONTRACT_CODESIGN.md`, `buildchain/GUI_DESIGN.md`,
-   `buildchain/GUI_TEST_SUITE.md`, `tools/REPO_INDEX_SKILL.md` — subsystem
-   authoring notes.
+   `buildchain/GUI_TEST_SUITE.md`, and `tools/REPO_INDEX_SKILL.md`.

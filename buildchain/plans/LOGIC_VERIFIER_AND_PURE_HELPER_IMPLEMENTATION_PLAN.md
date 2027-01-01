@@ -11,7 +11,7 @@ Implement two complementary layers for generated-test validation:
      test-local helper evaluates to a different concrete value than a
      literal/parametrized expectation.
    - Already specified in
-     `buildchain/PURE_LOCAL_HELPER_EVALUATION_PLAN.md`; this document covers
+     `buildchain/plans/PURE_LOCAL_HELPER_EVALUATION_PLAN.md`; this document covers
      its integration alongside the verifier workstream.
 
 2. **Constrained probability verifier** (`system 0` style heuristic)
@@ -68,7 +68,7 @@ checks or audit review without changing the deterministic contract.
 ## Workstream A: Pure Local Helper Evaluation
 
 Detailed design and mitigations are in
-`buildchain/PURE_LOCAL_HELPER_EVALUATION_PLAN.md`.
+`buildchain/plans/PURE_LOCAL_HELPER_EVALUATION_PLAN.md`.
 
 ### Modules
 

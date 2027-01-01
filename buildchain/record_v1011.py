@@ -1,6 +1,6 @@
 from pathlib import Path
 
-p = Path(r"Z:\ivy-harness\research\bench\whack-arch\buildchain\LONG_SCOPE_PLANNING.md")
+p = Path(r"Z:\ivy-harness\research\bench\whack-arch\buildchain\plans\LONG_SCOPE_PLANNING.md")
 s = p.read_text(encoding="utf-8")
 s += '''
 

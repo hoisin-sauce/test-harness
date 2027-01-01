@@ -7,8 +7,10 @@ safe first change and a live task run. The mandatory rules are in
 
 ## 1. What this repository is
 
-`whack-arch` is the local-model harness workspace for the `whack-26`-scale
-project.
+`test-harness` is the local-model harness workspace for the `whack-26`-scale
+project. The local checkout directory is
+`Z:\ivy-harness\research\bench\whack-arch`; the GitHub repository is
+`hoisin-sauce/test-harness`.
 
 - **Root `harness/`** — maintained harness implementation:
   `config`, `context`, `compat`, `runtime/`, `prompting/`, `editing.py`,
@@ -23,7 +25,8 @@ project.
 - **`buildchain/`** — local kernel builds, task artifacts, and historical
   experiment outputs. Kernel builds are discovered through
   `tools/run_tasks.py list`.
-- **Docs** — canonical rules and current workflows at the root; historical
+- **Docs** — canonical rules and current workflows at the root; planning
+  documents are grouped under `buildchain/plans/`, and historical
   plans/evidence are explicitly marked as background.
 
 The harness must remain generic: no task IDs, package names, domain symbols,
@@ -91,7 +94,7 @@ gpuq status
 ## 4. Repository map
 
 ```text
-whack-arch/
+test-harness/                    # local checkout dir: whack-arch
 ├─ ONBOARDING.md                 # start here
 ├─ AGENTS.md                     # required agent checklist
 ├─ CODE_QUALITY.md               # canonical standard + gates
@@ -111,6 +114,7 @@ whack-arch/
 │  ├─ test_*.py                  # model-free/audit/probe/GUI tests
 │  └─ longscope_*.py, design*.py # compatibility facades/entrypoints
 ├─ buildchain/longscope/<task>/  # task bundles (data only)
+├─ buildchain/plans/             # grouped planning/remediation docs
 └─ buildchain/                   # local kernel builds and run artifacts
 ```
 
@@ -212,9 +216,11 @@ one-off scripts with hardcoded kernel paths or environment combinations.
 - `README.md` — project overview and doc index
 - `ARCHITECTURE.md` — background product architecture (not current harness rules)
 - `HARNESS_REFACTOR_PLAN.md` — layout/refactor history
-- `buildchain/LONG_SCOPE_PLANNING.md`, `buildchain/GS_TASKS_DESIGN.md`,
+- `buildchain/plans/LONG_SCOPE_PLANNING.md`, `buildchain/GS_TASKS_DESIGN.md`,
   `buildchain/DESIGN_CONTRACT_CODESIGN.md`, `buildchain/GUI_DESIGN.md`,
   `buildchain/GUI_TEST_SUITE.md` — subsystem/task authoring notes
+- `buildchain/plans/` — grouped planning, remediation, hardening, and
+  evaluation-expansion documents (background; not operating rules)
 
 **Background research/evidence (not operating rules):**
 - `HARNESS_HARDENING_PLAN.md`, `HARNESS_REVIEW_AGENT_INSTRUCTIONS.md` —

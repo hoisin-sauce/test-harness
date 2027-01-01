@@ -1,6 +1,6 @@
 # Code quality standard (required for all repository agents)
 
-This is the canonical engineering-quality contract for `whack-arch`. Read
+This is the canonical engineering-quality contract for `test-harness`. Read
 `ONBOARDING.md` first for the quickstart and documentation map, then this file
 before changing code, tests, task bundles, prompts, GUI/design code, or docs.
 `AGENTS.md` is the short entrypoint checklist; this file defines the standard
@@ -319,7 +319,7 @@ A change is done only when:
 9. `README.md`, `ARCHITECTURE.md`, `HARNESS_REFACTOR_PLAN.md`, `tools/README.md`
    — system context, layout history, and tool index (background; rules in this
    file win).
-10. `buildchain/LONG_SCOPE_PLANNING.md`, `buildchain/GS_TASKS_DESIGN.md`,
+10. `buildchain/plans/LONG_SCOPE_PLANNING.md`, `buildchain/GS_TASKS_DESIGN.md`,
     `buildchain/DESIGN_CONTRACT_CODESIGN.md`, `buildchain/GUI_DESIGN.md`,
     `buildchain/GUI_TEST_SUITE.md`, `tools/REPO_INDEX_SKILL.md` — subsystem
     authoring notes; all inherit the rules above.

@@ -941,3 +941,77 @@ the invariant-generator port:
     violations**, all new `harness/invariant/**` modules comply with
     1,000-line cap and zero broad-exception baseline;
   - full 24-case blind CPU selftest: **24/24 strict 1.0**.
+
+### Invariant-generator grounding, sizing and conformance (2026-12-28)
+
+- Added source-blind prompt rules and deterministic public-contract API card
+  (`harness/invariant/prompts.py`, `harness/invariant/support/contract_card.py`)
+  and wired statement-only obligation cards with stable IDs
+  (`harness/invariant/support/invariant_contract.py`).
+- Added obligation-driven test sizing, AST deduplication and
+  parameterized/looped consolidation checks
+  (`harness/invariant/support/test_sizing.py`) with no fixed per-invariant cap.
+- Added spec-only pre-freeze contract conformance checks
+  (`harness/invariant/support/contract_conformance.py`) and fail-closed blind
+  integration plus feature switches/report metadata in
+  `buildchain/design_heldout_bench.py`.
+- Added baseline failure-kind/mutation-basis/conformance/sizing report fields
+  and backward-compatible summary aggregates in
+  `harness/invariant/execution.py` and `buildchain/design_heldout_bench.py`.
+- Added test-blind static-diagnostic recovery
+  (`harness/invariant/support/static_recovery.py`) and `parametrize` row-shape
+  validation, opt-in via `--invariant-recovery` /
+  `DESIGN_HELDOUT_INVARIANT_RECOVERY`; bounded rounds use only public
+  contract/AST/gate diagnostics, stop on repeated diagnostics, fail closed on
+  exhaustion, and keep `generation_feedback_used=false`/`salvaged_tests=0`.
+- Regression suites: `tools/test_invariant_blind_prompt.py`,
+  `test_invariant_contract_card.py`, `test_invariant_contract_conformance.py`,
+  `test_invariant_test_sizing.py`, `test_invariant_static_recovery.py`, plus
+  extensions to contract, invariant, blind-evaluation, heldout-bench and
+  hardening tests.
+- Details and A/B validation notes live in
+  `buildchain/INVARIANT_GENERATOR_IMPROVEMENT_PLAN.md`.
+- Follow-up hardening plan executed (`buildchain/INVARIANT_RECOVERY_HARDENING_PLAN.md`):
+  added pytest collection/schema validation, runtime/environment guards,
+  test-quality contradiction/evidence checks, optional public contract
+  formula/examples evaluation, protocol-fake conformance, structured
+  parametrize rendering, safe contract import normalization, patch-only and
+  fresh-regeneration recovery, generic rubric semantic expansion, collection
+  failure taxonomy, and opt-in diagnostic-only exhausted evaluation
+  (`--evaluate-exhausted-recovery`); reports add `diagnostic_only_*` fields.
+  Verification: `run_cpu_checks.py --with-invariants` **856 passed**; blind
+  design/evaluation suites **24 passed** including 24/24 blind selftest;
+  purity/hygiene/onboarding **11 passed**; ratchet and task linter clean.
+- Verification: targeted suite **247 passed**; `run_cpu_checks.py
+  --with-invariants` **829 passed**; purity/oracle-hygiene **6 passed**; quality
+  ratchet clean; task linter ok; 24/24 blind selftest strict 1.0. Offline gate
+  replay on saved blind H1-H24 outputs blocked 4/19 cases (4 tests) with 3 true
+  baseline-failing catches and 0 baseline-clean false blocks; live 3-case
+  4-combo A/B (H1/H2/H14, jobs `job-8461f51a` + clean full rerun
+  `job-fad2f4f6`) reached 0/3, 0/3, 1/3, 1/3 strict passes in order baseline,
+  grounding, no_sizing, full; H1 passed strict under no_sizing and full while
+  very small-sample planner variance/contract rubric misses dominated H2/H14.
+  Live blind static-recovery check (`job-02d7a8f1`): 1/3 strict passes, 0/1
+  triggered diagnostics recovered, 1 exhausted fail-closed (H14 malformed
+  parametrize rows caught pre-freeze and still unfixable after two static
+  (H14 malformed parametrize rows caught pre-freeze and still unfixable after
+  two static turns; H2 semantic assertion failures had no static signal).
+- Follow-up recovery hardening (`buildchain/INVARIANT_RECOVERY_HARDENING_PLAN.md`):
+  expanded pytest/runtime/test-quality/protocol/public-rule static checks,
+  structured parametrize preprocessing, patch-only/fresh fallback recovery,
+  generic rubric semantic normalization, collection-vs-import taxonomy, and
+  diagnostic-only exhausted evaluation flag; CPU verification **856 passed**
+  with **24 passed** blind/design suites and **251 passed** invariant/freeze/
+  control suites (H2 focused recovery **1/1 strict** vs one-shot **0/1**). Saved recovery outputs re-scored:
+  H14 contract/invariant and H2 invariant rubric now pass; H2 contract still
+  fails genuine extra `TypeError` declaration.
+- Frozen public rule/example metadata added for 9 deterministic held-out
+  contracts (`buildchain/design_heldout_public_rules.py`), verified against
+  gold implementations with zero mismatches, prompt guidance added, and
+  `design_heldout_freeze.json` deliberately regenerated.
+- Expanded live hardening GPU A/B: `job-731cfbb2` full 3-case one-shot
+  **1/3 strict** vs recovery **0/3** (diagnostic-only exhausted eval 2; exposed
+  stateful-method contradiction, stale-example/formula precedence and long-path
+  coverage bugs, all fixed); focused H2 rerun `job-c74daa57` one-shot **0/1**
+  vs static recovery **1/1 strict pass** (baseline 18/18, mutation/coverage 1.0,
+  public formula/patch/fresh recovery). Final CPU verification **856 passed**.

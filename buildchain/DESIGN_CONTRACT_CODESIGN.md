@@ -135,7 +135,9 @@ implement the held-out validation layer:
 - `--selftest` reports 24/24 held-out cases passed with strict mutation score
   1.0, baseline pass 24/24, contract/invariant rubrics 1.0; `--run --port` is the
   live-model equivalent under gpuq with portable CLI/env configuration in
-  `design_heldout_live_run.py` (including `--no-fail-fast` for full sweeps);
+  `design_heldout_live_run.py` (including `--no-fail-fast` for full sweeps;
+  `--parallel` / `DESIGN_HELDOUT_PARALLEL` defaults to 7 streams, capped by
+  server `-np` and the KV context reserve; fail-fast runs force 1 stream);
   leakage/hygiene audits check held-out data and fixture vocabulary never enter
   prompts.
 - Tests: `tools/test_design_heldout_bench.py`,

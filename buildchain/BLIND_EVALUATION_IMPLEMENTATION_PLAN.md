@@ -22,6 +22,47 @@ contracts (fixtures still carry explicit structured obligations/clauses), and
 a deeper public-evidence-only export-surface validator for production contracts.
 The comparison live run is recorded at the end of implementation.
 
+## Invariant-generator grounding, sizing and conformance implementation (2026-12-28)
+
+Implemented the plan in `buildchain/INVARIANT_GENERATOR_IMPROVEMENT_PLAN.md`:
+source-blind prompt mode (fix 1), deterministic public-contract API cards
+(fix 2), statement-only clause/obligation cards with stable IDs (fix 4),
+obligation-driven test sizing with explicit AST deduplication and
+parameterized/looped consolidation checks (fix 5), a spec-only pre-freeze
+contract-conformance gate with fail-closed diagnostics (fix 3), baseline vs
+mutation/conformance reporting fields (fix 6), and regression controls (fix 7).
+No fixed per-invariant test cap or silent truncation is used.
+
+Blind feature switches are controlled by
+`DESIGN_HELDOUT_INVARIANT_FEATURES` / live-runner `--features` (`all`, `none`,
+or a comma list of `prompt`, `card`, `obligations`, `conformance`, `sizing`,
+with `fix1`..`fix5` aliases); each case report records the resolved map under
+`invariant_features`. Legacy `test_aware`/production defaults are unchanged.
+
+Blind static-diagnostic recovery is separately controlled by
+`DESIGN_HELDOUT_INVARIANT_RECOVERY` / `--invariant-recovery` (`none` default,
+`static`): bounded recovery turns use only public contract/invariant/code
+diagnostics (AST guards, sizing/row-shape and conformance gates), never source,
+gold data, baseline tails, mutants, or evaluation results; `salvaged_tests`
+stays 0 and `generation_feedback_used` stays false. Exhaustion fails closed as
+`invariant_static_recovery_exhausted`; reports record per-attempt diagnostics
+and summary `static_recovery_*` fields. Live recovery check (`job-02d7a8f1`,
+3 cases): 1/3 strict pass; H14 malformed parametrize rows were caught
+pre-freeze but not repaired after two static turns (fail-closed exhaustion);
+H2 semantic assertion errors had no static diagnostic; H1 required no recovery.
+
+Follow-up hardening added `--static-recovery-rounds`,
+`--evaluate-exhausted-recovery` / `DESIGN_HELDOUT_EVALUATE_EXHAUSTED_RECOVERY`
+(diagnostic-only evaluation: never counts as pass, no model feedback), richer
+pytest/runtime/test-quality/protocol/public-rule static validation, structured
+parametrize rendering, patch-only/fresh-fallback recovery, collection-vs-import
+failure taxonomy, and generic rubric semantic expansion. Latest live hardening
+A/B: full 3-case one-shot 1/3 vs recovery 0/3 (`job-731cfbb2`, diagnostic-only
+evaluation 2); focused H2 rerun after formula/path fixes one-shot 0/1 vs
+recovery 1/1 strict (`job-c74daa57`, public contract formula caught wrong
+expectations and patch/fresh recovery fixed them). Frozen public rule metadata
+added and freeze manifest updated.
+
 ## Objective
 
 Make the scored held-out design evaluation **test-blind**:

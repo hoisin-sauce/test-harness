@@ -11,10 +11,27 @@ run/restore reference. It wraps the backend in
 ```text
 python tools/run_tasks.py list
 python tools/run_tasks.py list --restore-from <run-dir-or-journal>
+python tools/run_tasks.py invariants
+python tools/run_tasks.py invariants --with-core -k guard
 python tools/run_tasks.py run --kernel <build-name|path> --tasks <ids|glob|all>
 python tools/run_tasks.py resume --restore-from <run-dir|journal|result> \
     --tasks <id> --restore-at phase:<id>:gate --kernel <build-name|path>
 ```
+
+### Invariant CPU tests
+
+`tools/run_tasks.py invariants` runs the invariant-generator CPU test suite
+(no kernel or GPU needed) through `tools/run_cpu_checks.py --invariants-only`.
+It supports:
+
+- `--with-core` — include the required core CPU checks too
+  (`run_cpu_checks.py --with-invariants`);
+- `-k EXPR` — pytest keyword filter;
+- `--collect-only` — collect tests without running them;
+- `--pytest-arg ARG` — extra argument forwarded to pytest (repeatable);
+- `--python PATH` — Python executable for the check runner.
+
+The subcommand fails closed if `tools/run_cpu_checks.py` is missing.
 
 ### Kernel selection
 

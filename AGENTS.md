@@ -15,37 +15,60 @@ Repository root: `Z:\ivy-harness\research\bench\whack-arch`
    preflight/oracle evidence, or workspace AST/SQL. Task data stays under
    `buildchain/longscope/<task>/`; task-side `harness_plugin.py` hooks/metadata
    are forbidden.
-2. **Preserve compatibility and contracts.** Keep CLI flags, `HARNESS_*`
+2. **Never introduce fixes tailored to the shape of a specific evaluation
+   example.** Generic harness changes must derive obligations, predicates,
+   partitions, prompts, and witnesses from explicit public contract fields,
+   AST/semantic structure, or general mathematical/programming properties. Do
+   not hardcode held-out IDs, package/symbol names, fixture wording, sample
+   values, observed test snippets, or required witness shapes/counts (for
+   example a specific graph fan-in, normalization-axis list, cancellation
+   shape, separator pattern, or lambda/raises snippet) unless that exact
+   requirement is explicitly stated by the public contract/structured rule.
+   Treat unparseable or ambiguous prose as advisory/unmodeled rather than
+   inventing a hard blocker. Every new heuristic needs rename/paraphrase
+   invariance tests and negative controls proving unrelated generic clauses do
+   not trigger it; audit PRs for fixture-shaped tailoring before running A/B
+   sweeps.
+3. **Preserve compatibility and contracts.** Keep CLI flags, `HARNESS_*`
    env names/defaults, result/events/journal schemas, task bundle layout,
    legacy import names, facades, and monkeypatch behavior working.
-3. **Add regression tests for every bug/failure.** Tests must fail before and
+4. **Add regression tests for every bug/failure.** Tests must fail before and
    pass after; don't weaken/delete/skip assertions, security checks, hidden-test
    isolation, or provenance to get green.
-4. **Don't add broad exception handlers (`except Exception`/bare) or grow
+5. **Don't add broad exception handlers (`except Exception`/bare) or grow
    oversized modules.** `harness/quality_ratchet.py` enforces per-module
    exception baselines and module size (new/under-cap modules <= 1,000 physical
    lines; frozen legacy over-cap modules may not grow). Catch specific
    exceptions and extract new helpers into small modules; update a baseline
    only when intentionally lowering it.
-5. **Follow the package architecture.** New code goes into `harness/<area>/`
+6. **Follow the package architecture.** New code goes into `harness/<area>/`
    or `tools/contract_repair/`; top-level modules are compatibility facades.
    Avoid new monoliths/functions >~200 lines, keep config in
    `harness/config.py`, pass state via `RunContext`/`PhaseContext`, and keep GUI
    widgets separate from controller/config logic.
-6. **Register fixers centrally.** Fixer metadata/ordering/log labels live in
+7. **Register fixers centrally.** Fixer metadata/ordering/log labels live in
    `contract_repair/registry.py` (`phase_applied_fixers()`), not hardcoded
    chains in `harness/phase/executor.py`. Preserve legacy exports.
-7. **Fail closed and keep provenance.** Missing tests, hidden leakage, path
+8. **Fail closed and keep provenance.** Missing tests, hidden leakage, path
    escapes, tamper, unverified outcomes, oracle/corpus errors must fail or be
    surfaced clearly; record `harness_authored` edits/stubs and keep `ok`/outcome
    consistent.
-8. **GPU/concurrency discipline.** Use `gpuq` for any GPU/model/serving work;
+9. **GPU/concurrency discipline.** Use `gpuq` for any GPU/model/serving work;
    CPU tests and red/reference checks are model-free. One writer per shared
    file; don't overwrite unrelated work; don't change the task set during a
    queued/running sweep.
-9. **Documentation is part of done.** Update the relevant docs when behavior,
-   architecture, workflow, or guardrails change; append lessons to
-   `HARNESS_MISTAKES.md`. Keep docs examples generic and commands current.
+10. **Commit before GPU work.** Before submitting or launching any GPU/model
+    work (`gpuq run/submit`), inspect `git status`, commit the current runnable
+    repository version (including all intended code, prompt, fixture, and doc
+    changes; preserve unrelated dirty work rather than blindly sweeping it into
+    a commit), and record the resulting commit hash with the job/run notes or
+    name. Never start GPU work from an uncommitted/dirty working tree without
+    an explicit recorded reason; do not modify committed inputs while a sweep
+    is queued or running. If the repository cannot be committed cleanly, stop
+    and report the blocker instead of running an ambiguous version.
+11. **Documentation is part of done.** Update the relevant docs when behavior,
+    architecture, workflow, or guardrails change; append lessons to
+    `HARNESS_MISTAKES.md`. Keep docs examples generic and commands current.
 
 ## Required verification before finishing
 
@@ -87,6 +110,9 @@ GPU/model work must go through `gpuq`.
   `HARNESS_MISTAKES.md`.
 - Never bypass the shared GPU scheduler; check `gpuq status`, use
   `gpuq run/submit` and notifications rather than polling or squatting on a GPU.
+- Before any GPU/model submission, commit the current runnable repo version and
+  record its commit hash with the job notes; review `git status` first so
+  unrelated work is handled deliberately rather than silently committed or lost.
 - Update docs with code changes; if a doc and the code disagree, fix the doc
   (or code) in the same change.
 

@@ -1,6 +1,6 @@
 """Task-bundle schema linter for buildchain/longscope/<task>/ bundles.
 
-Phase 6 of HARNESS_REFACTOR_PLAN.md: validate task metadata, visible/hidden/
+Phase 6 of docs/plans/HARNESS_REFACTOR_PLAN.md: validate task metadata, visible/hidden/
 reference files, phase graph, phase test references, relations expected-kind
 coverage, and checked-in corpus golden captures before/without executing tasks.
 """

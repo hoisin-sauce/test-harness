@@ -1,6 +1,6 @@
 """Maintainability ratchets for broad exceptions and module size.
 
-Phase 7 of HARNESS_REFACTOR_PLAN.md: broad except (Exception/BaseException/bare)
+Phase 7 of docs/plans/HARNESS_REFACTOR_PLAN.md: broad except (Exception/BaseException/bare)
 handlers are tracked per module; refactors may reduce them but must not add new
 ones beyond the recorded baseline. New harness modules start at zero.
 

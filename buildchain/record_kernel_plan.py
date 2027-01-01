@@ -1,6 +1,6 @@
 from pathlib import Path
 
-p = Path(r"Z:\ivy-harness\research\bench\whack-arch\buildchain\DECODE_LEVERS.md")
+p = Path(r"Z:\ivy-harness\research\bench\whack-arch\docs\plans\DECODE_LEVERS.md")
 s = p.read_text(encoding="utf-8")
 s = s.replace(
     """| arm | decode tok/s | vs alone |

@@ -1,6 +1,6 @@
 from pathlib import Path
 
-p = Path(r"Z:\ivy-harness\research\bench\whack-arch\buildchain\plans\LONG_SCOPE_PLANNING.md")
+p = Path(r"Z:\ivy-harness\research\bench\whack-arch\docs\plans\LONG_SCOPE_PLANNING.md")
 s = p.read_text(encoding="utf-8")
 s = s.replace("""The edit streams are different, which means depth 8 changes the generated
 tokens. Speculative decoding verifies greedily and must be exact, so a deeper

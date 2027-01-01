@@ -1,13 +1,13 @@
 from pathlib import Path
 
-p = Path(r"Z:\ivy-harness\research\bench\whack-arch\buildchain\plans\LONG_SCOPE_PLANNING.md")
+p = Path(r"Z:\ivy-harness\research\bench\whack-arch\docs\plans\LONG_SCOPE_PLANNING.md")
 s = p.read_text(encoding="utf-8")
 s += """
 
 ## Slot routing: the planner was evicting the executor's cached prefix (v14)
 
 With `HARNESS_PLANNER=self HARNESS_NP=2` the server runs one Qwen4 copy with two
-slots, which is the right shape (see DECODE_LEVERS.md: co-resident 9B costs 53 %
+slots, which is the right shape (see docs/plans/DECODE_LEVERS.md: co-resident 9B costs 53 %
 of decode). But the server's slot scheduler is similarity based and its default
 threshold is 0.1:
 

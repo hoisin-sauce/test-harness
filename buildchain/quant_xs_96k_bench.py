@@ -176,7 +176,7 @@ def _timing_row(tm: dict, wall_s: float) -> dict:
 def single_prompt_specs() -> list[tuple[str, str, int]]:
     code_rels = ("tools/longscope_twoagent.py", "tools/longscope_task.py",
                  "tools/oracle.py", "tools/design.py")
-    prose_rels = ("HARNESS_HARDENING_PLAN.md",)
+    prose_rels = ("docs/plans/HARNESS_HARDENING_PLAN.md",)
     return [
         ("code_short_g128",
          "Review this Python code and explain the main risk in one paragraph.\n\n"
@@ -346,7 +346,7 @@ def aggregate_arm(port: int, tag: str, k: int, base_prompt: str,
 def aggregate_specs() -> list[tuple[str, int, str, int]]:
     code_rels = ("tools/longscope_twoagent.py", "tools/longscope_task.py",
                  "tools/oracle.py", "tools/design.py")
-    prose_rels = ("HARNESS_HARDENING_PLAN.md",)
+    prose_rels = ("docs/plans/HARNESS_HARDENING_PLAN.md",)
     code_base = (
         "You are reviewing this Python code. Explain one key risk in a short sentence.\n\n"
         + read_corpus(20000, code_rels) + "\n\nAnswer with one short sentence.")

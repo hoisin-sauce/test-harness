@@ -1,6 +1,6 @@
 """Editing, diff, checkpoint, revert and branch-merge helpers.
 
-Extracted from longscope_twoagent.py (HARNESS_REFACTOR_PLAN.md Phase 4b).
+Extracted from longscope_twoagent.py (docs/plans/HARNESS_REFACTOR_PLAN.md Phase 4b).
 The legacy module re-exports thin wrappers for backward compatibility.
 """
 from __future__ import annotations

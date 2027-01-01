@@ -1,1 +1,1 @@
-"""Design subsystem package (HARNESS_REFACTOR_PLAN.md Phase 8)."""
+"""Design subsystem package (docs/plans/HARNESS_REFACTOR_PLAN.md Phase 8)."""

@@ -1,6 +1,6 @@
 """Task bundle loading, workspace seeding, reference overlay and corpus loading.
 
-Extracted from tools/longscope_task.py (HARNESS_REFACTOR_PLAN.md Phase 6).
+Extracted from tools/longscope_task.py (docs/plans/HARNESS_REFACTOR_PLAN.md Phase 6).
 The runner keeps thin facades that pass its mutable module globals
 (TASKS/RUNS/REPO/PY) so existing monkeypatches remain effective.
 """

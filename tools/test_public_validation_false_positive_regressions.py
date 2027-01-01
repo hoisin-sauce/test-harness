@@ -1,7 +1,7 @@
 """Regression tests for deterministic public-validation false positives.
 
 Each false-positive case from
-``buildchain/DETERMINISTIC_PUBLIC_VALIDATION_FALSE_POSITIVE_AUDIT.md`` should
+``docs/plans/DETERMINISTIC_PUBLIC_VALIDATION_FALSE_POSITIVE_AUDIT.md`` should
 stay accepted (or only warn where documented), while genuine positive controls
 remain blocking.
 """

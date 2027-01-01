@@ -1,1 +1,1 @@
-"""Repair orchestration helpers package (HARNESS_REFACTOR_PLAN.md Phase 4e)."""
+"""Repair orchestration helpers package (docs/plans/HARNESS_REFACTOR_PLAN.md Phase 4e)."""

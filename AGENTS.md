@@ -1,7 +1,7 @@
 # AGENTS.md — agent instructions for test-harness
 
-**Read `ONBOARDING.md` first for the quickstart and documentation map, then
-`CODE_QUALITY.md` (canonical quality standard and exact commands) before editing
+**Read `docs/ONBOARDING.md` first for the quickstart and documentation map, then
+`docs/CODE_QUALITY.md` (canonical quality standard and exact commands) before editing
 anything.**
 
 Repository root (local checkout): `Z:\ivy-harness\research\bench\whack-arch`  
@@ -69,7 +69,7 @@ GitHub repository: `https://github.com/hoisin-sauce/test-harness`
     and report the blocker instead of running an ambiguous version.
 11. **Documentation is part of done.** Update the relevant docs when behavior,
     architecture, workflow, or guardrails change; append lessons to
-    `HARNESS_MISTAKES.md`. Keep docs examples generic and commands current.
+    `docs/HARNESS_MISTAKES.md`. Keep docs examples generic and commands current.
 
 ## Required verification before finishing
 
@@ -89,7 +89,7 @@ Also keep these green:
 ```
 
 For runner/phase/analysis/prompting/runtime/repair changes, run the audit and
-probe/model-failure suites listed in `CODE_QUALITY.md` §3.2. GUI changes must
+probe/model-failure suites listed in `docs/CODE_QUALITY.md` §3.2. GUI changes must
 use `buildchain\gui-venv\Scripts\python.exe` and the GUI suites. Task-bundle
 changes need `task_lint.py` plus model-free red/reference checks. Live
 GPU/model work must go through `gpuq`.
@@ -98,18 +98,17 @@ GPU/model work must go through `gpuq`.
 
 - Read current files/docs and inspect `git status` before editing; never
   overwrite unrelated work or commit concurrent changes you did not make.
-- Start new work from `ONBOARDING.md` / `CODE_QUALITY.md`. Treat
-  `HARNESS_REFACTOR_PLAN.md`, documents under `buildchain/plans/`, and the
-  hardening/review plans as history/background, not as permission to
-  reintroduce old one-off scripts or stale paths.
+- Start new work from `docs/ONBOARDING.md` / `docs/CODE_QUALITY.md`. Treat
+  `docs/plans/` and the hardening/review plans as history/background, not as
+  permission to reintroduce old one-off scripts or stale paths.
 - Use `tools/run_tasks.py` for fresh task/kernel runs and historical restores
-  (see `TASK_RUN_CLI.md`); top-level `tools/` facades remain compatibility
-  surfaces, with remaining cleanup tracked in `HARNESS_ADAPTER_REMOVAL.md`.
+  (see `docs/TASK_RUN_CLI.md`); top-level `tools/` facades remain compatibility
+  surfaces, with remaining cleanup tracked in `docs/HARNESS_ADAPTER_REMOVAL.md`.
 - Single-writer files: `tools/longscope_task.py` and
   `tools/longscope_twoagent.py`; serialize edits and use read-only reviewers.
 - Every observed failure needs a focused regression test; reproduce offline on
   CPU before GPU/checkpoint-resume work; record mistakes in
-  `HARNESS_MISTAKES.md`.
+  `docs/HARNESS_MISTAKES.md`.
 - Never bypass the shared GPU scheduler; check `gpuq status`, use
   `gpuq run/submit` and notifications rather than polling or squatting on a GPU.
 - Before any GPU/model submission, commit the current runnable repo version and
@@ -120,18 +119,18 @@ GPU/model work must go through `gpuq`.
 
 ## Where to read next
 
-1. `ONBOARDING.md` — quickstart, environment, workflow, documentation map.
-2. `CODE_QUALITY.md` — canonical standard, architecture map, quality gates,
+1. `docs/ONBOARDING.md` — quickstart, environment, workflow, documentation map.
+2. `docs/CODE_QUALITY.md` — canonical standard, architecture map, quality gates,
    checklists, definition of done.
-3. `TASK_RUN_CLI.md` — central task/kernel/restore CLI usage and output layout.
-4. `HARNESS_DECOUPLING.md` — purity/generic harness rule.
-5. `HARNESS_IMPROVEMENT.md` — failure classes, offline replay, repair workflow.
-6. `HARNESS_MISTAKES.md` — past mistakes and derived rules.
-7. `HARNESS_ADAPTER_REMOVAL.md` — legacy adapter inventory and removal plan.
-8. `HARNESS_REFACTOR_PLAN.md`, `ARCHITECTURE.md`, `README.md`,
-   `tools/README.md` — layout/history/context (not rules).
-9. `buildchain/plans/` — grouped planning/remediation/hardening documents,
-   including `buildchain/plans/LONG_SCOPE_PLANNING.md`; plus subsystem authoring
-   notes at `buildchain/GS_TASKS_DESIGN.md`,
-   `buildchain/DESIGN_CONTRACT_CODESIGN.md`, `buildchain/GUI_DESIGN.md`,
-   `buildchain/GUI_TEST_SUITE.md`, and `tools/REPO_INDEX_SKILL.md`.
+3. `docs/TASK_RUN_CLI.md` — central task/kernel/restore CLI usage and output layout.
+4. `docs/HARNESS_DECOUPLING.md` — purity/generic harness rule.
+5. `docs/HARNESS_IMPROVEMENT.md` — failure classes, offline replay, repair workflow.
+6. `docs/HARNESS_MISTAKES.md` — past mistakes and derived rules.
+7. `docs/HARNESS_ADAPTER_REMOVAL.md` — legacy adapter inventory and removal plan.
+8. `docs/plans/HARNESS_REFACTOR_PLAN.md`, `docs/ARCHITECTURE.md`, `README.md`,
+   `docs/tools/README.md` — layout/history/context (not rules).
+9. `docs/plans/` — grouped planning, remediation, hardening, kernel, and
+   research archive, including `docs/plans/LONG_SCOPE_PLANNING.md`; plus
+   subsystem authoring notes at `docs/GS_TASKS_DESIGN.md`,
+   `docs/DESIGN_CONTRACT_CODESIGN.md`, `docs/GUI_DESIGN.md`,
+   `docs/GUI_TEST_SUITE.md`, and `docs/tools/REPO_INDEX_SKILL.md`.

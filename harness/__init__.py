@@ -1,6 +1,6 @@
 """Longscope harness package.
 
-Phase 2 of HARNESS_REFACTOR_PLAN.md: central configuration and explicit run
+Phase 2 of docs/plans/HARNESS_REFACTOR_PLAN.md: central configuration and explicit run
 context for the refactored harness. Existing flat modules under ``tools/``
 remain import-compatible facades during the incremental migration.
 """

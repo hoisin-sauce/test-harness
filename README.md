@@ -9,9 +9,9 @@ LLM or embedding inference is used.
 
 ## Start here
 
-**New agents:** read `ONBOARDING.md` first for the quickstart, environment,
+**New agents:** read `docs/ONBOARDING.md` first for the quickstart, environment,
 workflow, and documentation map. Then read `AGENTS.md` (required checklist) and
-`CODE_QUALITY.md` (canonical engineering standard and exact quality gates).
+`docs/CODE_QUALITY.md` (canonical engineering standard and exact quality gates).
 
 Core expectations:
 
@@ -35,10 +35,11 @@ Core expectations:
   `tools/run_tasks.py` is the central task/kernel/restore CLI; legacy
   `longscope_task.py` / `longscope_twoagent.py` / `run_all_e2e_tasks.py` remain
   compatibility surfaces.
+- **`docs/`** — all project documentation: canonical rules and workflow docs,
+  subsystem references, `docs/tools/`, `docs/adaptive_plan_probe/`, and the
+  grouped planning/kernel/research archive under `docs/plans/`.
 - **`buildchain/longscope/<task>/`** — task bundles (metadata, visible/hidden
   tests, relations, corpus, reference material).
-- **`buildchain/plans/`** — grouped planning, remediation, hardening, and
-  evaluation-expansion documents (background; not operating rules).
 - **`buildchain/`** — local kernel builds and run artifacts.
 - **`results/`**, **`models/`**, **`agent/`**, **`finetune/`** — local
   experiment outputs, model weights, run workspaces, and fine-tune adapters.
@@ -46,39 +47,42 @@ Core expectations:
 ## Documentation index
 
 **Canonical rules and workflow:**
-- `ONBOARDING.md` — start here; environment, first checks, change workflow, doc map
+- `docs/ONBOARDING.md` — start here; environment, first checks, change workflow, doc map
 - `AGENTS.md` — required agent checklist and operating rules
-- `CODE_QUALITY.md` — canonical standard, gates, checklists, definition of done
-- `TASK_RUN_CLI.md` — central task/kernel/restore CLI and run output layout
-- `HARNESS_DECOUPLING.md` — generic-harness/purity rule
-- `HARNESS_IMPROVEMENT.md` — failure classification, replay, verification workflow
-- `HARNESS_MISTAKES.md` — recurring mistakes and derived rules
-- `HARNESS_ADAPTER_REMOVAL.md` — legacy adapter inventory and removal plan
-- `tools/README.md` — tools layout and commands
-- `tools/REPO_INDEX_SKILL.md` — symbol index skill
+- `docs/CODE_QUALITY.md` — canonical standard, gates, checklists, definition of done
+- `docs/TASK_RUN_CLI.md` — central task/kernel/restore CLI and run output layout
+- `docs/HARNESS_DECOUPLING.md` — generic-harness/purity rule
+- `docs/HARNESS_IMPROVEMENT.md` — failure classification, replay, verification workflow
+- `docs/HARNESS_MISTAKES.md` — recurring mistakes and derived rules
+- `docs/HARNESS_ADAPTER_REMOVAL.md` — legacy adapter inventory and removal plan
+- `docs/tools/README.md` — tools layout and commands
+- `docs/tools/REPO_INDEX_SKILL.md` — symbol index skill
 
 **Layout and subsystem notes:**
-- `ARCHITECTURE.md` — earlier product architecture and background provenance
-- `HARNESS_REFACTOR_PLAN.md` — layout/refactor history and completed phases
-- `buildchain/plans/LONG_SCOPE_PLANNING.md`, `buildchain/GS_TASKS_DESIGN.md`,
-  `buildchain/DESIGN_CONTRACT_CODESIGN.md`, `buildchain/GUI_DESIGN.md`,
-  `buildchain/GUI_TEST_SUITE.md` — subsystem/task authoring notes
-- `buildchain/plans/` — grouped planning/remediation/hardening documents
-  (e.g. `buildchain/plans/H_TASK_EVALUATION_EXPANSION_PLAN.md`,
-  `buildchain/plans/TAILORING_REMEDIATION_PLAN.md`); historical/background
-  context, not operating rules
+- `docs/ARCHITECTURE.md` — earlier product architecture and background provenance
+- `docs/plans/HARNESS_REFACTOR_PLAN.md` — layout/refactor history and completed phases
+- `docs/plans/LONG_SCOPE_PLANNING.md`, `docs/GS_TASKS_DESIGN.md`,
+  `docs/DESIGN_CONTRACT_CODESIGN.md`, `docs/GUI_DESIGN.md`,
+  `docs/GUI_TEST_SUITE.md` — subsystem/task authoring notes
+- `docs/plans/` — grouped planning, remediation, hardening, kernel, and
+  research/evidence documents (e.g.
+  `docs/plans/H_TASK_EVALUATION_EXPANSION_PLAN.md`,
+  `docs/plans/TAILORING_REMEDIATION_PLAN.md`,
+  `docs/plans/DECODE_LEVERS.md`, `docs/plans/HADRIAN_KERNELS_REVIEW.md`);
+  historical/background context, not operating rules
 
 **Historical research/evidence (not operating rules):**
-- `PROFILE.md`, `MODELS.md`, `RESULTS.md`, `PLAN.md`, `STQ_PORT.md`,
-  `ADVICE_VALIDATION.md`, `HADRIAN_KERNELS_REVIEW.md`,
-  `HADRIAN_LABS_REVIEW.md`, `HARNESS_HARDENING_PLAN.md`,
-  `HARNESS_REVIEW_AGENT_INSTRUCTIONS.md`
+- `docs/plans/PROFILE.md`, `docs/plans/MODELS.md`, `docs/plans/RESULTS.md`,
+  `docs/plans/PLAN.md`, `docs/plans/STQ_PORT.md`,
+  `docs/plans/ADVICE_VALIDATION.md`, `docs/plans/HADRIAN_KERNELS_REVIEW.md`,
+  `docs/plans/HADRIAN_LABS_REVIEW.md`, `docs/plans/HARNESS_HARDENING_PLAN.md`,
+  `docs/plans/HARNESS_REVIEW_AGENT_INSTRUCTIONS.md`
 
 ## Research context (historical)
 
 The material below describes earlier product/research work and artifacts. It is
-kept for provenance; current operating rules are in `ONBOARDING.md`,
-`AGENTS.md`, and `CODE_QUALITY.md`.
+kept for provenance; current operating rules are in `docs/ONBOARDING.md`,
+`AGENTS.md`, and `docs/CODE_QUALITY.md`.
 
 - `agent/` — context patcher, repo QA retriever, task fixtures:
   - `tasks/t1_infer_target_boundary` — single-function patch.
@@ -127,7 +131,7 @@ kept for provenance; current operating rules are in `ONBOARDING.md`,
     merged HF model, F16 GGUF, then Q4_K_M from the base weights + adapter.
     The large merged-HF/F16 intermediates are deleted after quantization.
   - `eval_patcher_server.py` — execution-graded base-vs-adapter eval.
-- `ADVICE_VALIDATION.md` — validation of external local-LLM setup advice:
+- `docs/plans/ADVICE_VALIDATION.md` — validation of external local-LLM setup advice:
   corrected V2 OpenCode config, 14B measured 25.9 tok/s, 30B Q4 hybrid
   0.58–1.1 tok/s, Inkling 2 Mini runtime/KV analysis.
 - `tools/llama.cpp` — conversion scripts for the local GGUF export.

@@ -1,6 +1,6 @@
 from pathlib import Path
 
-p = Path(r"Z:\ivy-harness\research\bench\whack-arch\buildchain\DECODE_LEVERS.md")
+p = Path(r"Z:\ivy-harness\research\bench\whack-arch\docs\plans\DECODE_LEVERS.md")
 s = p.read_text(encoding="utf-8")
 start = s.find("## Kernel finding: MTP-5 was routing decode MoE to MMQ")
 if start >= 0:
@@ -41,4 +41,4 @@ several small `mul_mat_id` calls per step, which is why per-call overhead and
 small-batch efficiency matter more than the theoretical batch size.
 """
 p.write_text(s, encoding="utf-8")
-print("DECODE_LEVERS.md: corrected the MIDMAX section, recorded rpb=4")
+print("docs/plans/DECODE_LEVERS.md: corrected the MIDMAX section, recorded rpb=4")

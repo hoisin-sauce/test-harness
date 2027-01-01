@@ -1,6 +1,6 @@
 """Generic contract repair derived from visible test expectations.
 
-Refactored package (HARNESS_REFACTOR_PLAN.md Phase 3): concern submodules plus
+Refactored package (docs/plans/HARNESS_REFACTOR_PLAN.md Phase 3): concern submodules plus
 a metadata registry, while this __init__ preserves the legacy
 ``contract_repair`` public API used across the harness.
 """

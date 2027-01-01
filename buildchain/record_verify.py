@@ -1,6 +1,6 @@
 from pathlib import Path
 
-p = Path(r"Z:\ivy-harness\research\bench\whack-arch\buildchain\plans\LONG_SCOPE_PLANNING.md")
+p = Path(r"Z:\ivy-harness\research\bench\whack-arch\docs\plans\LONG_SCOPE_PLANNING.md")
 s = p.read_text(encoding="utf-8")
 s += """
 
@@ -21,7 +21,7 @@ can quote the failing visible test verbatim.
 """
 p.write_text(s, encoding="utf-8")
 
-p2 = Path(r"Z:\ivy-harness\research\bench\whack-arch\buildchain\DECODE_LEVERS.md")
+p2 = Path(r"Z:\ivy-harness\research\bench\whack-arch\docs\plans\DECODE_LEVERS.md")
 s2 = p2.read_text(encoding="utf-8")
 s2 += """
 

@@ -13,6 +13,7 @@ import json
 import os
 import re
 from . import gate_policy as _gp
+from . import recovery_guidance as _rg
 
 _MAX_DIAGNOSTICS = 20
 _MAX_MESSAGE_CHARS = 2200
@@ -335,7 +336,7 @@ def build_static_diagnostics(blocking: object,
         oid = item.get("obligation_id")
         if oid and oid not in item["message"]:
             line += f" [obligation_id={oid}]"
-        lines.append(line)
+        lines.append(_rg.decorate_diagnostic(line, item))
     return "\n".join(lines)
 
 def _signature_message(item: dict) -> str:
@@ -590,7 +591,7 @@ def build_recovery_messages(original_messages: list[dict],
         "@pytest.mark.parametrize or a looped case table where requested. "
         "Do not repeat existing tests; add concise tests for every missing "
         "symbol or clause named in the diagnostics. Keep each test compact and "
-        "avoid duplicating near-identical functions. "
+        "avoid duplicating near-identical functions. Follow each diagnostic hint line and the system prompt's test-local helper-class and snapshot guidance. "
         "For parametrize or coverage diagnostics you may return either the "
         'complete JSON {"tests": [...]} object or a patch-only object '
         '{"patches": [{"name": "test_name", "code": "complete corrected or '
@@ -748,7 +749,7 @@ def build_fresh_messages(original_messages: list[dict],
         "the original public prompt, avoiding the failed structure above. Use "
         "only public contract/invariant evidence. For parametrize tests prefer "
         "the structured parametrize object or exact valid row tuples. Never "
-        "invent APIs, validation, exceptions, or unstated behavior.")
+        "invent APIs, validation, exceptions, or unstated behavior. Follow diagnostic hint lines and the system prompt's helper-class/snapshot guidance.")
     return list(original_messages) + [{
         "role": "user", "content": "\n\n".join(parts)}]
 

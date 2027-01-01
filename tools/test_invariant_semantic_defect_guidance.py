@@ -436,3 +436,14 @@ def test_unknown_semantic_metadata_shapes_are_ignored_safely():
     assert meta["tests_changed"] == ["test_combine_positive"]
     assert "unknown_top_level" not in json.dumps(meta["findings"])
     assert tests[0]["code"].strip() == MINIMAL_CODE.strip()
+
+
+def test_generation_prompts_include_builtin_subclass_and_snapshot_guidance():
+    for text in (inv_prompts.GENERATOR_SYS,
+                 inv_prompts.BLIND_GENERATOR_SYS):
+        low = text.lower()
+        for phrase in (
+                "builtin-type fake subclasses", "class mystr(str): pass",
+                "__new__", "super().__init__", "copy.deepcopy",
+                "preserving each container", "derive exact expected values"):
+            assert phrase in low, phrase

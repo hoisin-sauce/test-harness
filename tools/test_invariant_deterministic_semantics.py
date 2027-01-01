@@ -436,3 +436,32 @@ def test_conditional_guard_avoids_test_local_expression_false_positive():
     res = ds.deterministic_semantic_problems(_test(code), contract)
     assert not any(x["rule"] == "test_internal_expression_error"
                    for x in res["blocking"]), res
+
+
+def test_local_builtin_subclass_construction_is_not_blocking():
+    contract = {"exports": [{
+        "module": "pkg.mod", "symbol": "f", "kind": "function",
+        "signature": "f(text)", "parameters": {"text": "str"},
+        "returns": "str", "raises": [],
+    }]}
+    code = (
+        "from pkg.mod import f\n"
+        "class MyStr(str):\n"
+        "    pass\n"
+        "class NewStr(str):\n"
+        "    def __new__(cls, value):\n"
+        "        return str.__new__(cls, value)\n"
+        "class UnknownBase(MissingBase):\n"
+        "    pass\n"
+        "def test_case():\n"
+        "    assert f(MyStr('abc')) == 'ABC'\n"
+        "    assert f(NewStr('abc')) == 'ABC'\n"
+        "    assert f(UnknownBase('abc')) == 'ABC'\n"
+    )
+    res = ds.deterministic_semantic_problems(_test(code), contract)
+    assert not any(x.get("rule") == "test_internal_expression_error"
+                   for x in res["blocking"]), res
+    integrated = pv.validate_public_tests(
+        _test(code), contract=contract, invariants=[], features={})
+    assert not any(x.get("rule") == "test_internal_expression_error"
+                   for x in integrated["blocking"]), integrated

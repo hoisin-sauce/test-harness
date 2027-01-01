@@ -20,6 +20,7 @@ import json
 
 from . import preflight_oracle
 from . import pytest_static
+from . import recovery_guidance
 from . import validation_grounding
 
 _TRUTHY_FALSE = frozenset({"", "0", "false", "no", "off"})
@@ -172,7 +173,8 @@ def recovery_hint(issue: object) -> str:
     if rule.startswith("parametrize_"):
         return ("fix pytest.mark.parametrize argnames/rows/ids to a valid "
                 "literal schema")
-    return "fix the reported deterministic public preflight issue"
+    hint = recovery_guidance.hint_for(issue)
+    return hint or "fix the reported deterministic public preflight issue"
 
 
 def recovery_diagnostics(source: object, *, max_items: int = 16) -> list[dict]:

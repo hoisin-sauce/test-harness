@@ -873,3 +873,24 @@ def test_signature_strips_line_numbers_and_keys_rule_family_or_test():
              "message": "case:I1:x: changed line 9 wording",
              "obligation_id": "case:I1:x", "family": "invalid_type"}]
     assert sr._signature(ob_a) == sr._signature(ob_b)
+
+
+def test_static_diagnostics_include_generic_rule_hints():
+    issues = [
+        {"test": "test_a", "rule": "false_pure_assertion",
+         "message": "top-level assertion is false for row"},
+        {"test": "test_b", "rule": "masked_negative",
+         "message": "negative call violates multiple predicates"},
+        {"test": "test_c", "rule": "missing_case_obligation",
+         "message": "add a leading-zero invalid case"},
+        {"test": "test_d", "rule": "test_internal_expression_error",
+         "message": "test-local expression raises TypeError"},
+    ]
+    block = sr.build_static_diagnostics(issues)
+    low = block.lower()
+    assert block.count("hint:") == 4
+    for phrase in ("snapshot nested inputs", "isolating input value",
+                   "missing boundary/class case", "builtin subclasses"):
+        assert phrase in low, phrase
+    for forbidden in ("gold", "mutant", "PYTEST OUTPUT"):
+        assert forbidden.lower() not in low

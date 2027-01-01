@@ -870,3 +870,68 @@ def test_unordered_frozenset_unpack_fails_closed():
         helper_evaluator, expr, {"values": frozenset({1, 2})},
         pi.HelperEvalBudget())
     assert result is pi.HELPER_SKIP
+
+
+def _call_unknown_path(source: str, fn_name: str, args: list) -> None:
+    tree = ast.parse(source)
+    evaluator = pe.evaluator_for_tree(tree)
+    try:
+        evaluator.call_function(evaluator.functions[fn_name], args)
+    except pe._UnknownPath:
+        return
+    raise AssertionError(f"{fn_name} did not yield unknown")
+
+
+def test_builtin_inheritance_constructs_base_values():
+    source = (
+        "class MyStr(str):\n"
+        "    pass\n"
+        "class MyInt(int):\n"
+        "    pass\n"
+        "class MyList(list):\n"
+        "    pass\n"
+        "class SubStr(MyStr):\n"
+        "    pass\n"
+        "def as_text(value):\n"
+        "    return MyStr(value)\n"
+        "def as_int(value):\n"
+        "    return MyInt(value)\n"
+        "def as_list(value):\n"
+        "    return MyList(value)\n"
+        "def sub_text(value):\n"
+        "    return SubStr(value)\n"
+        "def is_text(value):\n"
+        "    return isinstance(MyStr(value), str)\n"
+    )
+    tree = ast.parse(source)
+    evaluator = pe.evaluator_for_tree(tree)
+    assert evaluator.call_function(evaluator.functions["as_text"], ["abc"]) == "abc"
+    assert evaluator.call_function(evaluator.functions["as_int"], ["7"]) == 7
+    assert evaluator.call_function(evaluator.functions["as_list"], [[1, 2]]) == [1, 2]
+    assert evaluator.call_function(evaluator.functions["sub_text"], ["xyz"]) == "xyz"
+    assert evaluator.call_function(evaluator.functions["is_text"], ["abc"]) is True
+
+
+def test_custom_or_unknown_class_construction_is_unknown_not_error():
+    source = (
+        "class NewStr(str):\n"
+        "    def __new__(cls, value):\n"
+        "        return str.__new__(cls, value)\n"
+        "class InitStr(str):\n"
+        "    def __init__(self, value):\n"
+        "        super().__init__(value)\n"
+        "class UnknownBase(MissingBase):\n"
+        "    pass\n"
+        "class MultiBase(str, int):\n"
+        "    pass\n"
+        "def new_text(value):\n"
+        "    return NewStr(value)\n"
+        "def init_text(value):\n"
+        "    return InitStr(value)\n"
+        "def unknown_text(value):\n"
+        "    return UnknownBase(value)\n"
+        "def multi_text(value):\n"
+        "    return MultiBase(value)\n"
+    )
+    for name in ("new_text", "init_text", "unknown_text", "multi_text"):
+        _call_unknown_path(source, name, ["abc"])

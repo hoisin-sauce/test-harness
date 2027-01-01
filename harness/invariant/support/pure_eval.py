@@ -297,6 +297,54 @@ class PureEvaluator:
         finally:
             self.depth -= 1
 
+    def _resolve_builtin_class_base(self, cls: PureClass,
+                                    seen: set[int]) -> str:
+        if id(cls) in seen:
+            raise _UnknownPath()
+        seen.add(id(cls))
+        if cls.methods or cls.node.keywords or len(cls.node.bases) != 1:
+            raise _UnknownPath()
+        for stmt in cls.node.body:
+            if isinstance(stmt, ast.Pass):
+                continue
+            if isinstance(stmt, ast.Expr) and isinstance(
+                    stmt.value, ast.Constant) and isinstance(
+                    stmt.value.value, str):
+                continue
+            raise _UnknownPath()
+        base_node = cls.node.bases[0]
+        if isinstance(base_node, (ast.Starred, ast.Subscript)):
+            raise _UnknownPath()
+        try:
+            base = self.eval_expr(base_node, cls.closure)
+        except SANDBOX_ERRORS:
+            raise _UnknownPath()
+        if isinstance(base, PureClass):
+            return self._resolve_builtin_class_base(base, seen)
+        if isinstance(base, str) and base in (
+                "str", "int", "float", "bool", "list", "tuple",
+                "dict", "set"):
+            return base
+        raise _UnknownPath()
+
+    def _construct_local_class(self, cls: PureClass, args: list,
+                               kwargs: dict):
+        if cls.node.bases:
+            return self._call_callable(
+                self._resolve_builtin_class_base(cls, set()), args, kwargs)
+        inst = PureInstance(cls)
+        init = cls.methods.get("__init__")
+        if init is not None:
+            closure = dict(cls.closure)
+            closure["__class__"] = cls
+            self._call_local(
+                PureFunction(init, closure, init.args.defaults,
+                             list(init.args.kw_defaults)),
+                [inst] + list(args), dict(kwargs))
+        elif args or kwargs:
+            raise PureEvalError(TypeError("constructor takes no arguments"))
+        return inst
+
     def _call_callable(self, func: object, args: list, kwargs: dict):
         if func is UNKNOWN:
             raise _UnknownPath()
@@ -305,19 +353,7 @@ class PureEvaluator:
         if isinstance(func, PureBoundMethod):
             return self._call_bound(func, args, kwargs)
         if isinstance(func, PureClass):
-            inst = PureInstance(func)
-            init = func.methods.get("__init__")
-            if init is not None:
-                closure = dict(func.closure)
-                closure["__class__"] = func
-                self._call_local(
-                    PureFunction(init, closure, init.args.defaults,
-                                 list(init.args.kw_defaults)),
-                    [inst] + list(args), dict(kwargs))
-            elif args or kwargs:
-                raise PureEvalError(TypeError(
-                    "constructor takes no arguments"))
-            return inst
+            return self._construct_local_class(func, args, kwargs)
         if isinstance(func, PureImportedSymbol):
             raise _UnknownPath()
         if isinstance(func, str) and func in _SAFE_BUILTINS:

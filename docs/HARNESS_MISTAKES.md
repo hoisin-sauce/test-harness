@@ -681,3 +681,17 @@ turns out to be wrong, rejected, or causes a regression.
 - Why it was wrong / rejected:
 - Correct generic approach:
 - Regression test/doc update:
+
+## Pure-eval builtin subclass construction false positive (2027-01-01)
+
+`pure_eval.PureClass` initially treated every local class without `__init__`
+as taking no constructor arguments, so test-local `class MyStr(str): pass`
+helpers were rejected as `test_internal_expression_error` even though
+`MyStr("x")` is a valid builtin subtype value. The evaluator now delegates
+pass-through subclasses of safe builtins (`str`, `int`, `float`, `bool`,
+`list`, `tuple`, `dict`, `set`, including simple inheritance chains) to the
+builtin constructor, and returns UNKNOWN (`_UnknownPath`) for custom
+`__new__`/`__init__` constructors, multiple/inherited unknown bases, or other
+unsupported class bodies instead of inventing a TypeError. Unsupported local
+class construction is skipped/non-blocking rather than flagged as a blocking
+`test_internal_expression_error`.

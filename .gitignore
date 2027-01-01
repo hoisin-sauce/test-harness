@@ -14,6 +14,7 @@ buildchain/*
 !buildchain/longscope/**
 !buildchain/failure_fixtures/
 !buildchain/adaptive_plan_probe/
+buildchain/adaptive_plan_probe/*
 !buildchain/adaptive_plan_probe/*.md
 
 # Vendored trees / caches
@@ -29,3 +30,5 @@ tools/__pycache__/
 # Local misc
 .pytest_cache/
 .mypy_cache/
+local_smoke.py
+switch_model.ps1

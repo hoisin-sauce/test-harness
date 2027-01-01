@@ -229,6 +229,12 @@ rule set.
   repaired while the overall budget bounds total model calls. `static_recovery`
   metadata records the `repair_budget` snapshot (`overall_used`,
   `issue_usage`, `stop_reason`) for each run.
+- **Failing checkpoint continuation:** `bench_full_suite_parallel.py`
+  accepts `BENCH_RESUME_CHECKPOINT_DIR=<prior case or seed directory>` to
+  replay the saved failing generated tests as the first static-recovery
+  attempt without spending a model call, then continue recovery under the
+  current overall/per-issue budgets and run the normal baseline/mutation
+  evaluation.
 - **Static recovery deep reasoning:** when static-recovery attempts fail twice
   in a row and the chat adapter exposes `chat_with_reasoning`, subsequent
   attempts receive a bounded reasoning budget and a reflection instruction

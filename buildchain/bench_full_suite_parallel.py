@@ -13,6 +13,8 @@ Env:
   INVARIANT_EVAL_FANOUT per-validation pytest fanout (default 2 here)
   BENCH_CASES       optional case filter (comma IDs/globs; default all 24)
   BENCH_DIR         output directory
+  BENCH_RESUME_CHECKPOINT_DIR optional prior case/seed dir whose saved
+                    generated_tests.json is replayed as the first attempt
 """
 from __future__ import annotations
 
@@ -32,6 +34,7 @@ for _p in (str(ROOT), str(TOOLS), str(BUILDCHAIN)):
         sys.path.insert(0, _p)
 
 import design_heldout_bench as dh
+import design_heldout_checkpoint as checkpoint_mod
 import design_heldout_live_run as lr
 import invariant_tests as it
 import longscope_twoagent as ta
@@ -60,6 +63,8 @@ os.environ["DESIGN_HELDOUT_INVARIANT_RECOVERY"] = "static"
 os.environ["DESIGN_HELDOUT_STATIC_RECOVERY_ROUNDS"] = "2"
 os.environ["DESIGN_HELDOUT_RECOVERY_FRESH_FALLBACK"] = "1"
 os.environ["DESIGN_HELDOUT_EVALUATE_EXHAUSTED_RECOVERY"] = "0"
+RESUME_CHECKPOINT = os.environ.get(
+    "BENCH_RESUME_CHECKPOINT_DIR", "").strip()
 
 
 class GpuLimiter:
@@ -279,6 +284,11 @@ def run_seed(seed: int, cases: list[dict], base: dict) -> None:
                     PORT, thinking=False, resume=True,
                     reasoning_budget=1600, seed=seed),
                 limiter)
+            if RESUME_CHECKPOINT:
+                cp_dir = checkpoint_mod.resolve_checkpoint_dir(
+                    RESUME_CHECKPOINT, case["id"])
+                responses = checkpoint_mod.load_checkpoint_responses(cp_dir)
+                chat = checkpoint_mod.wrap_chat_with_checkpoint(chat, responses)
             t0 = time.time()
             report = dh.run_case(
                 case,
@@ -437,6 +447,7 @@ def main() -> int:
             "cpu_workers": int(os.environ.get("BENCH_CPU_WORKERS", "2")),
             "workers": int(os.environ.get("BENCH_WORKERS", str(len(cases)))),
             "streams": int(os.environ.get("BENCH_STREAMS", "7")),
+            "resume_checkpoint": RESUME_CHECKPOINT or None,
         },
         "out_dir": str(OUT_DIR),
         "runs": [],

@@ -1056,3 +1056,64 @@ def test_post_fresh_new_issue_uses_remaining_issue_and_overall_budget(tmp_path):
     assert budget["issue_usage"][old_key]["used"] == 2
     assert budget["issue_usage"][new_key]["used"] == 1
     assert budget["issue_usage"][new_key]["class"] == "semantic"
+
+
+def test_checkpoint_replay_restores_full_generation_and_delegates_later_calls(
+        tmp_path):
+    import design_heldout_checkpoint as cp
+    gen = {
+        "tests": [{
+            "name": "test_saved", "kind": "positive",
+            "intent": "I1:clause:1", "covers": ["I1:clause:1"],
+            "group": "g", "code": "def test_saved():\n    assert 1 == 1\n",
+        }],
+        "mutations": [{"description": "saved mutation",
+                       "edits": [{"path": "pkg/mod.py", "find": "1",
+                                  "replace": "2"}]}],
+    }
+    seed_dir = tmp_path / "seed_0"
+    case_dir = seed_dir / "CASE_1"
+    case_dir.mkdir(parents=True)
+    (case_dir / "generated_tests.json").write_text(json.dumps({
+        "generated": {"I1": {
+            "raw": '{"tests": [truncated',
+            "generation": gen,
+            "predicted_n": 900,
+            "reasoning_chars": 123,
+        }},
+    }), encoding="utf-8")
+    resolved = cp.resolve_checkpoint_dir(seed_dir, "CASE_1")
+    assert resolved == case_dir
+    responses = cp.load_checkpoint_responses(resolved)
+    assert list(responses) == ["I1"]
+    replay = responses["I1"]
+    assert replay["restored_checkpoint"] is True
+    restored = json.loads(replay["content"])
+    assert restored["tests"] == gen["tests"]
+    assert restored["mutations"] == gen["mutations"]
+
+    calls = []
+
+    def live(messages, n):
+        calls.append(("live", n))
+        return {"content": "live-reply", "timings": {}}
+
+    def live_reasoning(messages, n, budget_tokens=None, budget_message=None):
+        calls.append(("reasoning", n, budget_tokens, budget_message))
+        return {"content": "reasoning-reply", "timings": {}}
+
+    live.chat_with_reasoning = live_reasoning
+    wrapped = cp.wrap_chat_with_checkpoint(live, responses)
+    first = wrapped([{"role": "user", "content": "prompt I1"}], 100)
+    assert first["restored_checkpoint"] is True
+    assert json.loads(first["content"])["tests"] == gen["tests"]
+    assert calls == []
+    second = wrapped([{"role": "user", "content": "prompt I1"}], 100)
+    assert second["content"] == "live-reply"
+    assert calls == [("live", 100)]
+    third = wrapped.chat_with_reasoning(
+        [{"role": "user", "content": "retry I1"}], 200,
+        budget_tokens=777, budget_message="reflect")
+    assert third["content"] == "reasoning-reply"
+    assert calls[-1] == ("reasoning", 200, 777, "reflect")
+    assert wrapped.checkpoint_replayed == {"I1"}

@@ -105,10 +105,10 @@ _H17_CONTRACT = {
             "kind": "class", "signature": "ShoppingCart()",
             "parameters": {},
             "returns": "new empty ShoppingCart instance",
-            "raises": [],
+            "raises": ["TypeError: constructor takes no arguments"],
             "behavior": [
-                "ShoppingCart() starts empty with no lines, items() returning [] and total_cents() returning 0",
-                "validates sku as a non-empty str, quantity as an int (not bool) >= 1, and unit_cents as an int (not bool) >= 0, raising ValueError for invalid arguments",
+                "ShoppingCart() takes no arguments, raises TypeError for extra arguments, and starts empty with no lines, items() returning [] and total_cents() returning 0",
+                "validates sku as any non-empty str (including str subclasses and whitespace-only strings, with no trimming), quantity as an int (not bool) >= 1, and unit_cents as an int (not bool) >= 0, raising ValueError for invalid arguments",
                 "failed calls raise ValueError and leave cart state unchanged without partial mutation",
             ],
             "testability": "pure in-memory object with no I/O",
@@ -117,7 +117,7 @@ _H17_CONTRACT = {
             "module": "shoppkg.cart", "symbol": "ShoppingCart.add",
             "kind": "method", "signature": "add(self, sku, quantity, unit_cents)",
             "parameters": {
-                "sku": "non-empty str identifier",
+                "sku": "any non-empty str identifier including whitespace-only strings and str subclasses; no trimming is performed",
                 "quantity": "int (not bool) >= 1 quantity to add",
                 "unit_cents": "int (not bool) >= 0 unit price in cents",
             },
@@ -135,7 +135,7 @@ _H17_CONTRACT = {
             "module": "shoppkg.cart", "symbol": "ShoppingCart.remove",
             "kind": "method", "signature": "remove(self, sku, quantity=1)",
             "parameters": {
-                "sku": "non-empty str identifier",
+                "sku": "any non-empty str identifier including whitespace-only strings and str subclasses; no trimming is performed",
                 "quantity": "int (not bool) >= 1 quantity to remove; default 1",
             },
             "returns": "None",
@@ -153,11 +153,11 @@ _H17_CONTRACT = {
             "module": "shoppkg.cart", "symbol": "ShoppingCart.items",
             "kind": "method", "signature": "items(self)",
             "parameters": {},
-            "returns": "fresh list of (sku, quantity, unit_cents) tuples sorted by sku ascending",
+            "returns": "new list of (sku, quantity, unit_cents) tuples with str sku and exact int (not bool) quantity and unit_cents, sorted by sku ascending",
             "raises": [],
             "behavior": [
-                "returns a fresh list of (sku, quantity, unit_cents) tuples sorted by sku ascending",
-                "mutating the returned list does not affect the cart",
+                "returns a fresh new list (not an alias or cache) of (sku, quantity, unit_cents) tuples with str sku and exact int (not bool) quantity and unit_cents, sorted by sku ascending using ordinary Python str ordering",
+                "mutating the returned list does not affect the cart and repeated calls return distinct list objects",
                 "returns [] for an empty cart",
             ],
             "testability": "pure in-memory method",
@@ -166,10 +166,10 @@ _H17_CONTRACT = {
             "module": "shoppkg.cart", "symbol": "ShoppingCart.total_cents",
             "kind": "method", "signature": "total_cents(self)",
             "parameters": {},
-            "returns": "int sum of quantity * unit_cents across all lines, 0 when empty",
+            "returns": "exact int (not bool) sum of quantity * unit_cents across all lines, 0 when empty",
             "raises": [],
             "behavior": [
-                "returns the int sum of quantity * unit_cents over all lines",
+                "returns the exact int (not bool) sum of quantity * unit_cents over all lines",
                 "returns 0 when the cart is empty",
                 "does not mutate the cart or mutate cart state",
             ],
@@ -180,18 +180,22 @@ _H17_CONTRACT = {
 }
 
 _H17_INVARIANT = (
-    "ShoppingCart() in shoppkg.cart is an in-memory cart starting empty with "
-    "items() == [] and total_cents() == 0; add(sku, quantity, unit_cents) and "
-    "remove(sku, quantity=1) return None and raise ValueError for a non-str or "
-    "empty sku, quantity that is not an int (not bool) >= 1, or unit_cents that "
-    "is not an int (not bool) >= 0, and failed calls leave cart state unchanged; "
-    "add merges quantity into an existing sku only when its stored unit_cents "
-    "equals unit_cents and otherwise raises ValueError, while remove subtracts "
-    "quantity, deletes the line when it reaches zero, and raises ValueError for "
-    "an unknown sku or quantity greater than stored quantity; items() returns a "
-    "fresh list of (sku, quantity, unit_cents) tuples sorted by sku ascending "
-    "whose mutation does not affect the cart, and total_cents() returns the int "
-    "sum of quantity * unit_cents over all lines, 0 when empty."
+    "ShoppingCart() in shoppkg.cart takes no arguments (extra arguments raise "
+    "TypeError) and is an in-memory cart starting empty with items() == [] and "
+    "total_cents() == 0; add(sku, quantity, unit_cents) and remove(sku, "
+    "quantity=1) return None and accept any non-empty str sku (including "
+    "whitespace-only strings and str subclasses, without trimming) while "
+    "raising ValueError for a non-str or empty sku, quantity that is not an int "
+    "(not bool) >= 1, or unit_cents that is not an int (not bool) >= 0, and "
+    "failed calls leave cart state unchanged; add merges quantity into an "
+    "existing sku only when its stored unit_cents equals unit_cents and "
+    "otherwise raises ValueError, while remove subtracts quantity, deletes the "
+    "line when it reaches zero, and raises ValueError for an unknown sku or "
+    "quantity greater than stored quantity; items() returns a fresh new list of "
+    "(sku, quantity, unit_cents) tuples with str sku and exact int (not bool) "
+    "quantity and unit_cents sorted by sku ascending whose mutation does not "
+    "affect the cart, and total_cents() returns the exact int (not bool) sum of "
+    "quantity * unit_cents over all lines, 0 when empty."
 )
 
 _H17_GOLD_TESTS = [{
@@ -209,27 +213,44 @@ def _expect_value_error(fn, *args):
     return False
 
 
+def _expect_type_error(fn, *args):
+    try:
+        fn(*args)
+    except TypeError:
+        return True
+    return False
+
+
 def _snapshot(cart):
-    return cart.items(), cart.total_cents()
+    total = cart.total_cents()
+    assert type(total) is int
+    return cart.items(), total
 
 
 def test_cart_examples_and_snapshots():
     cart = ShoppingCart()
     assert cart.items() == []
     assert cart.total_cents() == 0
+    assert type(cart.total_cents()) is int
     assert cart.add("apple", 2, 150) is None
     assert cart.add("banana", 1, 0) is None
     assert cart.items() == [("apple", 2, 150), ("banana", 1, 0)]
     assert cart.total_cents() == 300
+    assert type(cart.total_cents()) is int
     assert cart.add("apple", 3, 150) is None
     assert cart.items() == [("apple", 5, 150), ("banana", 1, 0)]
     assert cart.total_cents() == 750
+    assert type(cart.total_cents()) is int
     snap = cart.items()
     assert isinstance(snap, list)
-    assert all(isinstance(line, tuple) and len(line) == 3 for line in snap)
+    assert all(type(line) is tuple and len(line) == 3
+               and isinstance(line[0], str)
+               and type(line[1]) is int and type(line[2]) is int
+               for line in snap)
     snap.append(("cherry", 9, 9))
     snap.pop(0)
     assert cart.items() == [("apple", 5, 150), ("banana", 1, 0)]
+    assert cart.items() is not snap
     assert cart.total_cents() == 750
     assert cart.remove("apple") is None
     assert cart.items() == [("apple", 4, 150), ("banana", 1, 0)]
@@ -240,12 +261,28 @@ def test_cart_examples_and_snapshots():
     assert cart.remove("banana", 1) is None
     assert cart.items() == []
     assert cart.total_cents() == 0
+    assert type(cart.total_cents()) is int
     assert cart.add("zebra", 1, 1) is None
     assert cart.add("Alpha", 1, 1) is None
     assert cart.items() == [("Alpha", 1, 1), ("zebra", 1, 1)]
+    assert cart.add(" ", 2, 3) is None
+    assert cart.items() == [(" ", 2, 3), ("Alpha", 1, 1),
+                            ("zebra", 1, 1)]
+    class _Sku(str):
+        pass
+    sub = _Sku("Kiwi")
+    assert cart.add(sub, 2, 4) is None
+    assert cart.remove(_Sku("Kiwi"), 1) is None
+    assert cart.add("Kiwi", 1, 4) is None
+    assert cart.items() == [(" ", 2, 3), ("Alpha", 1, 1),
+                            ("Kiwi", 2, 4), ("zebra", 1, 1)]
+    assert cart.total_cents() == 16
+    assert type(cart.total_cents()) is int
 
 
 def test_cart_validation_and_state_preservation():
+    assert _expect_type_error(ShoppingCart, 0)
+    assert _expect_type_error(ShoppingCart, "extra", 1)
     cart = ShoppingCart()
     cart.add("apple", 3, 100)
     before = _snapshot(cart)
@@ -288,7 +325,9 @@ def test_cart_reference_matrix():
                     ref["a"][0] += q2
                     expected = [(k, v[0], v[1]) for k, v in sorted(ref.items())]
                     assert cart.items() == expected, (q1, q2, p1, p2)
-                    assert cart.total_cents() == sum(
+                    total = cart.total_cents()
+                    assert type(total) is int, (q1, q2, p1, p2)
+                    assert total == sum(
                         q * p for q, p in ref.values()), (q1, q2, p1, p2)
                     cart.remove("b", q2)
                     del ref["b"]
@@ -296,7 +335,9 @@ def test_cart_reference_matrix():
                     ref["a"][0] -= 1
                     expected = [(k, v[0], v[1]) for k, v in sorted(ref.items())]
                     assert cart.items() == expected, (q1, q2, p1, p2)
-                    assert cart.total_cents() == sum(
+                    total = cart.total_cents()
+                    assert type(total) is int, (q1, q2, p1, p2)
+                    assert total == sum(
                         q * p for q, p in ref.values()), (q1, q2, p1, p2)
 ''',
 }]
@@ -390,6 +431,94 @@ _H17_MUTATIONS = [
      "edits": [{"path": "shoppkg/cart.py",
                 "find": "            if price != unit_cents:",
                 "replace": "            if True:"}]},
+    {"description": "skip sku validation in add",
+     "edits": [{"path": "shoppkg/cart.py",
+                "find": "    def add(self, sku, quantity, unit_cents):\n        _check_sku(sku)",
+                "replace": "    def add(self, sku, quantity, unit_cents):\n        pass"}]},
+    {"description": "skip sku validation in remove",
+     "edits": [{"path": "shoppkg/cart.py",
+                "find": "    def remove(self, sku, quantity=1):\n        _check_sku(sku)",
+                "replace": "    def remove(self, sku, quantity=1):\n        pass"}]},
+    {"description": "accept non-str sku values",
+     "edits": [{"path": "shoppkg/cart.py",
+                "find": "def _check_sku(sku):\n    if not isinstance(sku, str) or not sku:",
+                "replace": "def _check_sku(sku):\n    if not sku:"}]},
+    {"description": "reject whitespace-only sku strings",
+     "edits": [{"path": "shoppkg/cart.py",
+                "find": "if not isinstance(sku, str) or not sku:",
+                "replace": "if not isinstance(sku, str) or not sku.strip():"}]},
+    {"description": "reject str-subclass sku values",
+     "edits": [{"path": "shoppkg/cart.py",
+                "find": "if not isinstance(sku, str) or not sku:",
+                "replace": "if type(sku) is not str or not sku:"}]},
+    {"description": "invert the existing-sku branch in add",
+     "edits": [{"path": "shoppkg/cart.py",
+                "find": "        if sku in self._lines:\n            qty, price = self._lines[sku]",
+                "replace": "        if sku not in self._lines:\n            qty, price = self._lines[sku]"}]},
+    {"description": "merge subtracts the added quantity",
+     "edits": [{"path": "shoppkg/cart.py",
+                "find": "self._lines[sku] = (qty + quantity, price)",
+                "replace": "self._lines[sku] = (qty - quantity, price)"}]},
+    {"description": "add returns the stored line instead of None",
+     "edits": [{"path": "shoppkg/cart.py",
+                "find": "            self._lines[sku] = (quantity, unit_cents)\n        return None",
+                "replace": "            self._lines[sku] = (quantity, unit_cents)\n        return self._lines[sku]"}]},
+    {"description": "remove returns the remaining quantity tuple instead of None",
+     "edits": [{"path": "shoppkg/cart.py",
+                "find": "            self._lines[sku] = (qty - quantity, price)\n        return None",
+                "replace": "            self._lines[sku] = (qty - quantity, price)\n        return (qty - quantity, price)"}]},
+    {"description": "items returns insertion order instead of sorted sku order",
+     "edits": [{"path": "shoppkg/cart.py",
+                "find": "for sku, (qty, price) in sorted(self._lines.items())]",
+                "replace": "for sku, (qty, price) in self._lines.items()]"}]},
+    {"description": "items returns an outer tuple instead of a list",
+     "edits": [{"path": "shoppkg/cart.py",
+                "find": "        return [(sku, qty, price)\n                for sku, (qty, price) in sorted(self._lines.items())]",
+                "replace": "        return tuple((sku, qty, price)\n                for sku, (qty, price) in sorted(self._lines.items()))"}]},
+    {"description": "items caches and returns a stale aliased snapshot list",
+     "edits": [{"path": "shoppkg/cart.py",
+                "find": "        return [(sku, qty, price)\n                for sku, (qty, price) in sorted(self._lines.items())]",
+                "replace": "        if not hasattr(self, \"_cached\"):\n            self._cached = [(sku, qty, price)\n                    for sku, (qty, price) in sorted(self._lines.items())]\n        return self._cached"}]},
+    {"description": "items swaps quantity and unit_cents tuple fields",
+     "edits": [{"path": "shoppkg/cart.py",
+                "find": "        return [(sku, qty, price)\n                for sku, (qty, price) in sorted(self._lines.items())]",
+                "replace": "        return [(sku, price, qty)\n                for sku, (qty, price) in sorted(self._lines.items())]"}]},
+    {"description": "total_cents returns a float",
+     "edits": [{"path": "shoppkg/cart.py",
+                "find": "return sum(qty * price for qty, price in self._lines.values())",
+                "replace": "return float(sum(qty * price for qty, price in self._lines.values()))"}]},
+    {"description": "total_cents returns a bool",
+     "edits": [{"path": "shoppkg/cart.py",
+                "find": "return sum(qty * price for qty, price in self._lines.values())",
+                "replace": "return sum(qty * price for qty, price in self._lines.values()) > 0"}]},
+    {"description": "total_cents ignores quantity and sums only prices",
+     "edits": [{"path": "shoppkg/cart.py",
+                "find": "return sum(qty * price for qty, price in self._lines.values())",
+                "replace": "return sum(price for qty, price in self._lines.values())"}]},
+    {"description": "constructor accepts extra positional arguments",
+     "edits": [{"path": "shoppkg/cart.py",
+                "find": "    def __init__(self):\n        self._lines = {}",
+                "replace": "    def __init__(self, *args):\n        self._lines = {}"}]},
+    {"description": "constructor requires an argument",
+     "edits": [{"path": "shoppkg/cart.py",
+                "find": "    def __init__(self):\n        self._lines = {}",
+                "replace": "    def __init__(self, initial):\n        self._lines = {}"}]},
+    {"description": "reject removing exactly the stored quantity",
+     "edits": [{"path": "shoppkg/cart.py",
+                "find": "if quantity > qty:",
+                "replace": "if quantity >= qty:"}]},
+    {"description": "allow removing one more than the stored quantity",
+     "edits": [{"path": "shoppkg/cart.py",
+                "find": "if quantity > qty:",
+                "replace": "if quantity > qty + 1:"}]},
+    {"description": "mutate an existing line before rejecting a mismatched price",
+     "edits": [{"path": "shoppkg/cart.py",
+                "find": "            if price != unit_cents:\n                raise ValueError(\"sku already has a different unit_cents\")",
+                "replace": "            if price != unit_cents:\n                self._lines[sku] = (qty + quantity, unit_cents)\n                raise ValueError(\"sku already has a different unit_cents\")"}]},
+    {"description": "insert a placeholder line before rejecting an unknown sku removal",
+     "edits": [{"path": "shoppkg/cart.py",
+                "find": "        if sku not in self._lines:\n            raise ValueError(\"unknown sku\")",
+                "replace": "        if sku not in self._lines:\n            self._lines[sku] = (0, 0)\n            raise ValueError(\"unknown sku\")"}]},
 ]
 
 _H17_CASE = {
@@ -401,11 +530,11 @@ _H17_CASE = {
     "target": "shoppkg.cart:ShoppingCart",
     "required_files": ["shoppkg/cart.py"],
     "spec": [
-        "Create shoppkg/cart.py exposing class ShoppingCart() that starts empty with items() == [] and total_cents() == 0, with methods add(sku, quantity, unit_cents), remove(sku, quantity=1), items(), and total_cents().",
-        "A sku must be a non-empty str; quantity must be an int (not bool) >= 1; unit_cents must be an int (not bool) >= 0; invalid arguments raise ValueError and failed calls never change cart state.",
+        "Create shoppkg/cart.py exposing class ShoppingCart() that takes no arguments (any argument raises TypeError), starts empty with items() == [] and total_cents() == 0, with methods add(sku, quantity, unit_cents), remove(sku, quantity=1), items(), and total_cents().",
+        "A sku must be any non-empty str (including whitespace-only strings and str subclasses, with no trimming); quantity must be an int (not bool) >= 1; unit_cents must be an int (not bool) >= 0; invalid arguments raise ValueError and failed calls never change cart state.",
         "add stores a line (sku, quantity, unit_cents) merging quantity into an existing sku only when its stored unit_cents equals unit_cents, otherwise raising ValueError; remove subtracts quantity from an existing sku, deleting the line when it reaches zero, and raises ValueError for an unknown sku or a quantity greater than the stored quantity.",
-        "items() returns a fresh list of (sku, quantity, unit_cents) tuples sorted by sku ascending; mutating the returned list must not affect the cart.",
-        "total_cents() returns the int sum of quantity * unit_cents over all lines, 0 when the cart is empty; add and remove return None.",
+        "items() returns a fresh new list of (sku, quantity, unit_cents) tuples with str sku and exact int (not bool) quantity and unit_cents, sorted by sku ascending in ordinary Python str order; mutating the returned list must not affect the cart.",
+        "total_cents() returns the exact int (not bool) sum of quantity * unit_cents over all lines, 0 when the cart is empty; add and remove return None.",
     ],
     "visible_tests": [{"rel": "tests/test_visible_h17_cart.py",
                        "code": _H17_VISIBLE}],
@@ -598,14 +727,14 @@ _H18_CONTRACT = {
             "module": "schedpkg.timeparse", "symbol": "parse_hhmm",
             "kind": "function", "signature": "parse_hhmm(text)",
             "parameters": {
-                "text": "str in strict HH:MM 24-hour format",
+                "text": "str (including str subclasses) in strict HH:MM 24-hour format",
             },
-            "returns": "int minutes since midnight equal to HH * 60 + MM",
+            "returns": "exact int (not bool) minutes since midnight equal to HH * 60 + MM",
             "raises": ["ValueError: non-str, wrong format, non-ASCII digits, or hour/minute out of range"],
             "behavior": [
-                "requires a str of exactly 5 characters matching HH:MM with a colon in the middle and two ASCII digits for hour and two ASCII digits for minute, otherwise raises ValueError",
+                "requires a str (including str subclasses) of exactly 5 characters matching HH:MM with a colon in the middle and two ASCII digits for hour and two ASCII digits for minute, otherwise raises ValueError",
                 "accepts hour 00..23 and minute 00..59 only, rejecting out-of-range values with ValueError",
-                "returns the total minutes since midnight as an int equal to hour * 60 + minute",
+                "returns the total minutes since midnight as an exact int (not bool) equal to hour * 60 + minute",
                 "no whitespace, signs, or non-ASCII digits are accepted",
             ],
             "testability": "pure in-memory function; no clock access",
@@ -614,14 +743,14 @@ _H18_CONTRACT = {
             "module": "schedpkg.timeparse", "symbol": "format_hhmm",
             "kind": "function", "signature": "format_hhmm(minutes)",
             "parameters": {
-                "minutes": "int (not bool) in 0..1439 minutes since midnight",
+                "minutes": "exact int (not bool) in inclusive 0..1439 minutes since midnight, accepting 0 and 1439",
             },
-            "returns": "canonical zero-padded two-digit HH:MM string",
+            "returns": "canonical zero-padded two-digit HH:MM str",
             "raises": ["ValueError: minutes is bool, non-int, or outside 0..1439"],
             "behavior": [
-                "requires an int (not bool) in 0..1439 and otherwise raises ValueError",
-                "formats minutes as zero-padded two-digit HH:MM with hour 00..23 and minute 00..59 so parse_hhmm(format_hhmm(m)) == m round-trips",
-                "returns canonical HH:MM strings such as 00:00 and 09:05",
+                "requires an exact int (not bool) in inclusive 0..1439 (0 and 1439 accepted) and otherwise raises ValueError",
+                "formats minutes as a canonical zero-padded two-digit HH:MM str with hour 00..23 and minute 00..59 so parse_hhmm(format_hhmm(m)) == m round-trips",
+                "returns canonical HH:MM strings such as 00:00 and 09:05, including 0 -> 00:00 and 1439 -> 23:59",
             ],
             "testability": "pure in-memory function; no clock access",
         },
@@ -630,18 +759,18 @@ _H18_CONTRACT = {
             "kind": "function",
             "signature": "overlap_minutes(start_a, end_a, start_b, end_b)",
             "parameters": {
-                "start_a": "first slot start HH:MM str",
+                "start_a": "first slot start HH:MM str (including str subclasses)",
                 "end_a": "first slot end HH:MM str",
                 "start_b": "second slot start HH:MM str",
                 "end_b": "second slot end HH:MM str",
             },
-            "returns": "int overlap minutes computed as max(0, min(end_a, end_b) - max(start_a, start_b))",
+            "returns": "exact int (not bool) overlap minutes computed as max(0, min(end_a, end_b) - max(start_a, start_b))",
             "raises": ["ValueError: invalid time string or a slot whose start is not strictly before its end"],
             "behavior": [
-                "parses all four arguments as HH:MM strings with parse_hhmm and raises ValueError for any invalid time format",
+                "validates and parses all four arguments as HH:MM str with parse_hhmm and raises ValueError for any invalid time format in any position",
                 "requires each slot start strictly before end (start < end) and otherwise raises ValueError",
-                "returns the int overlap minutes max(0, min(end_a, end_b) - max(start_a, start_b))",
-                "returns 0 when slots are disjoint or touching and is symmetric between the two slots",
+                "returns the exact int (not bool) overlap minutes max(0, min(end_a, end_b) - max(start_a, start_b))",
+                "returns 0 when slots are disjoint or touching, supports full-day boundaries 00:00..23:59, and is symmetric between the two slots",
             ],
             "testability": "pure in-memory function; no clock access",
         },
@@ -650,17 +779,19 @@ _H18_CONTRACT = {
 }
 
 _H18_INVARIANT = (
-    "parse_hhmm(text) parses a str of exactly five characters in strict HH:MM "
-    "format using ASCII digits with hour 00..23 and minute 00..59 and otherwise "
-    "raises ValueError, returning int total minutes since midnight equal to "
-    "hour * 60 + minute; format_hhmm(minutes) accepts an int (not bool) in "
-    "0..1439 or raises ValueError and returns the canonical zero-padded "
-    "two-digit HH:MM string that round-trips with parse_hhmm; overlap_minutes("
-    "start_a, end_a, start_b, end_b) parses all four HH:MM strings, requires "
-    "each start strictly before end or raises ValueError, and returns the int "
+    "parse_hhmm(text) parses a str (including str subclasses) of exactly five "
+    "characters in strict HH:MM format using ASCII digits with hour 00..23 and "
+    "minute 00..59 and otherwise raises ValueError, returning an exact int (not "
+    "bool) total minutes since midnight equal to hour * 60 + minute; "
+    "format_hhmm(minutes) accepts an exact int (not bool) in inclusive 0..1439 "
+    "(0 and 1439 accepted) or raises ValueError and returns the canonical "
+    "zero-padded two-digit HH:MM str that round-trips with parse_hhmm; "
+    "overlap_minutes(start_a, end_a, start_b, end_b) validates and parses all "
+    "four HH:MM str arguments with parse_hhmm, requires each start strictly "
+    "before end or raises ValueError, and returns the exact int (not bool) "
     "max(0, min(end_a, end_b) - max(start_a, start_b)) overlap minutes, "
-    "returning 0 for disjoint or touching slots and being symmetric when the "
-    "two slot pairs are swapped."
+    "returning 0 for disjoint or touching slots, supporting full-day boundaries "
+    "00:00..23:59, and being symmetric when the two slot pairs are swapped."
 )
 
 _H18_GOLD_TESTS = [{
@@ -692,6 +823,12 @@ def test_sched_examples_and_roundtrip():
     assert format_hhmm(545) == "09:05"
     assert format_hhmm(754) == "12:34"
     assert format_hhmm(1439) == "23:59"
+    class _Str(str):
+        pass
+    assert parse_hhmm(_Str("09:05")) == 545
+    assert type(parse_hhmm(_Str("23:59"))) is int
+    assert format_hhmm(0) == "00:00" and type(format_hhmm(0)) is str
+    assert format_hhmm(1439) == "23:59" and type(format_hhmm(1439)) is str
     for hour in range(24):
         for minute in range(60):
             text = f"{hour:02d}:{minute:02d}"
@@ -699,7 +836,9 @@ def test_sched_examples_and_roundtrip():
             got = parse_hhmm(text)
             assert got == total, text
             assert type(got) is int
-            assert format_hhmm(got) == text, total
+            formatted = format_hhmm(got)
+            assert type(formatted) is str, total
+            assert formatted == text, total
     for m in range(1440):
         assert parse_hhmm(format_hhmm(m)) == m
 
@@ -709,18 +848,21 @@ def test_sched_validation():
         None, 5, True, 3.5, "", "9:05", "009:05", "09:5", "09:05:00",
         "09:051", "09-05", "09x05", "09.05", " 09:05", "09:05 ",
         "24:00", "23:60", "00:60", "-1:00", "+1:00", "ab:cd", "12:3a",
-        "12:3", "1:234", "12:345", "١٢:٣٤", "１２:３４", "12:34\n",
-        b"12:34", ["12:34"],
+        "12:3", "1a:05", "0a:00", "09:0a", "1:234", "12:345",
+        "١٢:٣٤", "１２:３４", "١٢:05", "12:٣٤", "１２:05", "12:３４",
+        "12:34\n", b"12:34", ["12:34"],
     ]
     for bad in bad_parse:
         assert _expect_value_error(parse_hhmm, bad), repr(bad)
-    bad_format = [None, "60", 1.0, True, False, -1, 1440, 9999, 60.0, [60]]
+    bad_format = [None, "60", "00:00", 1.0, True, False, -1, 1440, 9999,
+                  60.0, [60], (1,), object()]
     for bad in bad_format:
         assert _expect_value_error(format_hhmm, bad), repr(bad)
 
 
 def test_overlap_examples_and_validation():
-    assert overlap_minutes("09:00", "10:30", "10:00", "11:00") == 30
+    got = overlap_minutes("09:00", "10:30", "10:00", "11:00")
+    assert got == 30 and type(got) is int
     assert overlap_minutes("10:00", "11:00", "09:00", "10:30") == 30
     assert overlap_minutes("09:00", "12:00", "10:00", "11:00") == 60
     assert overlap_minutes("10:00", "11:00", "09:00", "12:00") == 60
@@ -728,6 +870,23 @@ def test_overlap_examples_and_validation():
     assert overlap_minutes("10:00", "11:00", "09:00", "10:00") == 0
     assert overlap_minutes("09:00", "10:00", "11:00", "12:00") == 0
     assert overlap_minutes("00:00", "23:59", "00:00", "23:59") == 1439
+    full_day = [
+        (("00:00", "23:59", "00:01", "23:59"), 1438),
+        (("00:00", "12:00", "00:00", "23:59"), 720),
+        (("00:00", "23:59", "12:00", "23:59"), 719),
+        (("00:00", "01:00", "23:00", "23:59"), 0),
+        (("23:59", "23:59", "00:00", "00:00"), None),
+    ]
+    for args, expected in full_day:
+        if expected is None:
+            assert _expect_value_error(overlap_minutes, *args), args
+        else:
+            got = overlap_minutes(*args)
+            assert type(got) is int and got == expected, args
+    class _Str(str):
+        pass
+    assert overlap_minutes(_Str("09:00"), _Str("10:30"),
+                           _Str("10:00"), _Str("11:00")) == 30
     for bad in (
         ("09:00", "10:00", "10:00", "11:00x"),
         ("9:00", "10:00", "10:00", "11:00"),
@@ -737,11 +896,17 @@ def test_overlap_examples_and_validation():
         ("09:00", "10:00", "10:00", 1100),
     ):
         assert _expect_value_error(overlap_minutes, *bad), bad
+    base_args = ["09:00", "10:30", "10:00", "11:00"]
+    for idx in range(4):
+        args = list(base_args)
+        args[idx] = "not-a-time"
+        assert _expect_value_error(overlap_minutes, *args), (idx, args)
     for bad in (
         ("10:00", "10:00", "09:00", "11:00"),
         ("10:00", "09:00", "09:00", "11:00"),
         ("09:00", "11:00", "10:00", "10:00"),
         ("09:00", "11:00", "12:00", "11:00"),
+        ("10:00", "09:00", "12:00", "11:00"),
     ):
         assert _expect_value_error(overlap_minutes, *bad), bad
 
@@ -852,6 +1017,86 @@ _H18_MUTATIONS = [
      "edits": [{"path": "schedpkg/timeparse.py",
                 "find": 'return "0" <= ch <= "9"',
                 "replace": "return ch.isdigit()"}]},
+    {"description": "reject str-subclass text values",
+     "edits": [{"path": "schedpkg/timeparse.py",
+                "find": "if not isinstance(text, str):",
+                "replace": "if type(text) is not str:"}]},
+    {"description": "raise TypeError for malformed HH:MM format",
+     "edits": [{"path": "schedpkg/timeparse.py",
+                "find": 'raise ValueError("text must have format HH:MM")',
+                "replace": 'raise TypeError("text must have format HH:MM")'}]},
+    {"description": "validate ASCII digits only in the hour field",
+     "edits": [{"path": "schedpkg/timeparse.py",
+                "find": '    for ch in hour_text + minute_text:\n        if not _is_ascii_digit(ch):\n            raise ValueError("text must contain ASCII digits")',
+                "replace": '    for ch in hour_text:\n        if not _is_ascii_digit(ch):\n            raise ValueError("text must contain ASCII digits")'}]},
+    {"description": "validate ASCII digits only in the minute field",
+     "edits": [{"path": "schedpkg/timeparse.py",
+                "find": '    for ch in hour_text + minute_text:\n        if not _is_ascii_digit(ch):\n            raise ValueError("text must contain ASCII digits")',
+                "replace": '    for ch in minute_text:\n        if not _is_ascii_digit(ch):\n            raise ValueError("text must contain ASCII digits")'}]},
+    {"description": "swap parsed hour and minute fields",
+     "edits": [{"path": "schedpkg/timeparse.py",
+                "find": "    hour_text = text[:2]\n    minute_text = text[3:]",
+                "replace": "    hour_text = text[3:]\n    minute_text = text[:2]"}]},
+    {"description": "swap hour and minute terms in the parse formula",
+     "edits": [{"path": "schedpkg/timeparse.py",
+                "find": "return hour * 60 + minute",
+                "replace": "return minute * 60 + hour"}]},
+    {"description": "reject hour/minute range only when both are out of range",
+     "edits": [{"path": "schedpkg/timeparse.py",
+                "find": "if hour > 23 or minute > 59:",
+                "replace": "if hour > 23 and minute > 59:"}]},
+    {"description": "parse_hhmm returns a string instead of an int",
+     "edits": [{"path": "schedpkg/timeparse.py",
+                "find": "return hour * 60 + minute",
+                "replace": "return str(hour * 60 + minute)"}]},
+    {"description": "raise TypeError instead of ValueError for bool or non-int format minutes",
+     "edits": [{"path": "schedpkg/timeparse.py",
+                "find": '    if isinstance(minutes, bool) or not isinstance(minutes, int):\n        raise ValueError("minutes must be an int in 0..1439")',
+                "replace": '    if isinstance(minutes, bool) or not isinstance(minutes, int):\n        raise TypeError("minutes must be an int in 0..1439")'}]},
+    {"description": "raise TypeError instead of ValueError for out-of-range format minutes",
+     "edits": [{"path": "schedpkg/timeparse.py",
+                "find": '    if minutes < 0 or minutes > 1439:\n        raise ValueError("minutes must be an int in 0..1439")',
+                "replace": '    if minutes < 0 or minutes > 1439:\n        raise TypeError("minutes must be an int in 0..1439")'}]},
+    {"description": "reject zero minutes in format_hhmm",
+     "edits": [{"path": "schedpkg/timeparse.py",
+                "find": "if minutes < 0 or minutes > 1439:",
+                "replace": "if minutes <= 0 or minutes > 1439:"}]},
+    {"description": "reject 1439 minutes in format_hhmm",
+     "edits": [{"path": "schedpkg/timeparse.py",
+                "find": "if minutes < 0 or minutes > 1439:",
+                "replace": "if minutes < 0 or minutes >= 1439:"}]},
+    {"description": "format_hhmm returns integer digits instead of a string",
+     "edits": [{"path": "schedpkg/timeparse.py",
+                "find": 'return f"{hour:02d}:{minute:02d}"',
+                "replace": "return hour * 100 + minute"}]},
+    {"description": "parse first slot end from second slot end",
+     "edits": [{"path": "schedpkg/slots.py",
+                "find": "a_end = parse_hhmm(end_a)",
+                "replace": "a_end = parse_hhmm(end_b)"}]},
+    {"description": "parse second slot end from first slot end",
+     "edits": [{"path": "schedpkg/slots.py",
+                "find": "b_end = parse_hhmm(end_b)",
+                "replace": "b_end = parse_hhmm(end_a)"}]},
+    {"description": "parse first slot start from second slot start",
+     "edits": [{"path": "schedpkg/slots.py",
+                "find": "a_start = parse_hhmm(start_a)",
+                "replace": "a_start = parse_hhmm(start_b)"}]},
+    {"description": "require both slots reversed before rejecting ordering",
+     "edits": [{"path": "schedpkg/slots.py",
+                "find": "if a_start >= a_end or b_start >= b_end:",
+                "replace": "if a_start >= a_end and b_start >= b_end:"}]},
+    {"description": "raise TypeError instead of ValueError for invalid slot ordering",
+     "edits": [{"path": "schedpkg/slots.py",
+                "find": 'raise ValueError("each slot must have start strictly before end")',
+                "replace": 'raise TypeError("each slot must have start strictly before end")'}]},
+    {"description": "overlap_minutes returns a float",
+     "edits": [{"path": "schedpkg/slots.py",
+                "find": "return max(0, min(a_end, b_end) - max(a_start, b_start))",
+                "replace": "return float(max(0, min(a_end, b_end) - max(a_start, b_start)))"}]},
+    {"description": "overlap_minutes returns a string",
+     "edits": [{"path": "schedpkg/slots.py",
+                "find": "return max(0, min(a_end, b_end) - max(a_start, b_start))",
+                "replace": "return str(max(0, min(a_end, b_end) - max(a_start, b_start)))"}]},
 ]
 
 _H18_CASE = {
@@ -864,9 +1109,9 @@ _H18_CASE = {
     "required_files": ["schedpkg/timeparse.py", "schedpkg/slots.py"],
     "spec": [
         "Create schedpkg/timeparse.py exposing parse_hhmm(text) and format_hhmm(minutes), and schedpkg/slots.py exposing overlap_minutes(start_a, end_a, start_b, end_b).",
-        "parse_hhmm requires a str of exactly 5 characters matching HH:MM where HH is two ASCII digits 00..23 and MM is two ASCII digits 00..59, otherwise raising ValueError; it returns the int minutes since midnight equal to hour * 60 + minute.",
-        "format_hhmm requires an int (not bool) in 0..1439, otherwise raising ValueError, and returns the canonical zero-padded two-digit HH:MM string such that parse_hhmm(format_hhmm(m)) round-trips to m.",
-        "overlap_minutes parses all four HH:MM strings and requires each slot start strictly before its end, otherwise raising ValueError; it returns max(0, min(end_a, end_b) - max(start_a, start_b)) as an int overlap in minutes, which is 0 for disjoint or touching slots and is symmetric in the two slots.",
+        "parse_hhmm requires a str (including str subclasses) of exactly 5 characters matching HH:MM where HH is two ASCII digits 00..23 and MM is two ASCII digits 00..59, otherwise raising ValueError; it returns the exact int (not bool) minutes since midnight equal to hour * 60 + minute.",
+        "format_hhmm requires an int (not bool) in 0..1439 with both 0 and 1439 accepted inclusively, otherwise raising ValueError, and returns the canonical zero-padded two-digit HH:MM str such that parse_hhmm(format_hhmm(m)) round-trips to m.",
+        "overlap_minutes parses all four HH:MM str arguments with parse_hhmm and requires each slot start strictly before its end, otherwise raising ValueError; it returns max(0, min(end_a, end_b) - max(start_a, start_b)) as an exact int (not bool) overlap in minutes, which is 0 for disjoint or touching slots, supports full-day boundaries from 00:00 to 23:59, and is symmetric in the two slots.",
     ],
     "visible_tests": [{"rel": "tests/test_visible_h18_sched.py",
                        "code": _H18_VISIBLE}],
@@ -1045,18 +1290,18 @@ _H19_CONTRACT = {
             "module": "graphpkg.dag", "symbol": "topological_order",
             "kind": "function", "signature": "topological_order(nodes, edges)",
             "parameters": {
-                "nodes": "list or tuple of unique non-empty str node names; empty allowed",
-                "edges": "list or tuple of distinct (before, after) 2-element list/tuple pairs of known node str names, no self-edges",
+                "nodes": "list or tuple of unique non-empty str node names (str subclasses accepted); empty allowed",
+                "edges": "list or tuple of distinct (before, after) 2-element list/tuple pairs of known node str names (str subclasses accepted), no self-edges",
             },
-            "returns": "new list of node strings in lexicographically smallest topological order",
+            "returns": "new list of node strings (never the input nodes alias) in lexicographically smallest topological order using ordinary Python str code-point ordering",
             "raises": ["ValueError: invalid nodes/edges, unknown nodes, duplicate nodes/edges, self-edges, or a cycle"],
             "behavior": [
-                "nodes must be a list or tuple of unique non-empty strings and edges must be a list or tuple of distinct 2-element list/tuple pairs of strings naming known nodes with no self-edges, otherwise raises ValueError",
-                "rejects duplicate edges, unknown edge endpoints, and self-edges with ValueError",
-                "returns a new list of all nodes in a topological order where every edge's before appears earlier than its after",
-                "when multiple nodes have indegree zero, repeatedly selects the lexicographically smallest available node so the result is deterministic",
-                "raises ValueError when the graph contains a cycle and returns [] for empty nodes; includes isolated nodes in lexicographic order",
-                "does not mutate the input nodes or edges",
+                "nodes must be a list or tuple of unique non-empty strings (str subclasses accepted) and edges must be a list or tuple of distinct 2-element list/tuple pairs of strings naming known nodes (str subclasses accepted) with no self-edges, otherwise raises ValueError",
+                "rejects duplicate nodes, duplicate edges, unknown edge endpoints, and self-edges with ValueError",
+                "returns a new list (never an alias of the input nodes list) of all nodes in a topological order where every edge's before appears earlier than its after",
+                "when multiple nodes have indegree zero, repeatedly selects the lexicographically smallest available node using ordinary Python str code-point ordering so the result is deterministic and independent of edge order",
+                "raises ValueError when the graph contains a cycle and returns [] for empty nodes; includes isolated and multi-character nodes in lexicographic order",
+                "does not mutate the input nodes, input edges, inner edge lists, or edge order",
             ],
             "testability": "pure in-memory function; no I/O",
         },
@@ -1066,15 +1311,18 @@ _H19_CONTRACT = {
 
 _H19_INVARIANT = (
     "topological_order(nodes, edges) in graphpkg.dag requires nodes to be a list "
-    "or tuple of unique non-empty str names and edges to be a list or tuple of "
-    "distinct 2-element list/tuple pairs (before, after) whose endpoints are "
-    "known nodes and not self-edges, otherwise raising ValueError; it returns a "
-    "new list containing every node in a valid topological order where each "
-    "edge's before appears earlier than its after, resolving ties by repeatedly "
-    "choosing the lexicographically smallest available node with indegree zero; "
-    "a cycle raises ValueError, duplicate edges or unknown endpoints are "
-    "rejected, empty nodes return [], isolated nodes are included, and the input "
-    "nodes and edges are not mutated."
+    "or tuple of unique non-empty str names (str subclasses accepted) and edges "
+    "to be a list or tuple of distinct 2-element list/tuple pairs (before, after) "
+    "whose endpoints are known node str names (str subclasses accepted) and not "
+    "self-edges, otherwise raising ValueError; it returns a new list (never the "
+    "input nodes list alias) containing every node in a valid topological order "
+    "where each edge's before appears earlier than its after, resolving ties by "
+    "repeatedly choosing the lexicographically smallest available node with "
+    "indegree zero using ordinary Python str code-point ordering; a cycle raises "
+    "ValueError, duplicate nodes or duplicate edges or unknown endpoints or "
+    "self-edges are rejected, empty nodes return [], isolated and "
+    "multi-character nodes are included, edge order does not affect the result, "
+    "and the input nodes and edges including inner edge lists are not mutated."
 )
 
 _H19_GOLD_TESTS = [{
@@ -1142,6 +1390,52 @@ def test_topological_order_examples():
         "a", "b", "c"]
     assert topological_order(("b", "a", "c"), [("a", "c")]) == [
         "a", "b", "c"]
+    assert topological_order(["a10", "a2", "aa", "ab", "b", "B"], []) == [
+        "B", "a10", "a2", "aa", "ab", "b"]
+    class _Str(str):
+        pass
+    sub_nodes = [_Str("b"), "a", _Str("c")]
+    sub_out = topological_order(sub_nodes, [])
+    assert sub_out == ["a", "b", "c"]
+    assert all(isinstance(x, str) for x in sub_out)
+    assert topological_order(
+        ["a", "b", "c"], [(_Str("a"), _Str("c")), ("b", "c")]) == [
+            "a", "b", "c"]
+
+
+def test_topological_order_larger_graph_and_edge_order():
+    nodes = ["setup", "fetch", "compile", "test", "package", "deploy",
+             "lint", "docs", "v2", "v10"]
+    edges = [["setup", "fetch"], ("setup", "lint"), ("fetch", "compile"),
+             ("lint", "compile"), ("compile", "test"), ("compile", "package"),
+             ("test", "package"), ("package", "deploy"), ("docs", "package"),
+             ("v2", "deploy"), ("v10", "deploy")]
+    nodes_snap = list(nodes)
+    edges_snap = [list(e) if isinstance(e, list) else e for e in edges]
+    expected = _reference(nodes, edges)
+    got = topological_order(nodes, edges)
+    assert got == expected
+    assert isinstance(got, list)
+    assert sorted(got) == sorted(nodes)
+    pos = {n: i for i, n in enumerate(got)}
+    assert all(pos[a] < pos[b] for a, b in edges)
+    assert nodes == nodes_snap
+    assert [list(e) if isinstance(e, list) else e for e in edges] == edges_snap
+    assert edges[0] == ["setup", "fetch"]
+    assert topological_order(
+        nodes, list(reversed(edges))) == expected
+    assert topological_order(
+        tuple(nodes), tuple(tuple(e) for e in edges)) == expected
+    sorted_nodes = ["a", "b", "c"]
+    sorted_snap = list(sorted_nodes)
+    out = topological_order(sorted_nodes, [("a", "b")])
+    assert out == ["a", "b", "c"]
+    assert out is not sorted_nodes
+    out.append("tamper")
+    assert sorted_nodes == sorted_snap
+    empty = []
+    empty_out = topological_order(empty, [])
+    assert empty_out == [] and empty_out is not empty
 
 
 def test_topological_order_validation_and_immutability():
@@ -1157,13 +1451,15 @@ def test_topological_order_validation_and_immutability():
     assert all(isinstance(x, str) for x in out)
     assert out is not nodes
     bad_nodes = [None, "ab", 5, {"a": 1}, [""], [None], [1], [True],
-                 [b"a"], [["a"]], ["a", "a"], ("a", "a")]
+                 [b"a"], [["a"]], ["a", "a"], ("a", "a"), ["a", "a", "b"]]
     for bad in bad_nodes:
         assert _expect_value_error(topological_order, bad, []), repr(bad)
     bad_edges = [
-        None, "ab", 5, {"a": "b"}, {("a", "b")}, [("a",)],
+        None, "ab", 5, {"a": "b"}, {("a", "b")}, ["ab"],
+        [{"a": "b", "b": "a"}], [("a",)],
         [("a", "b", "c")], [(1, "a")], [("a", 2)], [("a", "z")],
-        [("z", "a")], [("a", "a")], [("a", "b"), ("a", "b")],
+        [("z", "a")], [("a", "a")], [("a", "b"), ("b", "b")],
+        [("a", "b"), ("a", "b")],
         [("a", ["b"])], [["a"]], [("a", "b"), ("c", "d")],
     ]
     for bad in bad_edges:
@@ -1282,6 +1578,58 @@ _H19_MUTATIONS = [
      "edits": [{"path": "graphpkg/dag.py",
                 "find": "    ready = [node for node in node_set if indegree[node] == 0]",
                 "replace": "    ready = [node for node in node_set if indegree[node] == 0 and outgoing[node]]"}]},
+    {"description": "ignore self-edges instead of rejecting them",
+     "edits": [{"path": "graphpkg/dag.py",
+                "find": '        if before == after:\n            raise ValueError("self edges are not allowed")',
+                "replace": "        if before == after:\n            continue"}]},
+    {"description": "accept string edge items of length two",
+     "edits": [{"path": "graphpkg/dag.py",
+                "find": '        if not isinstance(item, (list, tuple)) or len(item) != 2:\n            raise ValueError("each edge must be a (before, after) pair")\n        before, after = item',
+                "replace": '        if not isinstance(item, (list, tuple, str)) or len(item) != 2:\n            raise ValueError("each edge must be a (before, after) pair")\n        before, after = item'}]},
+    {"description": "accept dict edge items with two keys",
+     "edits": [{"path": "graphpkg/dag.py",
+                "find": '        if not isinstance(item, (list, tuple)) or len(item) != 2:\n            raise ValueError("each edge must be a (before, after) pair")\n        before, after = item',
+                "replace": '        if not isinstance(item, (list, tuple, dict)) or len(item) != 2:\n            raise ValueError("each edge must be a (before, after) pair")\n        before, after = item'}]},
+    {"description": "reverse edge direction by swapping before and after",
+     "edits": [{"path": "graphpkg/dag.py",
+                "find": "        before, after = item",
+                "replace": "        after, before = item"}]},
+    {"description": "validate unknown endpoints only when both endpoints are unknown",
+     "edits": [{"path": "graphpkg/dag.py",
+                "find": "if before not in node_set or after not in node_set:",
+                "replace": "if before not in node_set and after not in node_set:"}]},
+    {"description": "initialize every node indegree to one",
+     "edits": [{"path": "graphpkg/dag.py",
+                "find": "indegree = {node: 0 for node in node_set}",
+                "replace": "indegree = {node: 1 for node in node_set}"}]},
+    {"description": "break ready-node ties by input node order instead of lexicographic order",
+     "edits": [{"path": "graphpkg/dag.py",
+                "find": "        node = heapq.heappop(ready)",
+                "replace": "        node = next(n for n in nodes if n in ready)\n        ready.remove(node)"}]},
+    {"description": "break ready-node ties by node length before lexicographic order",
+     "edits": [{"path": "graphpkg/dag.py",
+                "find": "        node = heapq.heappop(ready)",
+                "replace": "        node = min(ready, key=lambda n: (len(n), n))\n        ready.remove(node)"}]},
+    {"description": "raise TypeError instead of ValueError for duplicate nodes",
+     "edits": [{"path": "graphpkg/dag.py",
+                "find": '        if node in seen:\n            raise ValueError("nodes must be unique")',
+                "replace": '        if node in seen:\n            raise TypeError("nodes must be unique")'}]},
+    {"description": "return the input nodes list alias when it matches the result",
+     "edits": [{"path": "graphpkg/dag.py",
+                "find": "    return order",
+                "replace": "    if isinstance(nodes, list) and order == nodes:\n        return nodes\n    return order"}]},
+    {"description": "clear inner list edge pairs as a side effect",
+     "edits": [{"path": "graphpkg/dag.py",
+                "find": "        before, after = item",
+                "replace": "        before, after = item\n        if isinstance(item, list):\n            item.clear()"}]},
+    {"description": "reject str-subclass node names",
+     "edits": [{"path": "graphpkg/dag.py",
+                "find": "if not isinstance(node, str) or not node:",
+                "replace": "if type(node) is not str or not node:"}]},
+    {"description": "reject str-subclass edge endpoints",
+     "edits": [{"path": "graphpkg/dag.py",
+                "find": "if not isinstance(before, str) or not isinstance(after, str):",
+                "replace": "if type(before) is not str or type(after) is not str:"}]},
 ]
 
 _H19_CASE = {
@@ -1294,10 +1642,10 @@ _H19_CASE = {
     "required_files": ["graphpkg/dag.py"],
     "spec": [
         "Create graphpkg/dag.py exposing function topological_order(nodes, edges).",
-        "nodes must be a list or tuple of unique non-empty strings (an empty nodes list or tuple is allowed); edges must be a list or tuple of distinct 2-element list or tuple pairs (before, after) whose endpoints are strings among nodes and are not self-edges; otherwise raise ValueError.",
-        "Return a new list of all node strings in a valid topological order where every edge's before appears earlier than its after, breaking ties by repeatedly selecting the lexicographically smallest available node with indegree zero.",
-        "If the graph contains a cycle, raise ValueError; duplicate edges, unknown endpoints, and self-edges are rejected rather than ignored.",
-        "Empty nodes returns [], isolated nodes are included in lexicographic order, and the input nodes and edges are not mutated.",
+        "nodes must be a list or tuple of unique non-empty strings (str subclasses accepted; an empty nodes list or tuple is allowed); edges must be a list or tuple of distinct 2-element list or tuple pairs (before, after) whose endpoints are strings that are known nodes among the nodes (str subclasses accepted) and are not self-edges; otherwise raise ValueError.",
+        "Return a new list (never the input nodes list alias) of every node string in a valid topological order where every node appears and every edge's before appears earlier than its after, breaking ties by repeatedly selecting the lexicographically smallest available node with indegree zero using ordinary Python str (Unicode code point) lexicographic ordering.",
+        "If the graph contains a cycle, raise ValueError; duplicate nodes or duplicate edges, unknown endpoints, and self-edges are rejected rather than ignored.",
+        "Empty nodes returns [], isolated and multi-character labels are included in lexicographic order, edge order does not affect the result, and the input nodes and edges (including inner edge lists) are not mutated.",
     ],
     "visible_tests": [{"rel": "tests/test_visible_h19_topo.py",
                        "code": _H19_VISIBLE}],
@@ -1415,16 +1763,17 @@ _H20_CONTRACT = {
             "module": "bankpkg.money", "symbol": "parse_cents",
             "kind": "function", "signature": "parse_cents(text)",
             "parameters": {
-                "text": "non-empty str amount with optional leading '$', integer part 0 or nonzero-leading ASCII digits, optional '.' plus exactly two ASCII digits",
+                "text": "non-empty str (including str subclasses) amount with optional at most one leading ASCII '$' (U+0024), integer part 0 or nonzero-leading ASCII digits, optional '.' plus exactly two ASCII digits",
             },
-            "returns": "int cents equal to dollars * 100 + cents, with 00 cents when no fraction",
+            "returns": "exact int (not bool) cents equal to dollars * 100 + cents, with 00 cents when no fraction",
             "raises": ["ValueError: non-str, empty, or text not matching the strict dollar amount grammar"],
             "behavior": [
-                "requires a non-empty str with an optional leading '$' dollar sign; otherwise raises ValueError",
-                "integer part is either the single digit 0 or a nonzero ASCII digit followed by zero or more ASCII digits, so leading zeros such as 00 or 01 are rejected",
+                "accepts exactly one positional argument and raises TypeError for missing or extra arguments",
+                "requires a non-empty str (including str subclasses) with at most one optional leading ASCII '$' dollar sign (U+0024); repeated '$$', fullwidth dollar signs, and other symbols raise ValueError",
+                "integer part is either the single digit 0 or a nonzero ASCII digit followed by zero or more ASCII digits, so leading zeros such as 00 or 01 are rejected and fullwidth or non-ASCII digits are rejected",
                 "optional fractional part is '.' followed by exactly two ASCII digits, contributing cents; missing fraction means 00 cents",
-                "rejects commas, signs such as '-' or '+', whitespace, non-ASCII digits, and any other characters with ValueError",
-                "returns the int cents equal to dollars * 100 + cents; '0', '$0', '0.00', and '$0.00' return 0 and '0.01' returns 1",
+                "rejects commas, signs such as '-' or '+', whitespace including spaces, tabs, newlines, and carriage returns, non-ASCII digits, and any other characters or trailing content with ValueError",
+                "returns the exact int (not bool) cents equal to dollars * 100 + cents; '0', '$0', '0.00', and '$0.00' are valid and return 0 and '0.01' returns 1",
             ],
             "testability": "pure in-memory function; no I/O",
         },
@@ -1433,21 +1782,26 @@ _H20_CONTRACT = {
 }
 
 _H20_INVARIANT = (
-    "parse_cents(text) requires a non-empty str with an optional leading '$' "
-    "dollar sign and otherwise raises ValueError; after the optional '$' the "
-    "integer part is either the single digit 0 or a nonzero ASCII digit followed "
-    "by zero or more ASCII digits with no leading zeros, plus an optional "
-    "fractional part of '.' followed by exactly two ASCII digits; commas, signs, "
-    "whitespace, non-ASCII digits, and other characters are rejected with "
-    "ValueError, and the function returns an int equal to dollars * 100 + cents "
-    "(00 cents when absent), so 0, $0, 0.00, and $0.00 return 0 while 0.01 "
-    "returns 1."
+    "parse_cents(text) accepts exactly one argument (missing or extra arguments "
+    "raise TypeError) and requires a non-empty str (including str subclasses) "
+    "with at most one optional leading ASCII '$' dollar sign (U+0024; repeated "
+    "'$$' and fullwidth dollar signs are rejected) and otherwise raises "
+    "ValueError; after the optional '$' the integer part is either the single "
+    "digit 0 or a nonzero ASCII digit followed by zero or more ASCII digits with "
+    "no leading zeros, plus an optional fractional part of '.' followed by "
+    "exactly two ASCII digits; commas, signs, whitespace such as spaces, tabs, "
+    "newlines, and carriage returns, non-ASCII or fullwidth digits, and other "
+    "characters are rejected with ValueError, and the function returns an exact "
+    "int (not bool) equal to dollars * 100 + cents (00 cents when absent), so 0, "
+    "$0, 0.00, and $0.00 are valid and return 0 while 0.01 returns 1."
 )
 
 _H20_GOLD_TESTS = [{
     "name": "test_parse_cents_black_box",
     "kind": "property",
     "code": r'''\
+import random
+
 from bankpkg.money import parse_cents
 
 
@@ -1459,9 +1813,18 @@ def _expect_value_error(value):
     return False
 
 
+def _expect_type_error(fn, *args, **kwargs):
+    try:
+        fn(*args, **kwargs)
+    except TypeError:
+        return True
+    return False
+
+
 def test_parse_cents_examples_and_matrix():
     assert parse_cents("0") == 0
     assert parse_cents("$0") == 0
+    assert type(parse_cents("$0")) is int
     assert parse_cents("0.00") == 0
     assert parse_cents("$0.00") == 0
     assert parse_cents("0.01") == 1
@@ -1486,6 +1849,36 @@ def test_parse_cents_examples_and_matrix():
                 assert type(got) is int
 
 
+def test_parse_cents_subclass_arity_and_randomized():
+    class _Str(str):
+        pass
+    assert parse_cents(_Str("$12.34")) == 1234
+    assert parse_cents(_Str("0")) == 0
+    assert parse_cents(_Str("7.05")) == 705
+    assert type(parse_cents(_Str("$0"))) is int
+    assert _expect_value_error(_Str("bad"))
+    assert _expect_type_error(parse_cents)
+    assert _expect_type_error(parse_cents, "1", 2)
+    assert _expect_type_error(parse_cents, "1", default=0)
+    rng = random.Random(12345)
+    for _ in range(250):
+        dollars = rng.choice([0, 1, 9, 10, 42, 99, 100, 123, 999, 100000,
+                              rng.randrange(1, 10 ** 12)])
+        dollars_text = "0" if dollars == 0 else str(dollars)
+        cents = rng.choice([None, 0, 1, 9, 10, 50, 99,
+                            rng.randrange(0, 100)])
+        prefix = "$" if rng.randrange(2) else ""
+        if cents is None:
+            text = prefix + dollars_text
+            expected = dollars * 100
+        else:
+            text = f"{prefix}{dollars_text}.{cents:02d}"
+            expected = dollars * 100 + cents
+        got = parse_cents(text)
+        assert type(got) is int, text
+        assert got == expected, text
+
+
 def test_parse_cents_validation():
     bad = (
         None, 5, True, 3.5, b"12.34", ["12.34"], {"12": 34},
@@ -1493,8 +1886,13 @@ def test_parse_cents_validation():
         "01", "00", "000", "01.00", "00.00", "012.34",
         "-1", "-1.00", "+1", "+0.50", "1,000", "12,34", "$1,000.00",
         " 1.00", "1.00 ", "$ 1.00", "1.00$", "1$", "$$1", "$-1",
-        "$+1", "1.2a", "1e2", "NaN", "Infinity", "١٢.٣٤", "１２.３４",
-        "12.34\n", "12.34\r", "1..00", "1.2.3", "$.50", "$0.",
+        "$+1", "1.2a", "1e2", "NaN", "Infinity", "abc", "$abc", "1.00x",
+        "١٢.٣٤", "１２.３４", "١٢.34", "12.٣٤", "１2.34", "12.３４",
+        "＄12.34", "＄0", "＄ 1", "＄", "﹩1",
+        "12.34\n", "12.34\r", "\n12.34", "\r12.34", "12.34\r\n",
+        "\t12.34", "12.34\t", "12.34\n\t", "\v12.34", "12.34\v",
+        "12.34\f", "12.34 \t", "12 .34", "12. 34",
+        "1..00", "1.2.3", "$.50", "$0.",
         "0" * 2 + "1.00",
     )
     for value in bad:
@@ -1567,10 +1965,6 @@ _H20_MUTATIONS = [
      "edits": [{"path": "bankpkg/money.py",
                 "find": "match = _PATTERN.fullmatch(text)",
                 "replace": "match = _PATTERN.match(text)"}]},
-    {"description": "allow repeated zero digits in the integer part",
-     "edits": [{"path": "bankpkg/money.py",
-                "find": r'(0|[1-9][0-9]*)',
-                "replace": r'(0+|[1-9][0-9]*)'}]},
     {"description": "reject the valid amount zero",
      "edits": [{"path": "bankpkg/money.py",
                 "find": r'(0|[1-9][0-9]*)',
@@ -1583,6 +1977,58 @@ _H20_MUTATIONS = [
      "edits": [{"path": "bankpkg/money.py",
                 "find": "return dollars * 100 + cents",
                 "replace": "return dollars * 10 + cents"}]},
+    {"description": "swap the dollars and cents regex capture groups",
+     "edits": [{"path": "bankpkg/money.py",
+                "find": '    dollars = int(match.group(1))\n    cents = int(match.group(2) or "0")',
+                "replace": '    dollars = int(match.group(2) or "0")\n    cents = int(match.group(1))'}]},
+    {"description": "extract cents from the dollars regex group",
+     "edits": [{"path": "bankpkg/money.py",
+                "find": '    cents = int(match.group(2) or "0")',
+                "replace": '    cents = int(match.group(1))'}]},
+    {"description": "return a bool instead of int cents",
+     "edits": [{"path": "bankpkg/money.py",
+                "find": "return dollars * 100 + cents",
+                "replace": "return bool(dollars * 100 + cents)"}]},
+    {"description": "return a string instead of int cents",
+     "edits": [{"path": "bankpkg/money.py",
+                "find": "return dollars * 100 + cents",
+                "replace": "return str(dollars * 100 + cents)"}]},
+    {"description": "allow a trailing newline in the amount pattern",
+     "edits": [{"path": "bankpkg/money.py",
+                "find": r'_PATTERN = re.compile(r"\$?(0|[1-9][0-9]*)(?:\.([0-9]{2}))?")',
+                "replace": r'_PATTERN = re.compile(r"\$?(0|[1-9][0-9]*)(?:\.([0-9]{2}))?\n?")'}]},
+    {"description": "accept a fullwidth dollar sign instead of ASCII only",
+     "edits": [{"path": "bankpkg/money.py",
+                "find": r'_PATTERN = re.compile(r"\$?(0|[1-9][0-9]*)(?:\.([0-9]{2}))?")',
+                "replace": r'_PATTERN = re.compile(r"[$＄]?(0|[1-9][0-9]*)(?:\.([0-9]{2}))?")'}]},
+    {"description": "reject the valid amount $0 specifically",
+     "edits": [{"path": "bankpkg/money.py",
+                "find": "    match = _PATTERN.fullmatch(text)",
+                "replace": '    if text == "$0":\n        raise ValueError("text must be a valid dollar amount")\n    match = _PATTERN.fullmatch(text)'}]},
+    {"description": "crash instead of defaulting missing fractional cents to zero",
+     "edits": [{"path": "bankpkg/money.py",
+                "find": '    cents = int(match.group(2) or "0")',
+                "replace": "    cents = int(match.group(2))"}]},
+    {"description": "accept an extra positional argument in parse_cents",
+     "edits": [{"path": "bankpkg/money.py",
+                "find": "def parse_cents(text):",
+                "replace": "def parse_cents(text, extra=None):"}]},
+    {"description": "reject str-subclass text values",
+     "edits": [{"path": "bankpkg/money.py",
+                "find": "if not isinstance(text, str) or not text:",
+                "replace": "if type(text) is not str or not text:"}]},
+    {"description": "skip the match-None error guard",
+     "edits": [{"path": "bankpkg/money.py",
+                "find": '    if match is None:\n        raise ValueError("text must be a valid dollar amount")',
+                "replace": '    if False:\n        raise ValueError("text must be a valid dollar amount")'}]},
+    {"description": "return zero instead of raising for invalid grammar",
+     "edits": [{"path": "bankpkg/money.py",
+                "find": '    if match is None:\n        raise ValueError("text must be a valid dollar amount")',
+                "replace": "    if match is None:\n        return 0"}]},
+    {"description": "always add one extra cent to the result",
+     "edits": [{"path": "bankpkg/money.py",
+                "find": "return dollars * 100 + cents",
+                "replace": "return dollars * 100 + cents + 1"}]},
 ]
 
 _H20_CASE = {
@@ -1594,11 +2040,11 @@ _H20_CASE = {
     "target": "bankpkg.money:parse_cents",
     "required_files": ["bankpkg/money.py"],
     "spec": [
-        "Create bankpkg/money.py exposing function parse_cents(text).",
-        "text must be a non-empty str, optionally starting with a single '$'; otherwise raise ValueError.",
-        "After the optional '$', the integer part is either the single digit 0 or a nonzero ASCII digit followed by zero or more ASCII digits (no leading zeros and no commas or signs), and an optional fractional part is '.' followed by exactly two ASCII digits.",
-        "No other characters, whitespace, or trailing content is allowed; anything not matching this grammar raises ValueError.",
-        "Return an int number of cents equal to dollars * 100 + cents (with 00 cents when the fractional part is absent); all outputs are ints, and 0, $0, 0.00, and $0.00 return 0.",
+        "Create bankpkg/money.py exposing function parse_cents(text), which accepts exactly one argument and raises TypeError for missing or extra arguments.",
+        "text must be a non-empty str (including str subclasses), optionally starting with at most one single ASCII '$' dollar sign (U+0024; repeated '$$' and fullwidth or other dollar-like symbols are rejected); otherwise raise ValueError.",
+        "After the optional ASCII '$', the integer part is either the single digit 0 or a nonzero ASCII digit followed by zero or more ASCII digits (no leading zeros and no commas or signs; fullwidth or non-ASCII digits are rejected), and an optional fractional part is '.' followed by exactly two ASCII digits.",
+        "No other characters, whitespace (including spaces, tabs, newlines, and carriage returns), or trailing content is allowed; anything not matching this grammar raises ValueError.",
+        "Return an exact int (not bool) number of cents equal to dollars * 100 + cents (with 00 cents when the fractional part is absent); all outputs are exact ints (not bool), and 0, $0, 0.00, and $0.00 are valid and return 0 while 0.01 returns 1.",
     ],
     "visible_tests": [{"rel": "tests/test_visible_h20_money.py",
                        "code": _H20_VISIBLE}],

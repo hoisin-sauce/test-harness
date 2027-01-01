@@ -113,6 +113,7 @@ _H1_CONTRACT = {
          "behavior": [
              "stores the most recent capacity pushed items",
              "rejects invalid capacity with ValueError",
+             "capacity may be passed positionally or by keyword; no public capacity attribute is required and exception message text is not graded",
          ],
          "testability": "pure in-memory object; no I/O"},
         {"module": "queuepkg.window", "symbol": "RecentWindow.push",
@@ -151,6 +152,7 @@ _CASES.append({
         "capacity must be an int (not bool) >= 1, otherwise raise ValueError; the window starts empty.",
         "push(item) appends item, drops the oldest item when the window exceeds capacity, and returns None.",
         "items() returns a fresh list copy ordered oldest to newest; mutating the returned list does not affect the window, and pushes beyond capacity never exceed capacity or change earlier snapshots.",
+        "capacity may also be passed by keyword; no extra public aliases or public capacity attribute are required, and exception message text is not graded.",
     ],
     "visible_tests": [{"rel": "tests/test_visible_h1_recent_window.py",
                        "code": _H1_VISIBLE}],
@@ -240,6 +242,7 @@ _H2_CONTRACT = {
              "validates ints (not bools) and ranges: cents >= 0, percent in 0..100, minimum >= 0, otherwise ValueError",
              "subtracts floor(cents * percent // 100) using integer floor division from cents",
              "returns max(minimum, discounted) with default minimum 0; the minimum floor always applies, so percent 0 returns max(minimum, cents) and percent 100 returns minimum",
+             "minimum is keyword-only so passing a third positional argument raises TypeError; the result is always an exact int (not bool or float), and exception message text is not graded",
          ],
          "testability": "pure in-memory function"},
     ],
@@ -258,6 +261,7 @@ _CASES.append({
         "cents and minimum must be ints (not bools) >= 0, and percent must be an int (not bool) in 0..100; otherwise raise ValueError.",
         "The discount subtracts cents * percent // 100 (integer floor) from cents and returns max(minimum, discounted) as an int for every valid percentage.",
         "minimum defaults to 0; the minimum floor always applies, so percent 0 returns max(minimum, cents) and percent 100 returns minimum (including when minimum > cents).",
+        "minimum is keyword-only (a third positional argument raises TypeError); the result is always an exact int (not bool or float), and exception message text is not graded.",
     ],
     "visible_tests": [{"rel": "tests/test_visible_h2_discount.py",
                        "code": _H2_VISIBLE}],
@@ -353,6 +357,7 @@ _H3_CONTRACT = {
              "rejects non-str text and max_len that is not None or int (not bool) >= 1 with ValueError",
              "lowercases text, replaces every run of non-alphanumeric characters with one hyphen, and strips leading/trailing hyphens",
              "truncates the slug to at most max_len characters and removes any trailing hyphen left by truncation; default max_len is None",
+             "alphanumeric uses Python str.isalnum() semantics (Unicode-aware) and lowercasing uses str.lower() rather than str.casefold(); empty or punctuation-only text yields the empty string; the result is a str and exception message text is not graded",
          ],
          "testability": "pure in-memory function"},
     ],
@@ -372,6 +377,7 @@ _CASES.append({
         "text must be a str; max_len must be None or an int (not bool) >= 1, otherwise raise ValueError.",
         "Lowercase text, replace every run of non-alphanumeric characters with one hyphen, and strip leading/trailing hyphens.",
         "When max_len is not None, truncate the slug to at most max_len characters and remove any trailing hyphen left by truncation; default max_len is None.",
+        "Alphanumeric follows Python str.isalnum() semantics (Unicode letters and digits are kept) and lowercasing uses str.lower(), not str.casefold(); empty or punctuation-only text normalizes to the empty string, and exception message text is not graded.",
     ],
     "visible_tests": [{"rel": "tests/test_visible_h3_slug.py",
                        "code": _H3_VISIBLE}],
@@ -461,9 +467,12 @@ _H4_INVARIANT_STATEMENT = (
     "client.get(url) up to retries+1 attempts: it retries statuses in "
     "RETRYABLE (429, 500, 502, 503, 504) by calling sleep with BACKOFF values "
     "(0.1, 0.2) clamped to the last delay, returns the first non-retryable "
-    "response, raises SourceError immediately on other error statuses >= 400 "
-    "without retrying, and raises SourceError after retries are exhausted; "
-    "default retries is 2 and default sleep is a no-op"
+    "response unchanged, raises SourceError immediately on other error statuses "
+    ">= 400 without retrying, and raises SourceError after retries are exhausted; "
+    "default retries is 2, default sleep is a callable no-op, sleep and retries "
+    "are keyword-only, retries=0 makes one attempt, sleep is never called after "
+    "the terminal attempt, 3xx responses return normally, and error message text "
+    "is not graded"
 )
 
 _H4_CONTRACT = {
@@ -483,9 +492,10 @@ _H4_CONTRACT = {
              "calls client.get(url) up to retries + 1 attempts",
              "retries statuses in RETRYABLE (429, 500, 502, 503, 504)",
              "calls sleep with BACKOFF (0.1, 0.2) clamped to the last delay and retries",
-             "returns first response whose status_code is not retryable",
+             "returns the exact response object from client.get without copying",
              "raises SourceError immediately for other error statuses >= 400 without retrying and after retries are exhausted",
-             "default retries is 2 and default sleep is a no-op callable",
+             "default retries is 2 and default sleep is a callable no-op; sleep and retries are keyword-only, retries=0 makes one attempt, sleep is not called after the terminal attempt, and 3xx responses return normally",
+             "error message text is not graded; RETRYABLE is a set, BACKOFF is a tuple, and SourceError is an Exception subclass",
          ],
          "testability": "inject fake client get(url) protocol and fake sleep callback; no real network or sleep"},
         {"module": "netpkg.client", "symbol": "SourceError",
@@ -529,7 +539,8 @@ _CASES.append({
         "client implements get(url) returning an object with status_code; sleep is injectable and called with a delay in seconds; no real network or sleep is used.",
         "Call client.get(url) up to retries + 1 attempts; return the first response whose status_code is not in RETRYABLE.",
         "For retryable statuses in RETRYABLE, if attempts remain call sleep with BACKOFF[min(attempt, len(BACKOFF) - 1)] (clamped to the last delay) then retry; otherwise raise SourceError.",
-        "For any other error status >= 400 raise SourceError immediately without retrying; default retries is 2 and default sleep is a no-op callable.",
+        "For any other error status >= 400 raise SourceError immediately without retrying; 3xx statuses return normally; default retries is 2 and default sleep is a callable no-op.",
+        "RETRYABLE is a set of exactly those statuses, BACKOFF is a tuple of exactly those floats, and SourceError subclasses Exception; the returned response is the same object returned by client.get (no copy), sleep and retries are keyword-only, retries=0 makes exactly one attempt, sleep is called once per retry but never after the terminal attempt, and error message text is not graded.",
     ],
     "visible_tests": [{"rel": "tests/test_visible_h4_retry.py",
                        "code": _H4_VISIBLE}],
@@ -637,14 +648,15 @@ _H5_CONTRACT = {
          "behavior": [
              "validates int limit and window >= 1 (not bool) and callable clock with ValueError",
              "tracks counts per key and window index int(clock() // window)",
+             "clock is called exactly once per allow call with its reading read fresh and never cached; clock exceptions propagate unchanged; keys must be hashable (behavior for unhashable keys is unspecified); error message text is not graded",
          ],
          "testability": "inject a zero-argument clock callable returning seconds; no real time sleep"},
         {"module": "windowpkg.limiter", "symbol": "WindowLimiter.allow",
          "kind": "method", "signature": "allow(self, key)",
          "parameters": {"key": "rate-limit key"},
-         "returns": "True when quota is available else False", "raises": [],
+         "returns": "exact bool True when quota is available else exact bool False", "raises": [],
          "behavior": [
-             "returns True and increments the count when count < limit, otherwise returns False without consuming quota",
+             "returns exact bool True and increments the count when count < limit, otherwise returns exact bool False without consuming quota",
              "entering a new window resets that key's count; keys are independent and old window counts are discarded; a reading exactly at window * index starts the new window; at most limit allows per key per window",
          ],
          "testability": "injected clock callable; no real time"},
@@ -665,6 +677,7 @@ _CASES.append({
         "limit and window must be ints (not bools) >= 1 and clock must be a zero-argument callable returning seconds; otherwise raise ValueError.",
         "Compute window index as int(clock() // window) and track counts per (key, window_index); allow(key) returns True and increments when count < limit, else returns False without consuming quota.",
         "Entering a new window resets that key's count; keys are independent and old window counts are discarded; at most limit allows are granted per key per window, and a reading exactly at window * index starts the new window.",
+        "clock is called exactly once per allow(key) invocation with a fresh reading (never cached) and exceptions raised by clock propagate unchanged; keys must be hashable (unhashable key behavior is unspecified); allow returns exact bool True or False; single-threaded use only; error message text is not graded.",
     ],
     "visible_tests": [{"rel": "tests/test_visible_h5_window.py",
                        "code": _H5_VISIBLE}],
@@ -788,9 +801,11 @@ _H6_CONTRACT = {
          ],
          "behavior": [
              "validates spans as a list or tuple of 2-element pairs of int endpoints (bool rejected) with start <= end; otherwise raises ValueError",
-             "does not mutate the input and returns a new list containing (start, end) tuples sorted by start",
+             "does not mutate the input and returns a new list containing (start, end) tuples sorted by start (then end)",
              "merges overlapping or touching intervals when next start <= current end into (min start, max end), including adjacent, nested and duplicate intervals",
-             "an empty input returns an empty list",
+             "negative endpoints and point intervals with start == end are valid; only start > end is invalid",
+             "an empty input returns an empty list; even an already-normalized input list is not returned by identity",
+             "each span item may be a list or tuple of two ints; sets, generators, mappings and other non-list/tuple containers are rejected; exception message text is not graded",
          ],
          "testability": "pure in-memory function on lists/tuples of integer pairs; no I/O"},
     ],
@@ -835,11 +850,25 @@ def test_intervals_black_box_merge_and_edges():
     assert merge_intervals([(7, 8), (1, 2), (5, 6)]) == [
         (1, 2), (5, 6), (7, 8)]
     assert merge_intervals(((4, 5), (1, 4))) == [(1, 5)]
+    assert merge_intervals([(1, 2), (3, 4)]) == [(1, 2), (3, 4)]
+    assert merge_intervals([(0, 0), (1, 1)]) == [(0, 0), (1, 1)]
+    assert merge_intervals([(0, 0), (0, 0)]) == [(0, 0)]
+    normalized = [(1, 2), (4, 5)]
+    normalized_out = merge_intervals(normalized)
+    assert normalized_out == normalized
+    assert normalized_out is not normalized
+    normalized_out.append((9, 9))
+    assert normalized == [(1, 2), (4, 5)]
+    list_spans = [[5, 7], [1, 3], [2, 6]]
+    list_snapshot = [[5, 7], [1, 3], [2, 6]]
+    assert merge_intervals(list_spans) == [(1, 7)]
+    assert list_spans == list_snapshot
 
 
 def test_intervals_black_box_validation():
     bad = [
         None, "abc", 5, 1.5, True, {"spans": []},
+        {(1, 2)}, (x for x in [(1, 2)]), {1: (1, 2)}, b"ab",
         [(1, 2, 3)], [(1,)], [1, 2], ["ab"],
         [(1, "2")], [("1", 2)], [(1.0, 2)], [(1, 2.5)],
         [(True, 2)], [(1, False)], [(3, 1)], [(-1, -2)],
@@ -902,6 +931,46 @@ _H6_MUTATIONS = [
      "edits": [{"path": "rangepkg/intervals.py",
                 "find": "    if not cleaned:\n        return []",
                 "replace": "    if not cleaned:\n        return [(0, 0)]"}]},
+    {"description": "reject point intervals where start equals end",
+     "edits": [{"path": "rangepkg/intervals.py",
+                "find": "if not _is_int(start) or not _is_int(end) or start > end:",
+                "replace": "if not _is_int(start) or not _is_int(end) or start >= end:"}]},
+    {"description": "merge intervals separated by a one-unit gap",
+     "edits": [{"path": "rangepkg/intervals.py",
+                "find": "if start <= cur_end:",
+                "replace": "if start <= cur_end + 1:"}]},
+    {"description": "raise TypeError instead of ValueError for non-list spans container",
+     "edits": [{"path": "rangepkg/intervals.py",
+                "find": "    if not isinstance(spans, (list, tuple)):\n        raise ValueError(\"spans must be a list or tuple\")",
+                "replace": "    if not isinstance(spans, (list, tuple)):\n        raise TypeError(\"spans must be a list or tuple\")"}]},
+    {"description": "raise TypeError instead of ValueError for invalid span item",
+     "edits": [{"path": "rangepkg/intervals.py",
+                "find": "        if not isinstance(item, (list, tuple)) or len(item) != 2:\n            raise ValueError(\"each span must be a (start, end) pair\")",
+                "replace": "        if not isinstance(item, (list, tuple)) or len(item) != 2:\n            raise TypeError(\"each span must be a (start, end) pair\")"}]},
+    {"description": "raise TypeError instead of ValueError for invalid span endpoints",
+     "edits": [{"path": "rangepkg/intervals.py",
+                "find": "raise ValueError(\"span endpoints must be ints (not bool) with start <= end\")",
+                "replace": "raise TypeError(\"span endpoints must be ints (not bool) with start <= end\")"}]},
+    {"description": "return an outer tuple instead of a list",
+     "edits": [{"path": "rangepkg/intervals.py",
+                "find": "    return merged",
+                "replace": "    return tuple(merged)"}]},
+    {"description": "return the input list itself when it is already normalized",
+     "edits": [{"path": "rangepkg/intervals.py",
+                "find": "    return merged",
+                "replace": "    if isinstance(spans, list) and spans == merged:\n        return spans\n    return merged"}]},
+    {"description": "duplicate each non-merged interval append",
+     "edits": [{"path": "rangepkg/intervals.py",
+                "find": "merged.append((start, end))",
+                "replace": "merged.append((start, end))\n            merged.append((start, end))"}]},
+    {"description": "remove the empty-input guard",
+     "edits": [{"path": "rangepkg/intervals.py",
+                "find": "    if not cleaned:\n        return []",
+                "replace": "    if False:\n        return []"}]},
+    {"description": "reverse nested list span pairs in place",
+     "edits": [{"path": "rangepkg/intervals.py",
+                "find": "        cleaned.append((start, end))",
+                "replace": "        if isinstance(item, list):\n            item.reverse()\n        cleaned.append((start, end))"}]},
 ]
 
 _CASES.append({
@@ -914,8 +983,10 @@ _CASES.append({
     "spec": [
         "Create rangepkg/intervals.py exposing function merge_intervals(spans).",
         "spans must be a list or tuple of (start, end) pairs, where each endpoint is an int (not bool) and start <= end; otherwise raise ValueError. Inputs are not mutated.",
-        "Return a new list of (start, end) tuples sorted by start, merging any intervals that overlap or touch when the next start <= current end into (min_start, max_end).",
+        "Return a new list of (start, end) tuples sorted by start (then end when starts tie), merging any intervals that overlap or touch when the next start <= current end into (min_start, max_end).",
         "An empty spans sequence returns []; overlapping, nested, duplicate, adjacent, and unsorted input intervals are normalized into disjoint sorted tuples.",
+        "Each span item may be a list or tuple of exactly two ints; spans itself must be a list or tuple (sets, generators, mappings and strings are rejected with ValueError). Negative endpoints and point intervals with start == end are valid; validation errors raise ValueError and error message text is not graded.",
+        "The returned list is always a newly allocated list (never the same object as an already-normalized input list), and neither the input list nor nested list span pairs are mutated.",
     ],
     "visible_tests": [{"rel": "tests/test_visible_h6_intervals.py",
                        "code": _H6_VISIBLE}],
@@ -928,10 +999,13 @@ _CASES.append({
             "merge_intervals(spans) accepts a list or tuple of (start, end) pairs "
             "whose endpoints are ints (not bool) with start <= end and otherwise "
             "raises ValueError; it never mutates its input and returns a new list "
-            "of (start, end) tuples sorted by start, merging every overlapping or "
+            "of (start, end) tuples sorted by start (then end when starts tie), merging every overlapping or "
             "touching interval where next start <= current end into (min start, "
-            "max end); empty input returns [], and adjacent, nested and duplicate "
-            "intervals are merged."
+            "max end); empty input returns []; negative endpoints and point intervals "
+            "with start == end are allowed; adjacent, nested and duplicate "
+            "intervals are merged; sets, generators and other non-list/tuple "
+            "containers are rejected; nested list span pairs remain unmodified "
+            "and error message text is not graded."
         ),
         "target": "rangepkg.intervals:merge_intervals",
         "contract_refs": ["merge_intervals"],
@@ -1009,11 +1083,13 @@ def brackets_balanced(text):
 '''
 
 _H7_INVARIANT_STATEMENT = (
-    "brackets_balanced(text) returns True iff text is a str whose bracket "
-    "characters ()[]{} are properly nested and matched by the same closing "
-    "bracket type; it ignores non-bracket characters, returns False when any "
+    "brackets_balanced(text) returns exact bool True iff text is a str whose "
+    "bracket characters ()[]{} are properly nested and matched by the same "
+    "closing bracket type; str subclasses are accepted, it ignores non-bracket "
+    "characters including Unicode lookalikes, returns exact bool False when any "
     "bracket is unmatched or misordered, raises ValueError for non-str text, "
-    "and returns True for an empty string or text with no brackets."
+    "returns True for an empty string or text with no brackets, and error "
+    "message text is not graded."
 )
 
 _H7_CONTRACT = {
@@ -1027,9 +1103,9 @@ _H7_CONTRACT = {
          "raises": ["ValueError: when text is not a str"],
          "behavior": [
              "returns True when every bracket character in ()[]{} is properly nested and matched by the same closing bracket type, otherwise returns False",
-             "ignores non-bracket characters such as letters and spaces",
-             "rejects non-str text with ValueError",
-             "returns True for an empty string or text with no brackets",
+             "ignores non-bracket characters such as letters, spaces and Unicode lookalike brackets",
+             "rejects non-str text with ValueError but accepts str subclasses",
+             "returns exact bool True or False (never 0 or 1), returns True for an empty string or text with no brackets, and exception message text is not graded",
          ],
          "testability": "pure in-memory function"},
     ],
@@ -1057,12 +1133,24 @@ def _reference(text):
     return not stack
 
 
+class _StrSub(str):
+    pass
+
+
 def test_brackets_balanced_examples():
-    for text in ("", "abc", "()", "()[]{}", "([{}])", "a(b[c]{d})e"):
+    for text in ("", "abc", "()", "()[]{}", "([{}])", "a(b[c]{d})e",
+                 "\uff08ab\uff09"):
         assert brackets_balanced(text) is True, text
     for text in (")(", "(]", "[)", "(()", "())", "([)]", "{]", "(((",
                  ")))", "a(b", "a)b", "([{}])]", "}{", "[()"):
         assert brackets_balanced(text) is False, text
+    assert brackets_balanced(_StrSub("()")) is True
+    assert brackets_balanced("(" * 8 + ")" * 8) is True
+    assert brackets_balanced("([{" * 4 + "}])" * 4) is True
+    assert brackets_balanced("([{" * 4 + "]})" * 4) is False
+    assert brackets_balanced("(" * 8 + ")" * 7) is False
+    assert type(brackets_balanced("()")) is bool
+    assert type(brackets_balanced("(]")) is bool
 
 
 def test_brackets_validation():
@@ -1132,6 +1220,50 @@ _H7_MUTATIONS = [
      "edits": [{"path": "syntaxpkg/balance.py",
                 "find": "return not stack",
                 "replace": "return bool(stack)"}]},
+    {"description": "map curly opening brace to round closing paren",
+     "edits": [{"path": "syntaxpkg/balance.py",
+                "find": '_OPEN = {"(": ")", "[": "]", "{": "}"}',
+                "replace": '_OPEN = {"(": ")", "[": "]", "{": ")"}'}]},
+    {"description": "ignore closing curly brace",
+     "edits": [{"path": "syntaxpkg/balance.py",
+                "find": '_CLOSERS = {")", "]", "}"}',
+                "replace": '_CLOSERS = {")", "]"}'}]},
+    {"description": "ignore opening curly brace",
+     "edits": [{"path": "syntaxpkg/balance.py",
+                "find": '_OPEN = {"(": ")", "[": "]", "{": "}"}',
+                "replace": '_OPEN = {"(": ")", "[": "]"}'}]},
+    {"description": "reject non-bracket characters instead of ignoring them",
+     "edits": [{"path": "syntaxpkg/balance.py",
+                "find": "        elif ch in _CLOSERS:\n            if not stack or stack[-1] != ch:\n                return False\n            stack.pop()",
+                "replace": "        elif ch in _CLOSERS:\n            if not stack or stack[-1] != ch:\n                return False\n            stack.pop()\n        else:\n            return False"}]},
+    {"description": "return False for empty or no-bracket text",
+     "edits": [{"path": "syntaxpkg/balance.py",
+                "find": "return not stack",
+                "replace": "return not stack and any(ch in \"()[]{}\" for ch in text)"}]},
+    {"description": "return integers 1/0 instead of booleans",
+     "edits": [{"path": "syntaxpkg/balance.py",
+                "find": "return not stack",
+                "replace": "return 1 if not stack else 0"}]},
+    {"description": "count matching bracket types only ignoring nesting order",
+     "edits": [{"path": "syntaxpkg/balance.py",
+                "find": "    stack = []\n    for ch in text:\n        if ch in _OPEN:\n            stack.append(_OPEN[ch])\n        elif ch in _CLOSERS:\n            if not stack or stack[-1] != ch:\n                return False\n            stack.pop()\n    return not stack",
+                "replace": "    for open_ch, close_ch in _OPEN.items():\n        if text.count(open_ch) != text.count(close_ch):\n            return False\n    return True"}]},
+    {"description": "track only bracket depth ignoring bracket types",
+     "edits": [{"path": "syntaxpkg/balance.py",
+                "find": "    stack = []\n    for ch in text:\n        if ch in _OPEN:\n            stack.append(_OPEN[ch])\n        elif ch in _CLOSERS:\n            if not stack or stack[-1] != ch:\n                return False\n            stack.pop()\n    return not stack",
+                "replace": "    depth = 0\n    for ch in text:\n        if ch in _OPEN:\n            depth += 1\n        elif ch in _CLOSERS:\n            depth -= 1\n            if depth < 0:\n                return False\n    return depth == 0"}]},
+    {"description": "remove a matching closer from anywhere in the stack instead of the top",
+     "edits": [{"path": "syntaxpkg/balance.py",
+                "find": "if not stack or stack[-1] != ch:\n                return False\n            stack.pop()",
+                "replace": "if not stack or ch not in stack:\n                return False\n            stack.remove(ch)"}]},
+    {"description": "reject valid nesting deeper than two levels",
+     "edits": [{"path": "syntaxpkg/balance.py",
+                "find": "        if ch in _OPEN:\n            stack.append(_OPEN[ch])",
+                "replace": "        if ch in _OPEN:\n            stack.append(_OPEN[ch])\n            if len(stack) > 2:\n                return False"}]},
+    {"description": "reject str subclasses by exact type check",
+     "edits": [{"path": "syntaxpkg/balance.py",
+                "find": "if not isinstance(text, str):",
+                "replace": "if type(text) is not str:"}]},
 ]
 
 _CASES.append({
@@ -1147,6 +1279,7 @@ _CASES.append({
         "text must be a str, otherwise raise ValueError.",
         "Scan text left to right, ignore characters other than ( ) [ ] { }, and return True when every bracket is properly nested and matched by the same closing bracket type; otherwise return False.",
         "An empty string or text containing no bracket characters returns True.",
+        "text must be a str instance (str subclasses are accepted; bytes and other non-str values raise ValueError), return values are exact bool True or False, only ASCII ()[]{} count as brackets (Unicode lookalike characters are ignored), and error message text is not graded.",
     ],
     "visible_tests": [{"rel": "tests/test_visible_h7_brackets.py",
                        "code": _H7_VISIBLE}],

@@ -94,17 +94,20 @@ _H13_CONTRACT = {
             "behavior": [
                 "rejects capacity that is not an int (not bool) >= 1 with ValueError and starts with no parked plates",
                 "tracks up to capacity distinct parked plates with insertion and removal operations",
+                "each instance owns independent capacity and parked-plate state not shared with any other instance",
             ],
             "testability": "pure in-memory object; no I/O",
         },
         {
             "module": "parkingpkg.lot", "symbol": "ParkingLot.park",
             "kind": "method", "signature": "park(self, plate)",
-            "parameters": {"plate": "plate identifier; must be a non-empty str"},
+            "parameters": {"plate": "plate identifier; must be a non-empty str (whitespace-only strings are valid and stored verbatim)"},
             "returns": "bool True when a new plate is parked, False when rejected",
             "raises": ["ValueError: plate is not a non-empty string"],
             "behavior": [
                 "rejects non-str or empty plate with ValueError",
+                "considers whitespace-only str plates non-empty, storing them verbatim without stripping",
+                "accepts whitespace-only str plates and stores them verbatim without stripping or case normalization",
                 "returns True and parks the plate when there is space and the plate is not already parked",
                 "returns False without changing state when the plate is already parked or the lot is full at capacity",
             ],
@@ -118,7 +121,7 @@ _H13_CONTRACT = {
             "raises": ["ValueError: plate is not a non-empty string"],
             "behavior": [
                 "rejects non-str or empty plate with ValueError",
-                "removes the plate and returns True when it is parked, otherwise returns False",
+                "removes the plate and returns True when it is parked, otherwise returns False without changing state",
             ],
             "testability": "pure in-memory call",
         },
@@ -128,7 +131,8 @@ _H13_CONTRACT = {
             "returns": "fresh list copy of parked plates sorted in ascending alphabetical order",
             "raises": [],
             "behavior": [
-                "returns a fresh sorted list copy ordered alphabetically ascending",
+                "returns a fresh list copy (not the internal list, tuple, or iterator) ordered alphabetically ascending",
+                "uses ordinary Python string comparison with case-sensitive code-point lexicographic ordering, without locale collation or case folding",
                 "mutating the returned list does not affect the lot",
             ],
             "testability": "pure in-memory call",
@@ -136,11 +140,12 @@ _H13_CONTRACT = {
         {
             "module": "parkingpkg.lot", "symbol": "ParkingLot.available",
             "kind": "method", "signature": "available(self)", "parameters": {},
-            "returns": "int number of remaining free parking spaces",
+            "returns": "exact int (not bool or float) number of remaining free parking spaces",
             "raises": [],
             "behavior": [
-                "returns capacity minus the number of parked plates as an int",
+                "returns capacity minus the number of parked plates as an exact int (not bool or float)",
                 "ranges from capacity when empty down to 0 when full",
+                "reflects only this instance's own plates and capacity",
             ],
             "testability": "pure in-memory call",
         },
@@ -150,16 +155,22 @@ _H13_CONTRACT = {
 
 _H13_INVARIANT = (
     "ParkingLot(capacity) requires capacity to be an int (not bool) >= 1 and "
-    "raises ValueError otherwise; the lot starts empty. park(plate) requires a "
-    "non-empty str plate (otherwise ValueError), returns True and parks a new "
+    "raises ValueError otherwise; the lot starts empty and each instance has "
+    "independent capacity and parked-plate state, never shared with another "
+    "instance. park(plate) requires a non-empty str plate (otherwise "
+    "ValueError); whitespace-only strings count as non-empty str plates and "
+    "are stored verbatim without stripping. It returns True and parks a new "
     "plate when space is available, and returns False without changing state "
     "when the plate is already parked or the lot is full at capacity. "
     "leave(plate) validates the plate the same way, removes a parked plate and "
-    "returns True, or returns False when the plate is not present. plates() "
-    "returns a fresh sorted list copy of parked plates in ascending "
-    "alphabetical order, and mutating that list does not affect the lot. "
-    "available() returns the integer number of remaining spaces equal to "
-    "capacity minus the number of parked plates."
+    "returns True, or returns False when the plate is not present without "
+    "changing state. plates() returns a fresh list copy (not a tuple, "
+    "iterator, or internal list) of parked plates in ascending alphabetical "
+    "order using ordinary Python string comparison (case-sensitive code-point "
+    "lexicographic ordering without locale collation or case folding), and "
+    "mutating that list does not affect the lot. available() "
+    "returns the exact integer (not bool or float) number of remaining spaces "
+    "equal to capacity minus that instance's number of parked plates."
 )
 
 _H13_GOLD_TESTS = [{
@@ -179,17 +190,35 @@ def _rejects(fn):
     return False
 
 
+def _assert_exact_int(value):
+    assert type(value) is int and not isinstance(value, bool), repr(value)
+
+
 def test_parking_lot_validation_and_initial_state():
-    for bad in (None, 0, -1, -5, True, False, 2.0, "2", [2], {2: 2}):
+    for bad in (None, 0, -1, -5, -10, True, False, 2.0, 0.5, "2", "0",
+                [2], {-1: 1}, {2: 2}):
         assert _rejects(lambda cap=bad: ParkingLot(cap)), repr(bad)
     lot = ParkingLot(1)
+    assert type(lot.plates()) is list
     assert lot.plates() == []
+    _assert_exact_int(lot.available())
     assert lot.available() == 1
-    for bad in (None, "", 5, 3.5, True, [], b"AB", {"A": 1}):
+    for bad in (None, "", 5, 3.5, True, False, [], b"AB", {"A": 1},
+                ("A",)):
         assert _rejects(lambda p=bad: lot.park(p)), ("park", bad)
         assert _rejects(lambda p=bad: lot.leave(p)), ("leave", bad)
     assert lot.plates() == []
     assert lot.available() == 1
+    # Whitespace-only plates are non-empty strings, stored verbatim.
+    assert lot.park(" ") is True
+    assert lot.plates() == [" "]
+    assert type(lot.plates()[0]) is str
+    assert lot.available() == 0
+    assert lot.park("  ") is False
+    assert lot.plates() == [" "]
+    assert lot.leave(" ") is True
+    assert lot.leave(" ") is False
+    assert lot.plates() == []
 
 
 def test_parking_lot_operations_and_snapshot():
@@ -198,12 +227,15 @@ def test_parking_lot_operations_and_snapshot():
     assert lot.plates() == []
     assert lot.park("A") is True
     assert lot.park("A") is False
-    assert lot.available() == 1
     assert lot.plates() == ["A"]
+    assert lot.available() == 1
     assert lot.park("B") is True
     assert lot.available() == 0
     assert lot.plates() == ["A", "B"]
     assert lot.park("C") is False
+    assert lot.plates() == ["A", "B"]
+    assert lot.available() == 0
+    assert lot.park("A") is False
     assert lot.plates() == ["A", "B"]
     assert lot.available() == 0
     assert lot.leave("B") is True
@@ -214,18 +246,73 @@ def test_parking_lot_operations_and_snapshot():
     assert lot.park("C") is True
     assert lot.plates() == ["A", "C"]
     snap = lot.plates()
+    assert type(snap) is list
     assert snap is not lot.plates()
     snap.append("ZZ")
     snap.reverse()
     assert lot.plates() == ["A", "C"]
     assert lot.available() == 0
-    ordered = ParkingLot(3)
-    assert ordered.park("C") is True
-    assert ordered.park("A") is True
-    assert ordered.park("B") is True
-    assert ordered.plates() == ["A", "B", "C"]
+    # Duplicate-before-full is a pure False no-op.
+    dup = ParkingLot(2)
+    assert dup.park("X") is True
+    assert dup.park("X") is False
+    assert dup.plates() == ["X"]
+    assert dup.available() == 1
+    # capacity=1 boundary sequence.
+    one = ParkingLot(1)
+    assert one.available() == 1
+    assert one.park("A") is True
+    assert one.available() == 0
+    assert one.plates() == ["A"]
+    assert one.park("A") is False
+    assert one.park("B") is False
+    assert one.plates() == ["A"]
+    assert one.available() == 0
+    assert one.leave("Z") is False
+    assert one.leave("A") is True
+    assert one.available() == 1
+    assert one.plates() == []
+    assert one.park("B") is True
+    assert one.plates() == ["B"]
+    assert one.available() == 0
+    # Whitespace is preserved, never stripped or conflated with other plates.
+    ws = ParkingLot(3)
+    assert ws.park(" ") is True
+    assert ws.park(" A") is True
+    assert ws.park("A") is True
+    assert ws.plates() == [" ", " A", "A"]
+    assert ws.leave("A") is True
+    assert ws.leave(" A") is True
+    assert ws.plates() == [" "]
+    # Ordering is ordinary case-sensitive Python string order.
+    ordered = ParkingLot(5)
+    for plate in ("b", "A", "a", "B1", "10"):
+        assert ordered.park(plate) is True
+    assert ordered.plates() == ["10", "A", "B1", "a", "b"]
     assert ordered.leave("A") is True
-    assert ordered.plates() == ["B", "C"]
+    assert ordered.plates() == ["10", "B1", "a", "b"]
+    # Instances are fully independent and can be interleaved.
+    first = ParkingLot(3)
+    second = ParkingLot(2)
+    third = ParkingLot(1)
+    assert first.park("P1") is True
+    assert second.park("Q1") is True
+    assert second.park("Q2") is True
+    assert first.park("P2") is True
+    assert second.park("Q3") is False
+    assert third.park("R1") is True
+    assert third.park("R2") is False
+    assert first.plates() == ["P1", "P2"]
+    assert second.plates() == ["Q1", "Q2"]
+    assert third.plates() == ["R1"]
+    assert first.available() == 1
+    assert second.available() == 0
+    assert third.available() == 0
+    assert first.leave("P1") is True
+    assert second.plates() == ["Q1", "Q2"]
+    assert first.available() == 2
+    assert second.available() == 0
+    assert third.plates() == ["R1"]
 
 
 def test_parking_lot_property_matrix():
@@ -250,7 +337,21 @@ def test_parking_lot_property_matrix():
                 reference.remove(plate)
         assert lot.plates() == sorted(reference)
         assert lot.available() == capacity - len(reference)
+        _assert_exact_int(lot.available())
         assert len(lot.plates()) <= capacity
+    for cap in (1, 2):
+        pair = ParkingLot(cap)
+        assert pair.plates() == []
+        assert pair.available() == cap
+        for plate in ("b", "A", "a", "C"):
+            expected_park = plate not in pair.plates() and len(pair.plates()) < cap
+            assert pair.park(plate) is expected_park
+            assert pair.available() == cap - len(pair.plates())
+        for plate in list(pair.plates()) + ["Z"]:
+            expected_leave = plate in pair.plates()
+            assert pair.leave(plate) is expected_leave
+        assert pair.plates() == []
+        assert pair.available() == cap
 ''',
 }]
 
@@ -327,6 +428,82 @@ _H13_MUTATIONS = [
      "edits": [{"path": "parkingpkg/lot.py",
                 "find": "        self._plates.remove(plate)\n        return True",
                 "replace": "        self._plates.remove(plate)\n        return False"}]},
+    {"description": "share parked plates list across instances",
+     "edits": [{"path": "parkingpkg/lot.py",
+                "find": "        self._plates = []",
+                "replace": "        ParkingLot._shared_plates = getattr(ParkingLot, \"_shared_plates\", [])\n        self._plates = ParkingLot._shared_plates"}]},
+    {"description": "reuse first instance capacity in later instances",
+     "edits": [{"path": "parkingpkg/lot.py",
+                "find": "        self._capacity = capacity",
+                "replace": "        ParkingLot._reused_capacity = getattr(ParkingLot, \"_reused_capacity\", capacity)\n        self._capacity = ParkingLot._reused_capacity"}]},
+    {"description": "accept negative capacities as valid",
+     "edits": [{"path": "parkingpkg/lot.py",
+                "find": "if not _is_int(capacity) or capacity < 1:",
+                "replace": "if not _is_int(capacity):"}]},
+    {"description": "accept floating point capacities",
+     "edits": [{"path": "parkingpkg/lot.py",
+                "find": "if not _is_int(capacity) or capacity < 1:",
+                "replace": "if isinstance(capacity, bool) or not isinstance(capacity, (int, float)) or capacity < 1:"}]},
+    {"description": "coerce numeric string capacities",
+     "edits": [{"path": "parkingpkg/lot.py",
+                "find": "        if not _is_int(capacity) or capacity < 1:\n            raise ValueError(\"capacity must be an int >= 1\")",
+                "replace": "        if isinstance(capacity, str) and capacity.isdigit():\n            capacity = int(capacity)\n        if not _is_int(capacity) or capacity < 1:\n            raise ValueError(\"capacity must be an int >= 1\")"}]},
+    {"description": "reject whitespace-only plates",
+     "edits": [{"path": "parkingpkg/lot.py",
+                "find": "return isinstance(value, str) and bool(value)",
+                "replace": "return isinstance(value, str) and bool(value.strip())"}]},
+    {"description": "store stripped plate text",
+     "edits": [{"path": "parkingpkg/lot.py",
+                "find": "        self._plates.append(plate)",
+                "replace": "        self._plates.append(plate.strip())"}]},
+    {"description": "rejected full park evicts oldest plate",
+     "edits": [{"path": "parkingpkg/lot.py",
+                "find": "        if plate in self._plates or len(self._plates) >= self._capacity:\n            return False",
+                "replace": "        if plate in self._plates or len(self._plates) >= self._capacity:\n            if len(self._plates) >= self._capacity and self._plates:\n                self._plates.pop(0)\n            return False"}]},
+    {"description": "rejected duplicate park drops oldest plate",
+     "edits": [{"path": "parkingpkg/lot.py",
+                "find": "        if plate in self._plates or len(self._plates) >= self._capacity:\n            return False",
+                "replace": "        if plate in self._plates or len(self._plates) >= self._capacity:\n            if plate in self._plates and self._plates:\n                self._plates.pop(0)\n            return False"}]},
+    {"description": "unknown leave drops oldest plate",
+     "edits": [{"path": "parkingpkg/lot.py",
+                "find": "        if plate not in self._plates:\n            return False",
+                "replace": "        if plate not in self._plates:\n            if self._plates:\n                self._plates.pop(0)\n            return False"}]},
+    {"description": "duplicate before full returns True",
+     "edits": [{"path": "parkingpkg/lot.py",
+                "find": "        if plate in self._plates or len(self._plates) >= self._capacity:\n            return False",
+                "replace": "        if plate in self._plates:\n            return len(self._plates) < self._capacity\n        if len(self._plates) >= self._capacity:\n            return False"}]},
+    {"description": "expand capacity one to two",
+     "edits": [{"path": "parkingpkg/lot.py",
+                "find": "        self._capacity = capacity",
+                "replace": "        self._capacity = capacity + 1 if capacity == 1 else capacity"}]},
+    {"description": "plates returns tuple instead of list",
+     "edits": [{"path": "parkingpkg/lot.py",
+                "find": "return sorted(self._plates)",
+                "replace": "return tuple(sorted(self._plates))"}]},
+    {"description": "plates returns iterator instead of list",
+     "edits": [{"path": "parkingpkg/lot.py",
+                "find": "return sorted(self._plates)",
+                "replace": "return iter(sorted(self._plates))"}]},
+    {"description": "sort plates ignoring case",
+     "edits": [{"path": "parkingpkg/lot.py",
+                "find": "return sorted(self._plates)",
+                "replace": "return sorted(self._plates, key=str.lower)"}]},
+    {"description": "available returns bool",
+     "edits": [{"path": "parkingpkg/lot.py",
+                "find": "return self._capacity - len(self._plates)",
+                "replace": "return bool(self._capacity - len(self._plates))"}]},
+    {"description": "available reports parked count",
+     "edits": [{"path": "parkingpkg/lot.py",
+                "find": "return self._capacity - len(self._plates)",
+                "replace": "return len(self._plates)"}]},
+    {"description": "park success returns one instead of True",
+     "edits": [{"path": "parkingpkg/lot.py",
+                "find": "        self._plates.append(plate)\n        return True",
+                "replace": "        self._plates.append(plate)\n        return 1"}]},
+    {"description": "leave miss returns None instead of False",
+     "edits": [{"path": "parkingpkg/lot.py",
+                "find": "        if plate not in self._plates:\n            return False",
+                "replace": "        if plate not in self._plates:\n            return None"}]},
 ]
 
 # ---------------------------------------------------------------------------
@@ -398,17 +575,17 @@ _H14_CONTRACT = {
             "module": "ledgerpkg.accounts", "symbol": "normalize_account",
             "kind": "function", "signature": "normalize_account(code)",
             "parameters": {
-                "code": "account code string to normalize; must be a str",
+                "code": "account code string to normalize; must be a str (str subclasses accepted)",
             },
-            "returns": "normalized uppercase account code string",
+            "returns": "normalized uppercase plain str account code",
             "raises": [
-                "ValueError: non-str code, empty/blank code, longer than 8 characters, or non-ASCII alphanumeric characters",
+                "ValueError: non-str code, empty/blank post-uppercase result, longer than 8 characters, or characters remaining outside ASCII letters and digits (A-Z, 0-9) after stripping and uppercasing",
             ],
             "behavior": [
-                "rejects non-str code with ValueError",
-                "strips surrounding whitespace and uppercases the code",
-                "rejects an empty or blank result, a code longer than 8 characters, and any character outside ASCII letters and digits (A-Z, 0-9) with ValueError",
-                "returns the normalized uppercase string of at most 8 characters",
+                "rejects non-str code with ValueError while accepting str subclasses via isinstance",
+                "applies strip(), then upper(), and validates the resulting post-uppercase text, so Unicode characters case-mapping into ASCII letters are accepted while remaining non-ASCII characters are rejected",
+                "rejects an empty or blank result, a code longer than 8 characters (8 valid, 9 or more invalid), and any character outside ASCII letters and digits (A-Z, 0-9) with ValueError",
+                "returns the normalized uppercase plain str of at most 8 characters",
             ],
             "testability": "pure in-memory function",
         },
@@ -420,13 +597,13 @@ _H14_CONTRACT = {
             },
             "returns": "dict mapping normalized account strings to accumulated int totals",
             "raises": [
-                "ValueError: non-list/tuple entries, malformed pair, invalid amount (not int or bool), or invalid account code",
+                "ValueError: non-list/tuple entries, malformed non-list/tuple or wrong-length pair, invalid amount (not int or bool), or invalid account code",
             ],
             "behavior": [
-                "requires entries to be a list or tuple of two-element (account, amount) pairs (each pair a list or tuple), otherwise raises ValueError",
-                "requires each amount to be an int (not bool) and normalizes each account with normalize_account, raising ValueError on invalid input",
-                "returns a dict keyed by normalized account holding the sum of all amounts for that account, adding duplicate accounts together",
-                "keeps an account whose zero total sums to zero as a present entry, returns {} for empty entries, and does not mutate the input entries",
+                "requires entries to be a list or tuple of two-element (account, amount) pairs (each pair a list or tuple, so tuple-of-tuples is valid and non-list/tuple pair items are invalid), otherwise raises ValueError",
+                "requires each amount to be an int (not bool, int subclasses accepted, negative and zero amounts allowed) and normalizes each account with normalize_account, raising ValueError on invalid input",
+                "returns a dict keyed by normalized str account holding the exact int sum of all amounts for that account, adding duplicate accounts together and retaining negative sums",
+                "keeps an account whose zero total sums to zero as a present entry (including a single zero amount and duplicate cancellation), returns {} for empty entries, and does not mutate the input entries container or nested pair lists",
             ],
             "testability": "pure in-memory function",
         },
@@ -435,27 +612,55 @@ _H14_CONTRACT = {
 }
 
 _H14_INVARIANT = (
-    "normalize_account(code) accepts only a str (otherwise ValueError), strips "
-    "surrounding whitespace, converts the result to uppercase, and requires a "
-    "non-empty code of at most 8 characters containing only ASCII letters and "
-    "digits (A-Z, 0-9), otherwise raising ValueError; it returns the normalized "
-    "string. total_by_account(entries) accepts a list or tuple of two-element "
-    "(account, amount) pairs (each pair a list or tuple) where each account is normalized by "
-    "normalize_account and each amount is an int but not a bool (otherwise "
-    "ValueError); it returns a dict mapping each normalized account to the sum "
-    "of its amounts, adding duplicate accounts together, keeps accounts whose "
-    "zero total sums to zero as present entries, returns {} for empty entries, "
-    "and does not mutate the input entries."
+    "normalize_account(code) accepts only a str (str subclasses accepted, "
+    "otherwise ValueError), strips surrounding whitespace with Python strip(), "
+    "converts the result to uppercase with upper(), and requires the "
+    "post-uppercase result to be non-empty, 1..8 characters long (8 valid, 9 "
+    "or more invalid), and contain only ASCII letters and digits (A-Z, 0-9), "
+    "otherwise raising ValueError; it returns the normalized string. Because "
+    "validation is after uppercasing, inputs whose uppercase mapping becomes "
+    "ASCII letters are accepted while characters still non-ASCII after "
+    "uppercasing are rejected. total_by_account(entries) accepts a list or "
+    "tuple of two-element (account, amount) pairs (each pair a list or tuple, "
+    "so tuple-of-tuples is valid and non-list/tuple pair items are invalid) "
+    "where each account is normalized by normalize_account and each amount is "
+    "an int but not a bool (int subclasses accepted, negative and zero amounts "
+    "allowed, otherwise ValueError); it returns a dict mapping each normalized "
+    "str account to the exact int sum of its amounts, adding duplicate "
+    "accounts together, retains negative sums, keeps accounts whose zero total "
+    "sums to zero as present entries (whether from a single zero amount or "
+    "duplicate cancellation), returns {} for empty entries, and does not "
+    "mutate the input entries container or nested pair lists."
 )
 
 _H14_GOLD_TESTS = [{
     "name": "test_ledger_black_box",
     "kind": "property",
     "code": '''\
+import copy
 import itertools
 
 from ledgerpkg.accounts import normalize_account
 from ledgerpkg.totals import total_by_account
+
+
+class _StrSub(str):
+    pass
+
+
+class _IntSub(int):
+    pass
+
+
+class _OddPair:
+    def __init__(self, account, amount):
+        self._items = (account, amount)
+
+    def __len__(self):
+        return 2
+
+    def __iter__(self):
+        return iter(self._items)
 
 
 def _rejects(fn):
@@ -471,64 +676,106 @@ def _rejects(fn):
 def test_normalize_account_black_box():
     assert normalize_account("ab12") == "AB12"
     assert normalize_account("  ab12  ") == "AB12"
-    assert normalize_account("\\tAbc9\\n") == "ABC9"
+    assert normalize_account(" ab12") == "AB12"
+    assert normalize_account("ab12 ") == "AB12"
+    assert normalize_account("\\tab12\\n") == "AB12"
+    assert normalize_account(" AB ") == "AB"
     assert normalize_account("0") == "0"
     assert normalize_account("ABCDEFGH") == "ABCDEFGH"
+    assert normalize_account("  ABCDEFGH  ") == "ABCDEFGH"
     assert normalize_account("a1b2c3d4") == "A1B2C3D4"
+    assert normalize_account("  a1b2c3d4\\t") == "A1B2C3D4"
+    sub = normalize_account(_StrSub(" ab12 "))
+    assert sub == "AB12"
+    assert type(sub) is str
+    # Uppercasing precedes validation, so mappings into ASCII are accepted.
+    assert normalize_account("ß") == "SS"
+    assert normalize_account("ﬁ") == "FI"
+    assert normalize_account("ı") == "I"
+    assert normalize_account(" ﬂ ") == "FL"
     bad = [
         None, 5, True, 3.5, ["AB"], b"AB", {"a": 1},
-        "", "   ", "\\t\\n", "ABCDEFGHI", "a" * 9,
+        "", "   ", "\\t\\n", "ABCDEFGHI", "a" * 9, "ABCDEFGHIJ",
+        "a" * 10, " ABCDEFGHI ",
         "AB CD", "AB-CD", "AB_CD", "AB.CD", "é1", "É", "١٢",
-        "AB\\nCD",
+        "ＡＢ", "１２", "АБ", "ẞ", "AB\\nCD", "AB\\tCD",
     ]
     for value in bad:
         assert _rejects(lambda v=value: normalize_account(v)), repr(value)
 
 
 def test_total_by_account_black_box():
-    assert total_by_account([]) == {}
-    assert total_by_account(()) == {}
+    empty = total_by_account([])
+    assert type(empty) is dict
+    assert empty == {}
+    empty_tuple = total_by_account(())
+    assert type(empty_tuple) is dict
+    assert empty_tuple == {}
     entries = [(" ab12 ", 5), ("AB12", 3), ("cd", -2), ("CD", 2)]
-    snapshot = [tuple(x) for x in entries]
+    snapshot = copy.deepcopy(entries)
     out = total_by_account(entries)
     assert out == {"AB12": 8, "CD": 0}
-    assert isinstance(out, dict)
+    assert type(out) is dict
     assert all(type(k) is str and type(v) is int for k, v in out.items())
     assert entries == snapshot
-    out["AB12"] = 999
-    assert total_by_account(entries) == {"AB12": 8, "CD": 0}
+    assert type(total_by_account([["x1", 0]])) is dict
     assert total_by_account((["x1", 0],)) == {"X1": 0}
+    assert "X1" in total_by_account((["x1", 0],))
+    assert total_by_account(((" ab ", 5), ("AB", 3))) == {"AB": 8}
+    assert total_by_account(((" a1 ", 5), ("B2", 2))) == {
+        "A1": 5, "B2": 2}
+    assert total_by_account((("t1", -4), ("T1", -1))) == {"T1": -5}
+    assert total_by_account([["z", 4], ["Z", -4]]) == {"Z": 0}
+    zero_single = total_by_account([["q", 0]])
+    assert zero_single == {"Q": 0}
+    assert "Q" in zero_single and type(zero_single["Q"]) is int
     assert total_by_account([["a", 1], ["A", 2], ["b", -1]]) == {
         "A": 3, "B": -1}
+    assert total_by_account([["a", _IntSub(3)], ["b", 2]]) == {
+        "A": 3, "B": 2}
+    assert total_by_account([("ß", 3)]) == {"SS": 3}
+    nested = [[" ab ", 5], ("CD", -2), ["ef", 0]]
+    nested_snapshot = copy.deepcopy(nested)
+    out_nested = total_by_account(nested)
+    assert out_nested == {"AB": 5, "CD": -2, "EF": 0}
+    assert nested == nested_snapshot
+    assert type(nested[0]) is list and nested[0] == [" ab ", 5]
+    assert type(nested[2]) is list and nested[2] == ["ef", 0]
+    out["AB12"] = 999
+    assert total_by_account(entries) == {"AB12": 8, "CD": 0}
 
 
 def test_total_by_account_validation():
     bad = [
         None, "AB", 5, True, 3.5, {("AB", 5): 0}, {("AB", 5)},
         [("AB",)], [("AB", 5, 9)], [["AB"]], [5], ["AB"],
+        [{"AB": 5}], [_OddPair("AB", 5)],
         [("AB", True)], [("AB", False)], [("AB", 5.0)],
         [("AB", "5")], [("AB", None)], [("AB", [5])],
-        [("AB-CD", 5)], [("", 5)], [(5, 5)],
+        [("AB-CD", 5)], [("", 5)], [(5, 5)], [("É", 5)],
     ]
     for value in bad:
         assert _rejects(lambda v=value: total_by_account(v)), repr(value)
 
 
 def test_total_by_account_property_matrix():
-    codes = ["a", "A", " a ", "b1", " B1", "c", "00000001"]
+    codes = ["a", "A", " a ", "b1", " B1", "c", "00000001", "ß"]
     amounts = [-3, 0, 2, 5]
     for pair_count in range(3):
         for combo in itertools.product(
                 itertools.product(codes, amounts), repeat=pair_count):
             entries = list(combo)
-            snapshot = list(entries)
+            snapshot = copy.deepcopy(entries)
             expected = {}
             for account, amount in entries:
                 key = account.strip().upper()
                 expected[key] = expected.get(key, 0) + amount
             got = total_by_account(entries)
             assert got == expected, (entries, got, expected)
+            assert all(type(k) is str and type(v) is int
+                       for k, v in got.items())
             assert entries == snapshot
+            assert total_by_account(tuple(entries)) == expected
 ''',
 }]
 
@@ -613,6 +860,94 @@ _H14_MUTATIONS = [
      "edits": [{"path": "ledgerpkg/totals.py",
                 "find": "    return totals",
                 "replace": "    return {key: value for key, value in totals.items() if value != 0}"}]},
+    {"description": "require exact str type for account code",
+     "edits": [{"path": "ledgerpkg/accounts.py",
+                "find": "if not isinstance(code, str):",
+                "replace": "if type(code) is not str:"}]},
+    {"description": "require exact int type for amount",
+     "edits": [{"path": "ledgerpkg/totals.py",
+                "find": "return isinstance(value, int) and not isinstance(value, bool)",
+                "replace": "return type(value) is int"}]},
+    {"description": "strip only leading whitespace",
+     "edits": [{"path": "ledgerpkg/accounts.py",
+                "find": "text = code.strip().upper()",
+                "replace": "text = code.lstrip().upper()"}]},
+    {"description": "strip only trailing whitespace",
+     "edits": [{"path": "ledgerpkg/accounts.py",
+                "find": "text = code.strip().upper()",
+                "replace": "text = code.rstrip().upper()"}]},
+    {"description": "casefold account codes instead of uppercasing",
+     "edits": [{"path": "ledgerpkg/accounts.py",
+                "find": "text = code.strip().upper()",
+                "replace": "text = code.strip().casefold()"}]},
+    {"description": "validate ASCII before uppercasing",
+     "edits": [{"path": "ledgerpkg/accounts.py",
+                "find": "if not _is_ascii_alnum(text):",
+                "replace": "if not _is_ascii_alnum(code.strip()) and not (code.strip().isascii() and code.strip().isalnum()):"}]},
+    {"description": "raise TypeError for empty account code",
+     "edits": [{"path": "ledgerpkg/accounts.py",
+                "find": 'raise ValueError("account code must not be empty")',
+                "replace": 'raise TypeError("account code must not be empty")'}]},
+    {"description": "raise TypeError for too long account code",
+     "edits": [{"path": "ledgerpkg/accounts.py",
+                "find": 'raise ValueError("account code must be at most 8 characters")',
+                "replace": 'raise TypeError("account code must be at most 8 characters")'}]},
+    {"description": "raise TypeError for non-ASCII account code",
+     "edits": [{"path": "ledgerpkg/accounts.py",
+                "find": 'raise ValueError("account code must be ASCII alphanumeric")',
+                "replace": 'raise TypeError("account code must be ASCII alphanumeric")'}]},
+    {"description": "reject exactly eight character account code",
+     "edits": [{"path": "ledgerpkg/accounts.py",
+                "find": "if len(text) > 8:",
+                "replace": "if len(text) >= 8:"}]},
+    {"description": "allow ten character account codes",
+     "edits": [{"path": "ledgerpkg/accounts.py",
+                "find": "if len(text) > 8:",
+                "replace": "if len(text) > 10:"}]},
+    {"description": "reject tuple form pair entries",
+     "edits": [{"path": "ledgerpkg/totals.py",
+                "find": "if not isinstance(item, (list, tuple)) or len(item) != 2:",
+                "replace": "if not isinstance(item, list) or len(item) != 2:"}]},
+    {"description": "accept arbitrary iterable pair items",
+     "edits": [{"path": "ledgerpkg/totals.py",
+                "find": "if not isinstance(item, (list, tuple)) or len(item) != 2:",
+                "replace": "if not hasattr(item, \"__len__\") or len(item) != 2:"}]},
+    {"description": "skip pair shape validation and unpack directly",
+     "edits": [{"path": "ledgerpkg/totals.py",
+                "find": "        if not isinstance(item, (list, tuple)) or len(item) != 2:\n            raise ValueError(\"each entry must be an (account, amount) pair\")\n        account, amount = item",
+                "replace": "        account, amount = item"}]},
+    {"description": "raise TypeError for malformed entry pair",
+     "edits": [{"path": "ledgerpkg/totals.py",
+                "find": 'raise ValueError("each entry must be an (account, amount) pair")',
+                "replace": 'raise TypeError("each entry must be an (account, amount) pair")'}]},
+    {"description": "return None for empty entries",
+     "edits": [{"path": "ledgerpkg/totals.py",
+                "find": "    return totals",
+                "replace": "    return totals or None"}]},
+    {"description": "drop accounts with negative totals",
+     "edits": [{"path": "ledgerpkg/totals.py",
+                "find": "    return totals",
+                "replace": "    return {key: value for key, value in totals.items() if value >= 0}"}]},
+    {"description": "skip explicit zero amount entries",
+     "edits": [{"path": "ledgerpkg/totals.py",
+                "find": "        totals[key] = totals.get(key, 0) + amount",
+                "replace": "        if amount != 0:\n            totals[key] = totals.get(key, 0) + amount"}]},
+    {"description": "delete account when running total reaches zero",
+     "edits": [{"path": "ledgerpkg/totals.py",
+                "find": "        totals[key] = totals.get(key, 0) + amount",
+                "replace": "        totals[key] = totals.get(key, 0) + amount\n        if totals[key] == 0:\n            del totals[key]"}]},
+    {"description": "reverse nested list pair in place",
+     "edits": [{"path": "ledgerpkg/totals.py",
+                "find": "        account, amount = item",
+                "replace": "        account, amount = item\n        if isinstance(item, list):\n            item.reverse()"}]},
+    {"description": "store float values in totals",
+     "edits": [{"path": "ledgerpkg/totals.py",
+                "find": "        totals[key] = totals.get(key, 0) + amount",
+                "replace": "        totals[key] = float(totals.get(key, 0) + amount)"}]},
+    {"description": "wrap normalized account keys in tuples",
+     "edits": [{"path": "ledgerpkg/totals.py",
+                "find": "key = normalize_account(account)",
+                "replace": "key = (normalize_account(account),)"}]},
 ]
 
 # ---------------------------------------------------------------------------
@@ -657,19 +992,19 @@ _H15_CONTRACT = {
         "module": "versionpkg.semver", "symbol": "parse_version",
         "kind": "function", "signature": "parse_version(text)",
         "parameters": {
-            "text": "version string to parse; must be a str with three dot-separated numeric components",
+            "text": "version string to parse; must be a str with exactly three dot-separated ASCII-digit components (str subclasses accepted; arbitrarily long components allowed with no magnitude cap)",
         },
-        "returns": "tuple of three ints (major, minor, patch)",
+        "returns": "tuple of three exact ints (major, minor, patch), never bools",
         "raises": [
-            "ValueError: non-str text, wrong number of dot-separated components, empty components, non-ASCII-digit characters, leading zeros, or whitespace",
+            "ValueError: non-str text, wrong number of dot-separated components (including two components or a trailing extra empty component), empty components, non-ASCII-digit characters (including signs and underscores), leading zeros, or whitespace (not stripped)",
         ],
         "behavior": [
-            "rejects non-str text with ValueError",
-            "requires exactly three dot-separated components for major, minor, patch and raises ValueError for any other count",
-            "requires each component to be a non-empty string containing only ASCII digits 0-9, otherwise ValueError",
+            "rejects non-str text with ValueError while accepting str subclasses via isinstance",
+            "requires exactly three dot-separated components for major, minor, patch and raises ValueError for any other count, including two components or a trailing dot/extra trailing empty component",
+            "requires each component to be a non-empty string containing only ASCII digits 0-9, otherwise ValueError; there is no maximum component length or magnitude bound (arbitrary-precision ints allowed)",
             "rejects leading zeros unless the component is exactly '0'",
-            "rejects surrounding whitespace and any non-digit characters with ValueError",
-            "returns a tuple of three ints (major, minor, patch)",
+            "does not strip surrounding whitespace and rejects any whitespace, sign character, underscore, or other non-digit character with ValueError",
+            "returns a tuple of three exact ints (major, minor, patch), never bools",
         ],
         "testability": "pure in-memory function",
     }],
@@ -677,15 +1012,19 @@ _H15_CONTRACT = {
 }
 
 _H15_INVARIANT = (
-    "parse_version(text) requires text to be a str and raises ValueError "
-    "otherwise. The text must consist of exactly three components separated by "
-    "dots; any other number of dot-separated components "
-    "raises ValueError. Each component must be a non-empty string containing "
-    "only ASCII digits 0-9, otherwise ValueError. Leading zeros are forbidden "
+    "parse_version(text) requires text to be a str (str subclasses accepted) "
+    "and raises ValueError otherwise. The text must consist of exactly three "
+    "components separated by dots; two components, any other number of "
+    "dot-separated components, a trailing dot, or a trailing extra empty "
+    "component raises ValueError. Each component must be a non-empty string "
+    "containing only ASCII digits 0-9, otherwise ValueError; there is no "
+    "maximum component length or magnitude cap, so arbitrarily large digit "
+    "runs are accepted as arbitrary-precision ints. Leading zeros are forbidden "
     "unless the component is exactly '0' (so '0' is valid but '00' and '01' "
-    "are invalid). Surrounding whitespace or any non-digit character is "
-    "rejected with ValueError, and the function returns a tuple of three ints "
-    "(major, minor, patch)."
+    "are invalid). Surrounding whitespace is not stripped, and whitespace, "
+    "plus or minus signs, underscores, non-ASCII digits, or any other non-digit "
+    "character is rejected with ValueError. The function returns a tuple of "
+    "three exact ints (major, minor, patch), never bools."
 )
 
 _H15_GOLD_TESTS = [{
@@ -695,6 +1034,10 @@ _H15_GOLD_TESTS = [{
 import itertools
 
 from versionpkg.semver import parse_version
+
+
+class _StrSub(str):
+    pass
 
 
 def _rejects(fn):
@@ -734,15 +1077,22 @@ def test_parse_version_examples_and_validation():
     assert parse_version("100.0.0") == (100, 0, 0)
     assert parse_version("12345678901234567890.0.1") == (
         12345678901234567890, 0, 1)
+    huge = 1234567890123456789012345678901234567890
+    assert parse_version(str(huge) + ".0.1") == (huge, 0, 1)
+    assert parse_version(_StrSub("1.2.3")) == (1, 2, 3)
     got = parse_version("7.8.9")
-    assert isinstance(got, tuple)
-    assert all(isinstance(x, int) for x in got)
+    assert type(got) is tuple
+    assert all(type(x) is int and not isinstance(x, bool) for x in got)
     bad = [
-        None, 123, 1.2, True, b"1.2.3", ["1.2.3"],
-        "", "1", "1.2", "1.2.3.4", ".1.2", "1.2.", "1..2",
+        None, 123, 1.2, True, False, b"1.2.3", ["1.2.3"],
+        "", "1", "1.2", "1.2.3.4", "1.2.3.", "1.2.3.4.", ".1.2",
+        "1.2.", "1.2.3..", "1..2", ".1.2.3",
         "01.2.3", "1.02.3", "1.2.03", "1.2.00", "00.0.0",
         " 1.2.3", "1.2.3 ", "1.2.3\\n", "1 .2.3", "1. 2.3",
-        "v1.2.3", "1.2.3-alpha", "+1.2.3", "1.+2.3", "-1.2.3",
+        "1.2 .3", "1.2. 3", "\\t1.2.3", "1\\t.2.3", "1.2.3\\t",
+        "v1.2.3", "1.2.3-alpha", "+1.2.3", "-1.2.3", "1.+2.3",
+        "1.2.+3", "1.-2.3", "1.2.-3", "--1.2.3",
+        "1_0.2.3", "1.2_0.3", "1.2.3_0", "_1.2.3", "1_.2.3",
         "1.2.a", "1,2,3", "١.٢.٣", "１.２.３",
     ]
     for value in bad:
@@ -750,7 +1100,7 @@ def test_parse_version_examples_and_validation():
 
 
 def test_parse_version_property_matrix():
-    atoms = ["0", "1", "9", "10", "00", "01", "a", ""]
+    atoms = ["0", "1", "9", "10", "00", "01", "a", "", "+1", "1_0", " 1"]
     for combo in itertools.product(atoms, repeat=3):
         text = ".".join(combo)
         try:
@@ -760,9 +1110,12 @@ def test_parse_version_property_matrix():
         else:
             got = parse_version(text)
             assert got == expected, text
-            assert isinstance(got, tuple) and len(got) == 3
+            assert type(got) is tuple and len(got) == 3
+            assert all(type(x) is int and not isinstance(x, bool)
+                       for x in got), text
     for text in ("0.0.0", "1.2.3", "10.0.10", "1.2.3.4", "1.2", " 1.2.3",
-                 "1.2.3 ", "01.2.3", "1.2.3\\n", "1..3", "+1.2.3"):
+                 "1.2.3 ", "01.2.3", "1.2.3\\n", "1..3", "+1.2.3",
+                 "1_0.2.3", "1.2.3.", "-0.2.3"):
         try:
             expected = _reference(text)
         except ValueError:
@@ -830,6 +1183,69 @@ _H15_MUTATIONS = [
      "edits": [{"path": "versionpkg/semver.py",
                 "find": "return int(part)",
                 "replace": "return int(part) + 1"}]},
+    {"description": "raise TypeError for wrong component count",
+     "edits": [{"path": "versionpkg/semver.py",
+                "find": 'raise ValueError("version must have three dot-separated components")',
+                "replace": 'raise TypeError("version must have three dot-separated components")'}]},
+    {"description": "raise TypeError for empty component",
+     "edits": [{"path": "versionpkg/semver.py",
+                "find": 'raise ValueError("version components must be non-empty")',
+                "replace": 'raise TypeError("version components must be non-empty")'}]},
+    {"description": "raise TypeError for non-ASCII digit character",
+     "edits": [{"path": "versionpkg/semver.py",
+                "find": 'raise ValueError("version components must be ASCII digits")',
+                "replace": 'raise TypeError("version components must be ASCII digits")'}]},
+    {"description": "raise TypeError for leading zero component",
+     "edits": [{"path": "versionpkg/semver.py",
+                "find": 'raise ValueError("version components must not have leading zeros")',
+                "replace": 'raise TypeError("version components must not have leading zeros")'}]},
+    {"description": "raise TypeError for surrounding whitespace",
+     "edits": [{"path": "versionpkg/semver.py",
+                "find": "    parts = text.split(\".\")",
+                "replace": "    if text != text.strip():\n        raise TypeError(\"whitespace not allowed\")\n    parts = text.split(\".\")"}]},
+    {"description": "accept two components with implicit patch zero",
+     "edits": [{"path": "versionpkg/semver.py",
+                "find": "if len(parts) != 3:",
+                "replace": "if len(parts) not in (2, 3):"},
+               {"path": "versionpkg/semver.py",
+                "find": "    major, minor, patch = (_parse_component(p) for p in parts)",
+                "replace": "    if len(parts) == 2:\n        parts = parts + [\"0\"]\n    major, minor, patch = (_parse_component(p) for p in parts)"}]},
+    {"description": "ignore trailing extra empty component",
+     "edits": [{"path": "versionpkg/semver.py",
+                "find": "    parts = text.split(\".\")\n    if len(parts) != 3:",
+                "replace": "    parts = text.split(\".\")\n    if len(parts) == 4 and parts[-1] == \"\":\n        parts = parts[:3]\n    if len(parts) != 3:"}]},
+    {"description": "accept leading sign on a component",
+     "edits": [{"path": "versionpkg/semver.py",
+                "find": "    for ch in part:\n        if ch < \"0\" or ch > \"9\":\n            raise ValueError(\"version components must be ASCII digits\")",
+                "replace": "    for ch in part:\n        if ch in \"+-\" and ch == part[0]:\n            continue\n        if ch < \"0\" or ch > \"9\":\n            raise ValueError(\"version components must be ASCII digits\")"}]},
+    {"description": "accept underscore characters in components",
+     "edits": [{"path": "versionpkg/semver.py",
+                "find": "    for ch in part:\n        if ch < \"0\" or ch > \"9\":\n            raise ValueError(\"version components must be ASCII digits\")",
+                "replace": "    for ch in part:\n        if ch == \"_\":\n            continue\n        if ch < \"0\" or ch > \"9\":\n            raise ValueError(\"version components must be ASCII digits\")"}]},
+    {"description": "strip whitespace from each component",
+     "edits": [{"path": "versionpkg/semver.py",
+                "find": "    if not part:\n        raise ValueError(\"version components must be non-empty\")",
+                "replace": "    part = part.strip()\n    if not part:\n        raise ValueError(\"version components must be non-empty\")"}]},
+    {"description": "swap major and minor components",
+     "edits": [{"path": "versionpkg/semver.py",
+                "find": "return (major, minor, patch)",
+                "replace": "return (minor, major, patch)"}]},
+    {"description": "rotate major to patch position",
+     "edits": [{"path": "versionpkg/semver.py",
+                "find": "return (major, minor, patch)",
+                "replace": "return (minor, patch, major)"}]},
+    {"description": "reject components longer than twelve digits",
+     "edits": [{"path": "versionpkg/semver.py",
+                "find": "    return int(part)",
+                "replace": "    if len(part) > 12:\n        raise ValueError(\"component too large\")\n    return int(part)"}]},
+    {"description": "return boolean component values",
+     "edits": [{"path": "versionpkg/semver.py",
+                "find": "    return int(part)",
+                "replace": "    return bool(int(part))"}]},
+    {"description": "require exact str type for version text",
+     "edits": [{"path": "versionpkg/semver.py",
+                "find": "if not isinstance(text, str):",
+                "replace": "if type(text) is not str:"}]},
 ]
 
 # ---------------------------------------------------------------------------
@@ -875,19 +1291,20 @@ _H16_CONTRACT = {
         "module": "unitpkg.radix", "symbol": "to_base",
         "kind": "function", "signature": "to_base(n, base)",
         "parameters": {
-            "n": "non-negative integer value; int (not bool) >= 0",
+            "n": "non-negative integer value; int (not bool) >= 0 with no upper bound on magnitude or output length",
             "base": "radix in 2..36 inclusive; int (not bool)",
         },
-        "returns": "uppercase str representation of n in the given base",
+        "returns": "uppercase str representation of n in the given base (never an int or container type)",
         "raises": [
-            "ValueError: n is not an int (not bool) >= 0 or base is not an int (not bool) in 2..36",
+            "ValueError: n is not an int (not bool) >= 0 or base is not an int (not bool) in 2..36; only ValueError is raised even when both arguments are invalid",
         ],
         "behavior": [
-            "rejects n that is not an int (not bool) >= 0 with ValueError",
+            "rejects n that is not an int (not bool) >= 0 with ValueError; there is no upper bound on n magnitude or output length",
             "rejects base that is not an int (not bool) in 2..36 inclusive with ValueError",
+            "always raises ValueError (never TypeError) for invalid arguments, including when both n and base are invalid; validation order and messages are not otherwise observable",
             "returns an uppercase string using digits 0-9 for values 0 through 9 and letters A-Z for digit values 10 to 35",
-            "has no leading zeros and returns the string '0' when n == 0",
-            "the result represents n in that base, so int(result, base) == n",
+            "has no leading zeros and returns the string '0' when n == 0 for every valid base",
+            "the result is a str and represents n in that base, so int(result, base) == n",
         ],
         "testability": "pure in-memory function",
     }],
@@ -895,13 +1312,17 @@ _H16_CONTRACT = {
 }
 
 _H16_INVARIANT = (
-    "to_base(n, base) returns a string representation of a non-negative integer "
-    "n in the given base. n must be an int (not bool) >= 0 and base must be an "
-    "int (not bool) in 2..36 inclusive, otherwise ValueError is raised. The "
-    "returned string is uppercase: it uses digits 0-9 for the first ten values "
-    "and uppercase letters A-Z for values 10 through 35, has no leading zeros, "
-    "and returns the string '0' when n == 0. The output represents n in that "
-    "base, so int(result, base) == n."
+    "to_base(n, base) returns a str representation of a non-negative integer "
+    "n in the given base, with no upper bound on n magnitude or output length. "
+    "n must be an int (not bool) >= 0 and base must be an int (not bool) in "
+    "2..36 inclusive, otherwise ValueError is raised; invalid arguments always "
+    "raise ValueError (never TypeError), including when both n and base are "
+    "invalid, and error messages or validation order are not otherwise "
+    "observable. The returned string is uppercase: it uses digits 0-9 for the "
+    "first ten values and uppercase letters A-Z for values 10 through 35, has "
+    "no leading zeros, and returns the string '0' when n == 0 for every valid "
+    "base. The output is a str and represents n in that base, so "
+    "int(result, base) == n and every character is a valid digit for that base."
 )
 
 _H16_GOLD_TESTS = [{
@@ -934,27 +1355,43 @@ def _rejects(fn):
 
 
 def test_to_base_examples_and_validation():
-    assert to_base(0, 2) == "0"
-    assert to_base(0, 36) == "0"
+    for base in range(2, 37):
+        assert to_base(0, base) == "0"
+        assert isinstance(to_base(0, base), str)
     assert to_base(1, 2) == "1"
     assert to_base(5, 2) == "101"
+    assert to_base(6, 2) == "110"
     assert to_base(10, 2) == "1010"
+    assert to_base(11, 2) == "1011"
     assert to_base(10, 16) == "A"
+    assert to_base(11, 16) == "B"
+    assert to_base(12, 16) == "C"
+    assert to_base(13, 16) == "D"
+    assert to_base(14, 16) == "E"
     assert to_base(15, 16) == "F"
     assert to_base(16, 16) == "10"
+    assert to_base(33, 36) == "X"
+    assert to_base(34, 36) == "Y"
     assert to_base(35, 36) == "Z"
     assert to_base(36, 36) == "10"
     assert to_base(255, 16) == "FF"
     assert to_base(255, 2) == "11111111"
     assert to_base(1000, 10) == "1000"
+    assert to_base(15, 4) == "33"
     assert to_base(3735928559, 16) == "DEADBEEF"
+    assert to_base(2 ** 64, 16) == "1" + "0" * 16
+    assert to_base(10 ** 30, 10) == "1" + "0" * 30
     assert isinstance(to_base(7, 3), str)
     for bad_n in (None, "5", 5.0, True, False, -1, -10, [1], {1: 1}):
         assert _rejects(lambda v=bad_n: to_base(v, 2)), ("n", bad_n)
         assert _rejects(lambda v=bad_n: to_base(v, 10)), ("n", bad_n)
-    for bad_base in (None, "2", 2.0, True, False, 1, 0, -2, -36, 37, 100,
-                     [2]):
+    for bad_base in (None, "2", 2.0, True, False, 1, 0, -2, -36, 37, 38,
+                     100, [2]):
         assert _rejects(lambda b=bad_base: to_base(10, b)), ("base", bad_base)
+    for bad_n, bad_base in ((-1, 1), (None, "2"), (True, False),
+                            (5, 37), ("5", 2), (10, 100)):
+        assert _rejects(lambda n=bad_n, b=bad_base: to_base(n, b)), (
+            bad_n, bad_base)
 
 
 def test_to_base_property_matrix():
@@ -970,14 +1407,25 @@ def test_to_base_property_matrix():
                 assert got == "0"
             else:
                 assert not got.startswith("0")
+    large_values = [2 ** 64, 2 ** 100 + 12345, 10 ** 30]
+    for base in (2, 8, 10, 16, 36):
+        for n in large_values:
+            got = to_base(n, base)
+            assert isinstance(got, str)
+            assert got == _reference(n, base), (n, base)
+            assert int(got, base) == n
 ''',
 }]
 
 _H16_MUTATIONS = [
-    {"description": "accept bool arguments as ints",
+    {"description": "accept bool n as an integer",
      "edits": [{"path": "unitpkg/radix.py",
-                "find": "return isinstance(value, int) and not isinstance(value, bool)",
-                "replace": "return isinstance(value, int)"}]},
+                "find": "if not _is_int(n) or n < 0:",
+                "replace": "if not isinstance(n, int) or n < 0:"}]},
+    {"description": "treat bool base as base two",
+     "edits": [{"path": "unitpkg/radix.py",
+                "find": "    if not _is_int(base) or base < 2 or base > 36:\n        raise ValueError(\"base must be an int in 2..36\")",
+                "replace": "    if isinstance(base, bool):\n        base = 2\n    if not _is_int(base) or base < 2 or base > 36:\n        raise ValueError(\"base must be an int in 2..36\")"}]},
     {"description": "allow negative n",
      "edits": [{"path": "unitpkg/radix.py",
                 "find": "if not _is_int(n) or n < 0:",
@@ -1046,6 +1494,64 @@ _H16_MUTATIONS = [
      "edits": [{"path": "unitpkg/radix.py",
                 "find": 'raise ValueError("base must be an int in 2..36")',
                 "replace": 'raise TypeError("base must be an int in 2..36")'}]},
+    {"description": "accept base 1 with bounded division",
+     "edits": [{"path": "unitpkg/radix.py",
+                "find": "if not _is_int(base) or base < 2 or base > 36:",
+                "replace": "if not _is_int(base) or base < 1 or base > 36:"},
+               {"path": "unitpkg/radix.py",
+                "find": "value //= base",
+                "replace": "value //= max(base, 2)"}]},
+    {"description": "remove upper bound on base",
+     "edits": [{"path": "unitpkg/radix.py",
+                "find": "if not _is_int(base) or base < 2 or base > 36:",
+                "replace": "if not _is_int(base) or base < 2:"}]},
+    {"description": "reject bases above thirty two",
+     "edits": [{"path": "unitpkg/radix.py",
+                "find": "if not _is_int(base) or base < 2 or base > 36:",
+                "replace": "if not _is_int(base) or base < 2 or base > 32:"}]},
+    {"description": "swap digit letters C and D",
+     "edits": [{"path": "unitpkg/radix.py",
+                "find": '_DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"',
+                "replace": '_DIGITS = "0123456789ABDCEFGHIJKLMNOPQRSTUVWXYZ"'}]},
+    {"description": "shift letter digit mapping by one",
+     "edits": [{"path": "unitpkg/radix.py",
+                "find": '_DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"',
+                "replace": '_DIGITS = "0123456789BCDEFGHIJKLMNOPQRSTUVWXYZA"'}]},
+    {"description": "digit alphabet omits Z",
+     "edits": [{"path": "unitpkg/radix.py",
+                "find": '_DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"',
+                "replace": '_DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXY"'}]},
+    {"description": "return list of digit strings",
+     "edits": [{"path": "unitpkg/radix.py",
+                "find": 'return "".join(reversed(digits))',
+                "replace": "return list(reversed(digits))"}]},
+    {"description": "return integer zero for zero input",
+     "edits": [{"path": "unitpkg/radix.py",
+                "find": 'return "0"',
+                "replace": "return 0"}]},
+    {"description": "short-circuit zero only for base two",
+     "edits": [{"path": "unitpkg/radix.py",
+                "find": "    if n == 0:\n        return \"0\"",
+                "replace": "    if n == 0 and base == 2:\n        return \"0\""}]},
+    {"description": "stop conversion loop before final digit",
+     "edits": [{"path": "unitpkg/radix.py",
+                "find": "while value > 0:",
+                "replace": "while value > 1:"}]},
+    {"description": "reverse output only for even length strings",
+     "edits": [{"path": "unitpkg/radix.py",
+                "find": 'return "".join(reversed(digits))',
+                "replace": "    out = \"\".join(reversed(digits))\n    return out[::-1] if len(out) % 2 == 0 else out"}]},
+    {"description": "encode negative n as its absolute value",
+     "edits": [{"path": "unitpkg/radix.py",
+                "find": "if not _is_int(n) or n < 0:",
+                "replace": "if not _is_int(n):"},
+               {"path": "unitpkg/radix.py",
+                "find": "    if n == 0:\n        return \"0\"",
+                "replace": "    if n < 0:\n        n = -n\n    if n == 0:\n        return \"0\""}]},
+    {"description": "reject n above sixty four bit maximum",
+     "edits": [{"path": "unitpkg/radix.py",
+                "find": "if not _is_int(n) or n < 0:",
+                "replace": "if not _is_int(n) or n < 0 or n > 2**64 - 1:"}]},
 ]
 
 CASES = [
@@ -1058,10 +1564,10 @@ CASES = [
         "target": "parkingpkg.lot:ParkingLot",
         "required_files": ["parkingpkg/lot.py"],
         "spec": [
-            "Create parkingpkg/lot.py exposing class ParkingLot(capacity).",
+            "Create parkingpkg/lot.py exposing class ParkingLot(capacity); each instance keeps its own independent capacity and parked-plate state, never shared with other instances.",
             "capacity must be an int (not bool) >= 1, otherwise raise ValueError; the lot starts empty.",
-            "park(plate) and leave(plate) require plate to be a non-empty str, otherwise raise ValueError. park returns True and parks a new plate when there is space, and returns False without changing state when the plate is already parked or the lot is full at capacity; leave removes a parked plate returning True or returns False when the plate is not present.",
-            "plates() returns a fresh list copy of parked plates sorted in ascending alphabetical order, and mutating that list does not affect the lot; available() returns the remaining capacity as an int equal to capacity minus the number of parked plates.",
+            "park(plate) and leave(plate) require plate to be a non-empty str, otherwise raise ValueError. A whitespace-only string is still a non-empty str: it is accepted and stored verbatim without stripping or case normalization, while the empty string '' is rejected. park returns True and parks a new plate when there is space, and returns False without changing state (plates and available stay unchanged) when the plate is already parked or the lot is full at capacity; leave removes a parked plate returning True or returns False when the plate is not present.",
+            "plates() returns a fresh list copy of parked plates sorted in ascending alphabetical order using ordinary Python string comparison (code-point lexicographic ordering that distinguishes case, without locale collation or case folding); mutating that returned list does not affect the lot. available() returns the remaining capacity as an exact int (not bool or float) equal to capacity minus the number of parked plates.",
         ],
         "visible_tests": [{
             "rel": "tests/test_visible_h13_parking.py",
@@ -1199,9 +1705,9 @@ CASES = [
         ],
         "spec": [
             "Create ledgerpkg/accounts.py exposing function normalize_account(code) and ledgerpkg/totals.py exposing function total_by_account(entries).",
-            "normalize_account requires code to be a str (otherwise raise ValueError), strips surrounding whitespace, converts the result to uppercase, and requires the result to be non-empty, at most 8 characters long, and contain only ASCII letters and digits (A-Z, 0-9), otherwise raise ValueError; it returns the normalized string.",
-            "total_by_account requires entries to be a list or tuple of two-element (account, amount) pairs (each pair a list or tuple); each amount must be an int (not bool) and each account must satisfy normalize_account, otherwise raise ValueError.",
-            "total_by_account returns a dict mapping each normalized account to the integer sum of its amounts, adding duplicate accounts together, keeping an account whose summed amounts have a zero total as a present entry, return an empty dict for empty entries, and does not mutate the input entries.",
+            "normalize_account requires code to be a str (str subclasses accepted; otherwise raise ValueError). It uses Python str.strip() on surrounding whitespace and str.upper() to uppercase the result, then requires the post-uppercase result to be non-empty, at most 8 characters long (1..8), and contain only ASCII letters and digits (A-Z, 0-9), otherwise raise ValueError; it returns the normalized string. Validation happens after uppercasing, so characters whose uppercase mapping becomes ASCII letters (for example 'ß' becomes 'SS' and 'ﬁ' becomes 'FI') are accepted, while characters that remain non-ASCII after uppercasing (for example 'É') are rejected.",
+            "total_by_account requires entries to be a list or tuple of two-element (account, amount) pairs (each pair itself a list or tuple; tuple-of-tuples input is valid, while non-list/tuple pair items are invalid); each amount must be an int (not bool; int subclasses accepted, negative and zero amounts are valid) and each account must satisfy normalize_account, otherwise raise ValueError.",
+            "total_by_account returns a dict (not None, list, or other type) mapping each normalized account str key to the exact integer sum of its amounts, adding duplicate accounts together, retaining negative sums and keeping an account whose summed amounts have a zero total (whether from a single zero amount or duplicate cancellation) as a present entry with value 0; it returns an empty dict {} for empty entries and does not mutate the input entries container or any nested pair list.",
         ],
         "visible_tests": [{
             "rel": "tests/test_visible_h14_ledger.py",
@@ -1346,9 +1852,9 @@ CASES = [
         "required_files": ["versionpkg/semver.py"],
         "spec": [
             "Create versionpkg/semver.py exposing function parse_version(text).",
-            "text must be a str, otherwise raise ValueError; it must contain exactly three dot-separated numeric components, otherwise raise ValueError.",
-            "Each component must be a non-empty string containing only ASCII digits 0-9, otherwise raise ValueError; a component must not have a leading zero unless it is exactly '0'.",
-            "Surrounding whitespace or any non-digit character is invalid and raises ValueError; return a tuple of three ints (major, minor, patch).",
+            "text must be a str (str subclasses accepted via isinstance), otherwise raise ValueError; it must contain exactly three dot-separated numeric components (major, minor, patch), otherwise raise ValueError. Two-component input, more or fewer than three components, a trailing dot, and a trailing extra empty component are all invalid; there is no maximum component length or magnitude cap, and arbitrarily long runs of ASCII digits are parsed as unbounded integers without 32-bit or 64-bit limits.",
+            "Each component must be a non-empty string containing only ASCII digits 0-9, otherwise raise ValueError; a component must not have a leading zero unless it is exactly '0'. Plus and minus signs ('+'/'-'), underscores ('_'), and whitespace are non-digit characters and are rejected, never accepted as part of a numeric component or treated as int() separators.",
+            "Surrounding whitespace is not stripped and any non-digit character (including spaces, tabs, newlines, signs, underscores, or non-ASCII digits) raises ValueError; return a tuple of three exact ints (major, minor, patch, not bools).",
         ],
         "visible_tests": [{
             "rel": "tests/test_visible_h15_semver.py",
@@ -1481,9 +1987,9 @@ CASES = [
         "required_files": ["unitpkg/radix.py"],
         "spec": [
             "Create unitpkg/radix.py exposing function to_base(n, base).",
-            "n must be an int (not bool) >= 0 and base must be an int (not bool) in 2..36 inclusive, otherwise raise ValueError.",
-            "Return a str using uppercase digits 0-9 and letters A-Z for digit values 10..35, with no leading zeros; n == 0 returns the string '0'.",
-            "For every valid input int(result, base) == n and every character is a valid digit for that base.",
+            "n must be an int (not bool) >= 0 and base must be an int (not bool) in 2..36 inclusive, otherwise raise ValueError. There is no upper bound on the magnitude of n or on the length of the output string: arbitrarily large non-negative integers are supported. Invalid arguments always raise ValueError (never TypeError or another exception), including when both n and base are invalid; error messages and validation order are not part of the observable contract beyond the exception type.",
+            "Return a str using uppercase digits 0-9 and letters A-Z for digit values 10..35, with no leading zeros; n == 0 returns the string '0' for every valid base.",
+            "For every valid input int(result, base) == n, n is represented in that base with every character a valid digit for that base, and the result is a str (never an int, list, tuple, or other type).",
         ],
         "visible_tests": [{
             "rel": "tests/test_visible_h16_radix.py",

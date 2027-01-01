@@ -14,6 +14,7 @@ import os
 import re
 from . import gate_policy as _gp
 from . import recovery_guidance as _rg
+from . import recovery_reasoning as _rr
 
 _MAX_DIAGNOSTICS = 20
 _MAX_MESSAGE_CHARS = 2200
@@ -805,13 +806,14 @@ def generate_with_static_recovery(
     coverage_round_limit = _coverage_round_limit(coverage_rounds)
     coverage_attempts = 0
 
-    def _run_attempt(messages_for_attempt, *, phase: str, allow_patch: bool):
+    def _run_attempt(messages_for_attempt, *, phase: str, allow_patch: bool, deep: bool = False):
         strategy_box = {"name": "full"}
         phase_setter = getattr(chat_fn, "set_recovery_phase", None)
         if callable(phase_setter):
             phase_setter(phase)
+        messages_for_attempt, attempt_chat = _rr.prepare(deep, messages_for_attempt, chat_fn)
         gen_map = ex.generate_once(
-            chat_fn, [inv], ws,
+            attempt_chat, [inv], ws,
             prompt_fn=lambda _inv, _ws, _n: list(messages_for_attempt),
             fanout=1, n_predict=n_predict,
             tests_per_invariant=tests_per_invariant,
@@ -894,7 +896,7 @@ def generate_with_static_recovery(
         rec, tests, blocking, strategy, phase = _run_attempt(
             messages,
             phase=("initial" if round_index == 0 else "recovery"),
-            allow_patch=(round_index > 0))
+            allow_patch=(round_index > 0), deep=_rr.use_reasoning(len(attempts), chat_fn))
         if round_index == 0:
             initial_tests = list(tests)
         final_tests = list(tests)
@@ -926,7 +928,7 @@ def generate_with_static_recovery(
             previous_tests=list(best_tests),
             raw_reply=best_rec.get("raw") if isinstance(best_rec, dict) else "")
         rec2, tests2, blocking2, strategy2, phase2 = _run_attempt(
-            fresh, phase="fresh", allow_patch=False)
+            fresh, phase="fresh", allow_patch=False, deep=_rr.use_reasoning(len(attempts), chat_fn))
         _record_attempt(len(attempts), rec2, tests2, blocking2, strategy2,
                         phase2)
         final_tests = list(tests2)
@@ -938,7 +940,7 @@ def generate_with_static_recovery(
                 original_messages, rec2.get("raw") or "", blocking2,
                 previous_tests=list(tests2))
             rec3, tests3, blocking3, strategy3, phase3 = _run_attempt(
-                repair, phase="syntax_repair", allow_patch=False)
+                repair, phase="syntax_repair", allow_patch=False, deep=_rr.use_reasoning(len(attempts), chat_fn))
             _record_attempt(len(attempts), rec3, tests3, blocking3,
                             strategy3, phase3)
             final_tests = list(tests3)

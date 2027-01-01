@@ -217,6 +217,15 @@ rule set.
   package/export targets, compile validity, and spec phase references. Required
   new files absent from the repo that are not owned by any phase file list are
   errors; existing repo files not directly owned by a phase remain warnings.
+- **Static recovery deep reasoning:** when static-recovery attempts fail twice
+  in a row and the chat adapter exposes `chat_with_reasoning`, subsequent
+  attempts receive a bounded reasoning budget and a reflection instruction
+  asking the model to explain why the current case/assertion misses the stated
+  obligation before patching. Disable or change the activation threshold with
+  `DESIGN_HELDOUT_STATIC_RECOVERY_REASONING_MIN_FAILURES` (default `2`; `0`
+  disables); override the token budget with
+  `DESIGN_HELDOUT_STATIC_RECOVERY_REASONING_BUDGET` (default inherits
+  `INVARIANT_REASONING_BUDGET`).
 - **Module-size enforcement:** `quality_ratchet.check_module_size` enforces a
   1,000 physical-line cap on new/under-cap harness/facade modules and freezes
   legacy oversized modules at recorded baselines (no growth allowed; extract

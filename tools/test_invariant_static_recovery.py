@@ -894,3 +894,61 @@ def test_static_diagnostics_include_generic_rule_hints():
         assert phrase in low, phrase
     for forbidden in ("gold", "mutant", "PYTEST OUTPUT"):
         assert forbidden.lower() not in low
+
+
+def test_static_recovery_reasoning_activates_only_after_two_failures(
+        tmp_path, monkeypatch):
+    monkeypatch.setenv(
+        "DESIGN_HELDOUT_STATIC_RECOVERY_REASONING_MIN_FAILURES", "2")
+    monkeypatch.setenv(
+        "DESIGN_HELDOUT_STATIC_RECOVERY_REASONING_BUDGET", "777")
+    payload = json.dumps({"tests": [{
+        "name": "test_bad", "kind": "positive",
+        "code": "def test_bad():\n    assert fn(1) == 1\n"}],
+        "mutations": []})
+
+    class _Chat:
+        def __init__(self):
+            self.normal = []
+            self.reasoning = []
+
+        def __call__(self, messages, n):
+            self.normal.append([dict(m) for m in messages])
+            return {"content": payload, "timings": {}}
+
+        def chat_with_reasoning(self, messages, n, budget_tokens=None,
+                                budget_message=None):
+            self.reasoning.append(
+                ([dict(m) for m in messages], budget_tokens, budget_message))
+            return {"content": payload, "reasoning": "explain mistake",
+                    "reasoning_budget_tokens": budget_tokens, "timings": {}}
+
+    chat = _Chat()
+    inv = {"id": "I1", "statement": "fn returns 1",
+           "target": "tpkg.mod:fn", "covers": ["fn"]}
+    base_msgs = [{"role": "system", "content": "public blind system"},
+                 {"role": "user", "content": "public prompt"}]
+    counter = {"n": 0}
+
+    def validator(tests):
+        counter["n"] += 1
+        return {"ok": False, "blocking": [{
+            "test": "test_bad", "rule": "missing_case_obligation",
+            "message": f"case:missing-{counter['n']}: add missing case",
+            "obligation_id": f"case:missing-{counter['n']}",
+            "severity": "coverage", "hard_blocking": True}]}
+
+    rec = sr.generate_with_static_recovery(
+        chat, inv, tmp_path, lambda *_a: base_msgs, validator,
+        max_rounds=2, fresh_fallback=False)
+    meta = rec["static_recovery"]
+    assert len(meta["attempts"]) == 3
+    assert len(chat.normal) == 2
+    assert len(chat.reasoning) == 1
+    messages, budget, _ = chat.reasoning[0]
+    assert budget == 777
+    assert "Deep-recovery reflection" in messages[-1]["content"]
+    assert meta["attempts"][0]["reasoning_chars"] == 0
+    assert meta["attempts"][1]["reasoning_chars"] == 0
+    assert meta["attempts"][2]["reasoning_chars"] == len("explain mistake")
+    assert meta["attempts"][2]["reasoning_budget_tokens"] == 777

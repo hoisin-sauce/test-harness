@@ -952,3 +952,107 @@ def test_static_recovery_reasoning_activates_only_after_two_failures(
     assert meta["attempts"][1]["reasoning_chars"] == 0
     assert meta["attempts"][2]["reasoning_chars"] == len("explain mistake")
     assert meta["attempts"][2]["reasoning_budget_tokens"] == 777
+
+
+def test_repair_budget_separates_overall_and_per_issue_classes():
+    from harness.invariant.support import repair_budget as rb
+    syntax = [{"test": "test_x", "rule": "syntax_error",
+               "message": "not parseable"}]
+    coverage = [{"test": "test_x", "rule": "missing_case_obligation",
+                 "message": "case:missing: add case",
+                 "obligation_id": "case:missing", "family": "outer",
+                 "severity": "coverage", "hard_blocking": True}]
+    semantic = [{"test": "test_x", "rule": "masked_negative",
+                 "message": "negative violates two predicates"}]
+    assert rb.classify_issue(syntax[0]) == "syntax"
+    assert rb.classify_issue(coverage[0]) == "coverage"
+    assert rb.classify_issue(semantic[0]) == "semantic"
+    budget = rb.RepairBudget(
+        overall_budget=3,
+        issue_budgets={"syntax": 1, "coverage": 2, "semantic": 2, "other": 1},
+        env={})
+    assert budget.spend(coverage) is True
+    assert budget.spend(coverage) is True
+    assert budget.spend(coverage) is False
+    assert budget.stop_reason == "issue_budget_exhausted"
+    assert budget.spend(semantic) is True
+    assert budget.spend(syntax) is False
+    assert budget.stop_reason == "overall_budget_exhausted"
+    snap = budget.snapshot()
+    assert snap["overall_budget"] == 3
+    assert snap["overall_used"] == 3
+    cov_key = rb.render_key(rb.signature_key(coverage[0]))
+    sem_key = rb.render_key(rb.signature_key(semantic[0]))
+    assert snap["issue_usage"][cov_key] == {
+        "class": "coverage", "used": 2, "limit": 2, "remaining": 0}
+    assert snap["issue_usage"][sem_key] == {
+        "class": "semantic", "used": 1, "limit": 2, "remaining": 1}
+
+
+def test_repair_budget_env_override_and_rule_override(monkeypatch):
+    from harness.invariant.support import repair_budget as rb
+    monkeypatch.setenv(rb.OVERALL_BUDGET_ENV, "5")
+    monkeypatch.setenv(rb.ISSUE_BUDGETS_ENV,
+                       "semantic=3,masked_negative=4,coverage=1")
+    budget = rb.RepairBudget()
+    assert budget.overall_limit == 5
+    assert budget.limits["semantic"] == 3
+    assert budget.limits["masked_negative"] == 4
+    assert budget.limits["coverage"] == 1
+    explicit = rb.RepairBudget(
+        overall_budget=2, issue_budgets={"semantic": 0}, env={})
+    assert explicit.overall_limit == 2 and explicit.limits["semantic"] == 0
+
+
+def test_post_fresh_new_issue_uses_remaining_issue_and_overall_budget(tmp_path):
+    from harness.invariant.support import repair_budget as rb
+
+    def payload(name: str, marker: str) -> str:
+        return json.dumps({"tests": [{
+            "name": name, "kind": "positive",
+            "code": f"def {name}():\n    # {marker}\n    assert 1 == 1\n",
+        }], "mutations": []})
+
+    old_issue = {
+        "test": "test_work", "rule": "missing_case_obligation",
+        "message": "case:old: add outer-container case",
+        "obligation_id": "case:old", "family": "outer_container_invalid",
+        "severity": "coverage", "hard_blocking": True,
+    }
+    new_issue = {
+        "test": "test_work", "rule": "masked_negative",
+        "message": "negative violates two predicates",
+    }
+    seen: list[list[dict]] = []
+    chat = _chat_sequence([
+        payload("test_work", "OLD_ISSUE"),
+        payload("test_work", "OLD_ISSUE"),
+        payload("test_work", "NEW_ISSUE"),
+        payload("test_work", "GOOD"),
+    ], seen)
+
+    def validator(tests):
+        code = str((tests[0] or {}).get("code") or "") if tests else ""
+        if "NEW_ISSUE" in code:
+            return {"ok": False, "blocking": [dict(new_issue)]}
+        if "OLD_ISSUE" in code:
+            return {"ok": False, "blocking": [dict(old_issue)]}
+        return {"ok": True, "blocking": []}
+
+    rec = sr.generate_with_static_recovery(
+        chat, _inv_simple(), tmp_path, lambda *_a: _base_messages(),
+        validator, max_rounds=2, fresh_fallback=True)
+    meta = rec["static_recovery"]
+    assert len(seen) == 4
+    assert meta["recovered"] is True
+    assert meta["exhausted"] is False
+    assert [a["phase"] for a in meta["attempts"]] == [
+        "initial", "recovery", "fresh", "recovery"]
+    budget = meta["repair_budget"]
+    assert budget["overall_budget"] == 6
+    assert budget["overall_used"] == 3
+    old_key = rb.render_key(rb.signature_key(old_issue))
+    new_key = rb.render_key(rb.signature_key(new_issue))
+    assert budget["issue_usage"][old_key]["used"] == 2
+    assert budget["issue_usage"][new_key]["used"] == 1
+    assert budget["issue_usage"][new_key]["class"] == "semantic"

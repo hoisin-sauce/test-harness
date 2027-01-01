@@ -217,6 +217,18 @@ rule set.
   package/export targets, compile validity, and spec phase references. Required
   new files absent from the repo that are not owned by any phase file list are
   errors; existing repo files not directly owned by a phase remain warnings.
+- **Separate overall and per-issue repair budgets:** static recovery now tracks
+  an overall repair budget across recovery, fresh-fallback, syntax-repair, and
+  post-fresh continuation attempts (default `6`, excluding the initial attempt;
+  override with `DESIGN_HELDOUT_STATIC_RECOVERY_OVERALL_BUDGET`). Each
+  normalized issue family also has its own budget by error class (defaults:
+  `syntax=1`, `coverage=2`, `semantic=2`, `other=1`; override with
+  `DESIGN_HELDOUT_STATIC_RECOVERY_ISSUE_BUDGETS="class_or_rule=N,..."`). An
+  attempt consumes one overall unit and one unit for each active issue with
+  remaining budget, so a new issue introduced by a fresh rewrite can still be
+  repaired while the overall budget bounds total model calls. `static_recovery`
+  metadata records the `repair_budget` snapshot (`overall_used`,
+  `issue_usage`, `stop_reason`) for each run.
 - **Static recovery deep reasoning:** when static-recovery attempts fail twice
   in a row and the chat adapter exposes `chat_with_reasoning`, subsequent
   attempts receive a bounded reasoning budget and a reflection instruction

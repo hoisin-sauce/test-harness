@@ -15,6 +15,7 @@ import re
 from . import gate_policy as _gp
 from . import recovery_guidance as _rg
 from . import recovery_reasoning as _rr
+from . import repair_budget as _rb
 
 _MAX_DIAGNOSTICS = 20
 _MAX_MESSAGE_CHARS = 2200
@@ -23,16 +24,8 @@ _MAX_SNAPSHOT_CHARS = 16000
 _MAX_SNAPSHOT_TESTS = 8
 _COVERAGE_ROUNDS_ENV = "DESIGN_HELDOUT_STATIC_RECOVERY_COVERAGE_ROUNDS"
 _DEFAULT_COVERAGE_ROUNDS = 1
-_COVERAGE_RULES = frozenset({
-    "missing_case_obligation",
-    "case_obligation_warning",
-    "missing_branch_obligation",
-    "uncovered_obligation",
-    "missing_test_metadata",
-})
-_SYNTAX_RULES = frozenset({
-    "syntax_error", "parse_error", "syntaxerror", "invalid_syntax",
-})
+_COVERAGE_RULES = _rb.COVERAGE_RULES
+_SYNTAX_RULES = _rb.SYNTAX_RULES
 _CONTRADICTION_RECONCILE = (
     "reconciliation: align or remove the conflicting literal/assertion so "
     "all assertions match the public rule, or fix the local helper if it "
@@ -239,12 +232,7 @@ def _compact_issue(item: object, tests: object = None) -> dict | None:
     return out
 
 def _is_syntax_issue(item: dict) -> bool:
-    rule = _text(item.get("rule")).lower()
-    if rule in _SYNTAX_RULES:
-        return True
-    msg = _text(item.get("message")).lower()
-    return rule in ("ast_guard", "parse_error") and (
-        "syntax" in msg or "parseable" in msg or "parse error" in msg)
+    return _rb.is_syntax_issue(item)
 
 def _preferred_syntax_issue(current: dict | None, candidate: dict) -> dict:
     if current is None:
@@ -341,54 +329,27 @@ def build_static_diagnostics(blocking: object,
     return "\n".join(lines)
 
 def _signature_message(item: dict) -> str:
-    message = str(item.get("message") or "")
-    line = item.get("line")
-    if line and message.endswith(f" (line {line})"):
-        message = message[:-len(f" (line {line})")]
-    excerpt = item.get("excerpt")
-    if excerpt and message.endswith(f" [code: {excerpt}]"):
-        message = message[:-len(f" [code: {excerpt}]")]
-    return message
+    return _rb.signature_message(item)
+
 
 def _normalize_signature_message(message: str) -> str:
-    text = re.sub(r"\s*\(line\s+\d+\)", "", message)
-    text = re.sub(r"\s*\[code:.*?\]\s*$", "", text)
-    text = re.sub(r"\bline\s*[:#]?\s*\d+\b", "line #", text, flags=re.I)
-    text = re.sub(r"\s+", " ", text).strip().lower()
-    return text
+    return _rb.normalize_signature_message(message)
+
 
 def _signature(blocking: object) -> tuple:
-    entries: list[tuple] = []
     total = len(blocking) if isinstance(blocking, (list, tuple)) else 1
-    for item in compact_diagnostics(blocking, limit=max(1, total)):
-        oid = item.get("obligation_id")
-        family = item.get("family", "")
-        if oid:
-            entries.append((item["rule"], "obligation", oid, family))
-        elif item.get("test"):
-            entries.append((item["rule"], "test", item["test"], family))
-        else:
-            entries.append((
-                item["rule"], "suite", family,
-                _normalize_signature_message(_signature_message(item))))
-    return tuple(sorted(set(entries)))
+    items = compact_diagnostics(blocking, limit=max(1, total))
+    return _rb.signature(items)
+
 
 def _blocker_family_keys(blocking: object) -> set[tuple]:
     total = len(blocking) if isinstance(blocking, (list, tuple)) else 1
-    out: set[tuple] = set()
-    for item in compact_diagnostics(blocking, limit=max(1, total)):
-        oid = item.get("obligation_id") or ""
-        family = item.get("family") or ""
-        if oid:
-            out.add((item["rule"], "obligation", oid, family))
-        else:
-            out.add((item["rule"], "test", item.get("test") or "",
-                     family, _normalize_signature_message(item["message"])))
-    return out
+    items = compact_diagnostics(blocking, limit=max(1, total))
+    return _rb.blocker_family_keys(items)
+
 
 def _blocker_family_labels(keys: set[tuple]) -> list[str]:
-    return sorted(":".join(_text(x) for x in key if _text(x))
-                  for key in keys)[:12]
+    return _rb.blocker_family_labels(keys)
 
 def _targeted_names(blocking: object) -> list[str]:
     total = len(blocking) if isinstance(blocking, (list, tuple)) else 1
@@ -775,7 +736,9 @@ def generate_with_static_recovery(
         n_predict: int = 2000, max_n_predict: int | None = None,
         extend_step: int = 1600, retries: int = 0,
         fresh_fallback: bool = True,
-        coverage_rounds: int | None = None) -> dict:
+        coverage_rounds: int | None = None,
+        overall_budget: int | None = None,
+        issue_budgets: dict | None = None) -> dict:
     """Generate tests with bounded public static-diagnostic recovery.
 
     ``validator(tests)`` must return at least ``{"ok": bool,
@@ -805,6 +768,14 @@ def generate_with_static_recovery(
     max_rounds = max(0, int(max_rounds))
     coverage_round_limit = _coverage_round_limit(coverage_rounds)
     coverage_attempts = 0
+    budget = _rb.RepairBudget(
+        overall_budget=overall_budget, issue_budgets=issue_budgets)
+    fresh_signatures: set[tuple] = set()
+
+    def _compact_blocking(blocking_items: object) -> list[dict]:
+        total = len(blocking_items) if isinstance(
+            blocking_items, (list, tuple)) else 1
+        return compact_diagnostics(blocking_items, limit=max(1, total))
 
     def _run_attempt(messages_for_attempt, *, phase: str, allow_patch: bool, deep: bool = False):
         strategy_box = {"name": "full"}
@@ -909,6 +880,8 @@ def generate_with_static_recovery(
             break
         if not should_retry(previous, blocking, max_rounds, round_index):
             break
+        if not budget.spend(_compact_blocking(blocking)):
+            break
         previous.append(_signature(blocking))
         if coverage_only:
             messages = build_coverage_recovery_messages(
@@ -922,29 +895,56 @@ def generate_with_static_recovery(
 
     if (best_blocking and fresh_fallback
             and not coverage_only_blockers(best_blocking)
-            and len(attempts) <= max_rounds + 1):
+            and len(attempts) <= max_rounds + 1
+            and budget.spend(_compact_blocking(best_blocking))):
+        fresh_signatures.add(_signature(best_blocking))
         fresh = build_fresh_messages(
-            original_messages, best_blocking,
-            previous_tests=list(best_tests),
+            original_messages, best_blocking, previous_tests=list(best_tests),
             raw_reply=best_rec.get("raw") if isinstance(best_rec, dict) else "")
-        rec2, tests2, blocking2, strategy2, phase2 = _run_attempt(
-            fresh, phase="fresh", allow_patch=False, deep=_rr.use_reasoning(len(attempts), chat_fn))
-        _record_attempt(len(attempts), rec2, tests2, blocking2, strategy2,
-                        phase2)
-        final_tests = list(tests2)
-        last_tests = list(tests2)
+        rec2, tests2, blocking2, strategy2, phase2 = _run_attempt(fresh, phase="fresh", allow_patch=False, deep=_rr.use_reasoning(len(attempts), chat_fn))
+        _record_attempt(len(attempts), rec2, tests2, blocking2, strategy2, phase2)
+        final_tests = last_tests = list(tests2)
         if any(_is_syntax_issue(item) for item in blocking2) \
-                and not any(a.get("phase") == "syntax_repair"
-                            for a in attempts):
-            repair = build_syntax_repair_messages(
-                original_messages, rec2.get("raw") or "", blocking2,
-                previous_tests=list(tests2))
-            rec3, tests3, blocking3, strategy3, phase3 = _run_attempt(
-                repair, phase="syntax_repair", allow_patch=False, deep=_rr.use_reasoning(len(attempts), chat_fn))
-            _record_attempt(len(attempts), rec3, tests3, blocking3,
-                            strategy3, phase3)
-            final_tests = list(tests3)
-            last_tests = list(tests3)
+                and not any(a.get("phase") == "syntax_repair" for a in attempts) \
+                and budget.spend(_compact_blocking(blocking2)):
+            repair = build_syntax_repair_messages(original_messages, rec2.get("raw") or "", blocking2, previous_tests=list(tests2))
+            rec3, tests3, blocking3, strategy3, phase3 = _run_attempt(repair, phase="syntax_repair", allow_patch=False, deep=_rr.use_reasoning(len(attempts), chat_fn))
+            _record_attempt(len(attempts), rec3, tests3, blocking3, strategy3, phase3)
+            final_tests = last_tests = list(tests3)
+
+    while best_blocking and fresh_fallback:
+        cov_only = coverage_only_blockers(best_blocking)
+        if cov_only and coverage_attempts >= coverage_round_limit:
+            break
+        items = _compact_blocking(best_blocking)
+        sig = _signature(best_blocking)
+        use_fresh = sig in previous and sig not in fresh_signatures
+        if not budget.spend(items):
+            break
+        prior = best_rec.get("raw") if isinstance(best_rec, dict) else ""
+        if any(_is_syntax_issue(item) for item in items):
+            msgs = build_syntax_repair_messages(
+                original_messages, prior, best_blocking, previous_tests=list(best_tests))
+            phase, allow_patch = "syntax_repair", False
+        elif cov_only:
+            msgs = build_coverage_recovery_messages(
+                original_messages, prior, best_blocking, previous_tests=list(best_tests))
+            phase, allow_patch = "recovery", True
+            coverage_attempts += 1
+        elif use_fresh:
+            fresh_signatures.add(sig)
+            msgs = build_fresh_messages(
+                original_messages, best_blocking, previous_tests=list(best_tests), raw_reply=prior)
+            phase, allow_patch = "fresh", False
+        else:
+            msgs = build_recovery_messages(
+                original_messages, prior, best_blocking, previous_tests=list(best_tests), tests=list(best_tests))
+            phase, allow_patch = "recovery", True
+        previous.append(sig)
+        rec4, tests4, blocking4, strategy4, phase4 = _run_attempt(
+            msgs, phase=phase, allow_patch=allow_patch, deep=_rr.use_reasoning(len(attempts), chat_fn))
+        _record_attempt(len(attempts), rec4, tests4, blocking4, strategy4, phase4)
+        final_tests = last_tests = list(tests4)
 
     exhausted = bool(best_blocking)
     strategies = [a.get("strategy") for a in attempts]
@@ -970,6 +970,7 @@ def generate_with_static_recovery(
     out["static_recovery"] = {
         "mode": "static",
         "max_rounds": max_rounds,
+        "repair_budget": budget.snapshot(),
         "attempts": attempts,
         "extra_attempts": max(0, len(attempts) - 1),
         "recovered": bool(len(attempts) > 1 and not exhausted),

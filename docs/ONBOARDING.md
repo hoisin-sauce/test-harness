@@ -232,6 +232,8 @@ one-off scripts with hardcoded kernel paths or environment combinations.
   `docs/TESTDEV_TASK.md`) — subsystem/research references
 
 **Background research/evidence (not operating rules):**
+- `docs/RESEARCH_CONTEXT.md` — historical product/research context, earlier
+  task fixtures, fine-tune adapters, and artifact provenance
 - `docs/plans/HARNESS_HARDENING_PLAN.md`, `docs/plans/HARNESS_REVIEW_AGENT_INSTRUCTIONS.md` —
   historical hardening plans/review streams
 - `docs/plans/PROFILE.md`, `docs/plans/MODELS.md`, `docs/plans/RESULTS.md`, `docs/plans/PLAN.md`, `docs/plans/STQ_PORT.md`,

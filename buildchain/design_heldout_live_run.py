@@ -16,6 +16,10 @@ Runtime profiles (override with CLI flags or the matching ``HARNESS_*`` env):
 Executable discovery: ``--exe`` > ``HARNESS_EXE`` > local build candidates
 under ``buildchain/`` > ``llama-server`` on PATH.  Nothing is inferred from a
 hard-coded port constant: port and profile prefix are explicit flags/env.
+
+Parallel case execution: ``--parallel`` / ``DESIGN_HELDOUT_PARALLEL`` defaults
+to 7 streams for full sweeps (``--no-fail-fast``); streams are capped by the
+server ``-np`` value and the KV context budget. Fail-fast runs force 1 stream.
 """
 from __future__ import annotations
 
@@ -103,13 +107,29 @@ def build_harness_env(args) -> dict[str, str]:
             args.design_reasoning, "HARNESS_DESIGN_REASONING", "1"),
         "HARNESS_DESIGN_REASONING_EXTRA": _pick(
             args.reasoning_extra, "HARNESS_DESIGN_REASONING_EXTRA", "16384"),
+        "INVARIANT_THINKING": _pick(None, "INVARIANT_THINKING", "0"),
+        "INVARIANT_RESUME": _pick(None, "INVARIANT_RESUME", "1"),
+        "INVARIANT_REASONING_BUDGET": _pick(
+            None, "INVARIANT_REASONING_BUDGET", "1600"),
         "HARNESS_DESIGN_FANOUT": _pick(
             args.fanout, "HARNESS_DESIGN_FANOUT", "1"),
         "DESIGN_HELDOUT_REPAIR_ROUNDS": _pick(
             args.repair_rounds, "DESIGN_HELDOUT_REPAIR_ROUNDS", "1"),
         "DESIGN_HELDOUT_TEST_AUDIT": (
             "1" if getattr(args, "test_audit", False) else
-            _pick(None, "DESIGN_HELDOUT_TEST_AUDIT", "0")),
+            _pick(None, "DESIGN_HELDOUT_TEST_AUDIT", "selective")),
+        "DESIGN_HELDOUT_INVARIANT_FEATURES": _pick(
+            getattr(args, "features", None),
+            "DESIGN_HELDOUT_INVARIANT_FEATURES", "all"),
+        "DESIGN_HELDOUT_INVARIANT_RECOVERY": _pick(
+            getattr(args, "invariant_recovery", None),
+            "DESIGN_HELDOUT_INVARIANT_RECOVERY", "none"),
+        "DESIGN_HELDOUT_STATIC_RECOVERY_ROUNDS": _pick(
+            getattr(args, "static_recovery_rounds", None),
+            "DESIGN_HELDOUT_STATIC_RECOVERY_ROUNDS", "2"),
+        "DESIGN_HELDOUT_EVALUATE_EXHAUSTED_RECOVERY": (
+            "1" if getattr(args, "evaluate_exhausted_recovery", False)
+            else _pick(None, "DESIGN_HELDOUT_EVALUATE_EXHAUSTED_RECOVERY", "0")),
     }
     if exe:
         env["HARNESS_EXE"] = exe
@@ -133,9 +153,27 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--no-fail-fast", action="store_true",
                     help="run every selected case even after an early failure "
                          "(full sweep); default stops at the first early abort")
+    ap.add_argument("--parallel", type=int,
+                    default=int(os.environ.get("DESIGN_HELDOUT_PARALLEL", "7")),
+                    help="parallel cases (default 7; full sweep only; "
+                         "fail-fast forces 1) (env DESIGN_HELDOUT_PARALLEL)")
     ap.add_argument("--test-audit", action="store_true",
                     help="run pre-freeze adversarial test audit/revision using "
                          "only public spec+contract+generated tests")
+    ap.add_argument("--features", default=None,
+                    help="comma list/all/none of blind invariant features: "
+                         "prompt,card,obligations,conformance,sizing "
+                         "(aliases fix1..fix5); env DESIGN_HELDOUT_INVARIANT_FEATURES")
+    ap.add_argument("--invariant-recovery", choices=("none", "static"),
+                    default=None,
+                    help="blind static-diagnostic test recovery mode "
+                         "(env DESIGN_HELDOUT_INVARIANT_RECOVERY)")
+    ap.add_argument("--static-recovery-rounds", type=int, default=None,
+                    help="max blind static recovery turns "
+                         "(env DESIGN_HELDOUT_STATIC_RECOVERY_ROUNDS)")
+    ap.add_argument("--evaluate-exhausted-recovery", action="store_true",
+                    help="evaluate exhausted recovery artifacts for "
+                         "diagnostics only (never counts as pass)")
     ap.add_argument("--port", type=int,
                     default=int(os.environ.get("HARNESS_LIVE_PORT", "8117")))
     ap.add_argument("--model", default=os.environ.get(
@@ -198,7 +236,18 @@ def main(argv: list[str] | None = None) -> int:
               f"cases={[c['id'] for c in cases]} run_root={run_root}",
               flush=True)
         rt.start()
-        print(f"SERVER started port={rt.port}", flush=True)
+        requested_parallel = max(1, int(args.parallel))
+        if not args.no_fail_fast and requested_parallel > 1:
+            requested_parallel = 1
+        stream_caps = dh.resolve_parallel_streams(
+            requested_parallel, server_np=rt.npar, ctx=rt.ctx,
+            unified_kv=os.environ.get("HARNESS_KV_UNIFIED", "1") != "0")
+        parallel = stream_caps["effective"]
+        print(f"SERVER started port={rt.port} np={rt.npar} "
+              f"parallel={parallel} requested={stream_caps['requested']} "
+              f"ctx_cap={stream_caps.get('context_cap')}", flush=True)
+        if stream_caps.get("capped"):
+            print("STREAM_CAP", json.dumps(stream_caps), flush=True)
         report = dh.run_live(
             cases, port=rt.port, model=args.model,
             answers_dir=args.answers_dir, run_root=run_root, mode=args.mode,
@@ -209,7 +258,7 @@ def main(argv: list[str] | None = None) -> int:
             min_valid_mutants=(args.min_valid_mutants
                                if args.min_valid_mutants is not None
                                else dh.DEFAULT_MIN_VALID_MUTANTS),
-            fail_fast=not args.no_fail_fast)
+            fail_fast=not args.no_fail_fast, parallel=parallel)
     finally:
         try:
             rt.stop()

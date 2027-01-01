@@ -6,6 +6,7 @@ import fnmatch
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -17,7 +18,7 @@ from harness.runner.kernels import (
     KernelError,
     discover_kernels,
     resolve_kernels,
-    slugify,
+    make_slug,
 )
 from harness.runner.profiles import (
     PROFILE_NAMES,
@@ -289,8 +290,8 @@ def _resolve_out_dir(args: argparse.Namespace, root: Path,
     if create:
         return batch.make_run_dir(out_root_path, stamp,
                                   kernel_labels=labels, task_ids=task_ids)
-    kernel_part = slugify("-".join(labels), fallback="kernels")[:40]
-    task_part = slugify("-".join(task_ids), fallback="tasks")[:40]
+    kernel_part = make_slug("-".join(labels), fallback="kernels")[:40]
+    task_part = make_slug("-".join(task_ids), fallback="tasks")[:40]
     candidate = out_root_path / f"{stamp}_{kernel_part}_{task_part}"
     n = 2
     while candidate.exists():
@@ -335,7 +336,7 @@ def _planned_commands(kernels: list[dict[str, Any]],
     planned: list[dict[str, Any]] = []
     used: dict[str, int] = {}
     for kernel in kernels:
-        slug = str(kernel.get("slug") or slugify(kernel.get("label")))
+        slug = str(kernel.get("slug") or make_slug(kernel.get("label")))
         used[slug] = used.get(slug, 0) + 1
         if used[slug] > 1:
             slug = f"{slug}_{used[slug]}"
@@ -401,6 +402,25 @@ def _run_list(args: argparse.Namespace, root: Path) -> int:
     return 0
 
 
+def _run_invariants(args: argparse.Namespace, root: Path) -> int:
+    script = root / "tools" / "run_cpu_checks.py"
+    if not script.is_file():
+        raise BatchError(f"invariant test runner not found: {script}")
+    python = (Path(args.python).resolve() if args.python
+              else Path(sys.executable))
+    cmd = [str(python), str(script)]
+    if args.with_core:
+        cmd.append("--with-invariants")
+    else:
+        cmd.append("--invariants-only")
+    if args.k:
+        cmd += ["-k", str(args.k)]
+    if args.collect_only:
+        cmd.append("--collect-only")
+    cmd += [str(item) for item in (args.pytest_arg or [])]
+    return int(subprocess.call(cmd, cwd=str(root)))
+
+
 def _execute(args: argparse.Namespace, root: Path, *, mode: str,
              raw_argv: list[str] | None = None) -> int:
     if mode == "resume":
@@ -460,7 +480,7 @@ def _execute(args: argparse.Namespace, root: Path, *, mode: str,
         else:
             labels = "-".join(str(k.get("label")) for k in kernels)
             tasks_part = "-".join(task_ids)
-            job_name = f"tasks-{slugify(labels)}_{slugify(tasks_part)}"[:80]
+            job_name = f"tasks-{make_slug(labels)}_{make_slug(tasks_part)}"[:80]
         result = batch.submit_gpuq(
             inner, cwd=root, name=job_name, timeout=job_timeout,
             notify=bool(args.notify))
@@ -551,6 +571,18 @@ def build_parser() -> argparse.ArgumentParser:
         prog="run_tasks.py",
         description="List, run, and restore longscope tasks with explicit kernels.")
     sub = ap.add_subparsers(dest="command", required=True)
+    inv_p = sub.add_parser(
+        "invariants", help="run the invariant-generator CPU test suite")
+    inv_p.add_argument("--with-core", action="store_true",
+                       help="also run core CPU checks (run_cpu_checks "
+                            "--with-invariants)")
+    inv_p.add_argument("-k", default="", help="pytest -k expression")
+    inv_p.add_argument("--collect-only", action="store_true",
+                       help="collect tests without running them")
+    inv_p.add_argument("--pytest-arg", action="append", default=[],
+                       help="extra argument forwarded to pytest (repeatable)")
+    inv_p.add_argument("--python", default=None,
+                       help="python executable used for the CPU check runner")
     list_p = sub.add_parser("list", help="list tasks, kernels, and restore points")
     list_p.add_argument("--restore-from", "--runs", "--journal",
                         dest="restore_from", default=None,
@@ -611,6 +643,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "list":
             return _run_list(args, ROOT)
+        if args.command == "invariants":
+            return _run_invariants(args, ROOT)
         if args.command == "run":
             return _execute(args, ROOT, mode="fresh", raw_argv=raw_argv)
         if args.command == "resume":

@@ -3,11 +3,14 @@
 Uses the cached ``minishlab/potion-base-8M`` static embedding model through
 ``model2vec``.  Candidate documents are embedded as ``question + answer``;
 an asked question is matched only when its cosine distance to the nearest
-candidate is at most ``DEFAULT_MAX_DISTANCE``.
+candidate is at most the configured cutoff (default ``DEFAULT_MAX_DISTANCE``).
 
-Calibration (buildchain/semantic_lookup_calibration.json, local CPU) chose
-cutoff 0.32: on per-case calibration paraphrases this gave 41/52 matches with
-0/28 false matches; the nearest in-domain negative was 0.345.
+The distance is ``1 - dot`` on unit-normalized vectors (range [0, 2]).  The
+default cutoff is a conservative generic near-paraphrase bound that favors
+precision: only close semantic matches are accepted and ambiguous or distant
+questions fail closed (no match).  Override it with the environment variable
+``HARNESS_SEMANTIC_LOOKUP_CUTOFF`` (a finite value in [0, 2]; invalid values
+fall back to the default).
 """
 from __future__ import annotations
 
@@ -17,6 +20,7 @@ import os
 DEFAULT_MODEL = "minishlab/potion-base-8M"
 DEFAULT_MAX_DISTANCE = 0.32
 CUTOFF_ENV = "HARNESS_SEMANTIC_LOOKUP_CUTOFF"
+MAX_DISTANCE_LIMIT = 2.0
 
 _MODEL = None
 
@@ -31,14 +35,28 @@ def _get_model():
     return _MODEL
 
 
+def _valid_distance(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(parsed) or parsed < 0 or parsed > MAX_DISTANCE_LIMIT:
+        return None
+    return parsed
+
+
 def configured_max_distance(default: float = DEFAULT_MAX_DISTANCE) -> float:
+    """Resolve the semantic cutoff from the environment with validation."""
+    fallback = _valid_distance(default)
+    if fallback is None:
+        fallback = DEFAULT_MAX_DISTANCE
     raw = os.environ.get(CUTOFF_ENV, "").strip()
     if not raw:
-        return default
-    try:
-        return float(raw)
-    except ValueError:
-        return default
+        return fallback
+    parsed = _valid_distance(raw)
+    return fallback if parsed is None else parsed
 
 
 def _encode(model, texts: list[str]):
@@ -65,7 +83,8 @@ def match_questions(questions: list[dict], candidates: list[dict],
     ``candidates`` entries need ``question`` (or ``text``) and ``answer``.
     Exact-ID/normalized-question matching is intentionally not done here.
     """
-    if max_distance <= 0:
+    cutoff = _valid_distance(max_distance)
+    if cutoff is None or cutoff <= 0:
         return []
     q_items = []
     for q in questions or []:
@@ -100,7 +119,7 @@ def match_questions(questions: list[dict], candidates: list[dict],
                 best_dist = dist
         if best_j is None or not math.isfinite(best_dist):
             continue
-        if best_dist <= max_distance:
+        if best_dist <= cutoff:
             cand, c_q, ans = c_items[best_j]
             matches.append({
                 "id": str(q.get("id") or ""),
@@ -111,6 +130,6 @@ def match_questions(questions: list[dict], candidates: list[dict],
                 "distance": round(best_dist, 6),
                 "match_method": "semantic",
                 "model": DEFAULT_MODEL,
-                "cutoff": max_distance,
+                "cutoff": cutoff,
             })
     return matches

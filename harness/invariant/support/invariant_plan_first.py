@@ -78,16 +78,13 @@ def generate_plan_first(chat_fn, invariants: list[dict], ws: Path, *,
             rec["error"] = "no equivalence classes parsed"
             return inv["id"], rec
         msgs = build_planned_test_prompt(inv, ws, classes, tests_per_invariant)
-        cap = int(n_predict)
-        while True:
-            res = chat_fn(msgs, cap)
-            if res.get("finish_reason") == "length" and cap < cap_ceiling:
-                cap = min(cap_ceiling, cap + 1600)
-                continue
-            break
+        res, meta = it.chat_with_continuation(
+            chat_fn, msgs, n_predict, max_n_predict=cap_ceiling,
+            extend_step=1600)
         rec["generation"] = it.parse_generation(res.get("content") or "")
         rec["raw"] = (res.get("content") or "")[:6000]
-        rec["max_tokens"] = cap
+        rec["max_tokens"] = int(meta.get("max_tokens") or n_predict)
+        rec["continuation_turns"] = int(meta.get("continuation_turns") or 0)
         return inv["id"], rec
 
     out: dict[str, dict] = {}

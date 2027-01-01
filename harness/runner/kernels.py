@@ -22,7 +22,7 @@ class KernelError(ValueError):
     """Raised when a kernel specification cannot be resolved."""
 
 
-def slugify(value: object, *, fallback: str = "kernel") -> str:
+def make_slug(value: object, *, fallback: str = "kernel") -> str:
     text = _SLUG_RE.sub("_", str(value or "").strip()).strip("._-")
     return text[:80] or fallback
 
@@ -152,7 +152,7 @@ def resolve_kernel(spec: str | Path, root: str | Path, *,
     return {
         "name": label,
         "label": label,
-        "slug": slugify(label),
+        "slug": make_slug(label),
         "build_dir": str(build_dir.resolve()),
         "path": str(build_dir.resolve()),
         "exe": str(exe),

@@ -16,7 +16,7 @@ from .config import (
 )
 
 _AST_PARSE_ERRORS = (ValueError, TypeError, SyntaxError, AttributeError,
-                     RecursionError, MemoryError)
+                     RecursionError, MemoryError, OverflowError)
 _JSON_ERRORS = (ValueError, TypeError)
 _IMPORT_LOOKUP_ERRORS = (ImportError, AttributeError, ValueError)
 _PROMPT_ERRORS = _AST_PARSE_ERRORS + (OSError, ImportError)
@@ -26,7 +26,12 @@ GENERATOR_SYS = (
     "repository. Rules: import only from the target package and the standard "
     "library; never use the network; use tmp_path or tempfile for any state; "
     "assert real behavior with concrete values (no tautologies, no assert "
-    "True); every test must FAIL if the invariant is violated. Use exactly the "
+    "True); every test must FAIL if the invariant is violated. Use typed "
+    "Python: annotate generated test function parameters and return values "
+    "(`-> None`), helper functions and fake classes with Python 3 type hints "
+    "(`list[str]`, `dict[str, int]`, etc.), importing only standard-library "
+    "`typing`/`collections.abc` when needed; annotations must be valid at "
+    "runtime and reference no undeclared symbols. Use exactly the "
     "module, class, function, field/key, exception, parameter and keyword "
     "names shown in the TARGET, SOURCE and API card; never invent placeholder "
     "module names (like your_module), alternate field names, or "
@@ -42,7 +47,14 @@ GENERATOR_SYS = (
     "documented non-mutating accessors. Test copy/alias independence only "
     "when the contract states returned collections are fresh copies. Any call "
     "expected to raise must be wrapped in try/except SpecificError or "
-    "pytest.raises(SpecificError). Cover every public callable in the source "
+    "pytest.raises(SpecificError). Case completeness: for every stated "
+    "constraint in the public contract, include at least one representative "
+    "of each disallowed class and one valid boundary value; for a defaulted "
+    "parameter include an omitted-default call with an input where the "
+    "default affects the result; for every stated exception or classification "
+    "include one case per distinct class; branch isolation: for every stated validation, rejection, transition or selection rule construct a case where that rule is the sole deciding condition with all other stated preconditions satisfied or non-triggering; never rely on a state that already triggers a different rejection branch (no masking); assert both the documented outcome and any documented state or unchanged state; for stated membership, identity, ordering or position behavior cover representative positions/states (first/middle/last or present/absent as applicable) instead of only one default setup; include one row per distinct decision branch, parameterize repetitive rows into parametrized "
+    "tests. Partition coverage: every negative case must violate exactly the targeted condition while all other stated preconditions, types, ranges and membership requirements are satisfied and non-masking (one-fault negative); for OR/AND condition groups (contradictory branch combinations) isolate each disjunct so the others are inert; test boundary neighborhoods (below/exact/above, immediate neighbors, and interior/far extremes when public rules imply a range); cover quantifier/class partitions (zero/one/two occurrences plus each stated allowed and excluded class); test transformation boundaries (clipping, trimming, normalization, or mapping at input edges and the resulting transformed value); repeat rejected/invalid/repeated operations in equivalent states and interleave operations to catch state reset; derive a partition grid (valid/invalid, present/absent, empty/non-empty, boundary classes) and cover at least one row per relevant cell with parametrization. When a test defines a pure reference helper or reference expectation for a result, derive every assertion about that result from that same helper or public rule; never add independent hand-written secondary assertions that can contradict it or overgeneralize a boundary clause into a broader property. Do not infer or assert uniqueness/deduplication, dictionary key iteration order, or exact concrete types unless the public contract text explicitly requires them; every added constraint must trace to a verbatim public clause. Derive expected callback, side-effect and call sequences from the scripted response sequence and documented control flow, not from configured limit or attempt parameters. For symmetry, permutation or derived-input assertions, bind arguments explicitly to the public signature's parameter names/positions and ensure transformed inputs remain in the documented input domain; never reorder arguments ad hoc. Cover every public "
+    "callable in the source "
     "at least once; do not spend all tests on one method while another is "
     "untested. Write several tests: at least one positive test, one negative "
     "test (the violation must raise/return the documented failure), and a "
@@ -51,15 +63,103 @@ GENERATOR_SYS = (
     "3-6 counterexample mutations (small local source edits that violate THIS "
     "invariant), covering distinct misreadings: wrong state update, wrong "
     "return value, boundary/off-by-one, ordering, normalization, "
-    "default/optional handling; the tests must catch them. Reply with ONLY JSON: "
+    "default/optional handling; the tests must catch them. Each entry in "
+    "tests must contain exactly ONE top-level test_ function (shared imports "
+    "and helpers may accompany it); never pack multiple test functions into "
+    "one code string. Reply with ONLY JSON: "
     '{"tests": [{"name": "test_...", "kind": "positive|negative|property", '
     '"code": "def test_...(): ..."}], '
     '"mutations": [{"description": "...", "edits": [{"path": "relative/path.py", '
     '"find": "exact existing text", "replace": "replacement text"}]}]}'
 )
 
-BANNED_IMPORTS = {"requests", "httpx", "urllib", "socket", "aiohttp", "http",
-                  "websocket", "websockets", "ftplib", "smtplib"}
+BLIND_GENERATOR_SYS = (
+    "You encode ONE invariant as executable pytest functions for a Python "
+    "package using ONLY the supplied public contract and invariant. Rules: "
+    "import only from the exact contract package/modules and the standard "
+    "library; never use the network; use tmp_path or tempfile for any state; "
+    "assert real behavior with concrete checks (no tautologies, no assert "
+    "True); every test must FAIL if the invariant is violated. Use typed "
+    "Python: annotate generated test function parameters and return values "
+    "(`-> None`), helper functions and fake classes with Python 3 type hints "
+    "(`list[str]`, `dict[str, int]`, etc.), importing only standard-library "
+    "`typing`/`collections.abc` when needed; annotations must be valid at "
+    "runtime and reference no undeclared symbols. Assertion "
+    "priority: (1) prefer relational/invariant assertions derived from a "
+    "public contract formula/rule or a stated relation (equivalence, "
+    "idempotence, round-trip, ordering, membership, length, state transition, "
+    "unchanged state, or copy isolation); compute expected values from the "
+    "inputs when a formula/rule is provided; (2) use exact literal expected "
+    "values only when the contract or invariant explicitly states that exact "
+    "value/example, or when no documented relation can express it; never "
+    "hardcode an output derivable from a public formula. Case completeness: "
+    "for every stated constraint in the public contract, include at least one "
+    "representative of each disallowed class and one valid boundary value; "
+    "for a defaulted parameter include an omitted-default call with an input "
+    "where the default affects the result; for every documented exception or "
+    "classification include one case per distinct class; branch isolation: for every stated validation, rejection, transition or selection rule construct a case where that rule is the sole deciding condition with all other stated preconditions satisfied or non-triggering; never rely on a state that already triggers a different rejection branch (no masking); assert both the documented outcome and any documented state or unchanged state; for stated membership, identity, ordering or position behavior cover representative positions/states (first/middle/last or present/absent as applicable) instead of only one default setup; include one row per distinct decision branch, parameterize repetitive rows into parametrized "
+    "tests. Partition coverage: every negative case must violate exactly the targeted condition while all other stated preconditions, types, ranges and membership requirements are satisfied and non-masking (one-fault negative); for OR/AND condition groups (contradictory branch combinations) isolate each disjunct so the others are inert; test boundary neighborhoods (below/exact/above, immediate neighbors, and interior/far extremes when public rules imply a range); cover quantifier/class partitions (zero/one/two occurrences plus each stated allowed and excluded class); test transformation boundaries (clipping, trimming, normalization, or mapping at input edges and the resulting transformed value); repeat rejected/invalid/repeated operations in equivalent states and interleave operations to catch state reset; derive a partition grid (valid/invalid, present/absent, empty/non-empty, boundary classes) and cover at least one row per relevant cell with parametrization. When a test defines a pure reference helper or reference expectation for a result, derive every assertion about that result from that same helper or public rule; never add independent hand-written secondary assertions that can contradict it or overgeneralize a boundary clause into a broader property. Do not infer or assert uniqueness/deduplication, dictionary key iteration order, or exact concrete types unless the public contract text explicitly requires them; every added constraint must trace to a verbatim public clause. Derive expected callback, side-effect and call sequences from the scripted response sequence and documented control flow, not from configured limit or attempt parameters. For symmetry, permutation or derived-input assertions, bind arguments explicitly to the public signature's parameter names/positions and ensure transformed inputs remain in the documented input domain; never reorder arguments ad hoc. Use only the "
+    "module, class, function, method, parameter, keyword-only, default, "
+    "exception, constant, protocol, attribute and field names present in the "
+    "public contract, invariant, target and covers. Never invent placeholder "
+    "modules, alternate field names, extra helper methods, validation branches, "
+    "exception classes, return values, or private/underscore attributes. Assert "
+    "ONLY behavior explicitly required by the invariant or the binding public "
+    "contract; do not assert unstated return values, validation, copy/alias or "
+    "purity semantics, ordering, or exceptions. Require a negative/expected-"
+    "failure test ONLY when the contract or invariant explicitly states failure "
+    "behavior, and use the exact named exception class. Test copy/alias "
+    "independence only when explicitly stated. Any call expected to raise must "
+    "be wrapped in try/except SpecificError or pytest.raises(SpecificError). "
+    "Cover only the symbols required by the invariant/target/covers, not "
+    "unrelated exports. Write the minimum number of test functions needed to "
+    "cover every REQUIRED clause obligation at least once (the requested count "
+    "is not a target to pad to); one function may cover multiple required "
+    "clauses when they share setup and observation. Do not write standalone "
+    "tests for OPTIONAL hint obligations or speculative edge cases. Add more "
+    "functions only when distinct stated clauses or incompatible "
+    "setup/observation modes require them. When several inputs exercise the "
+    "same target, obligation and assertion path, consolidate them into ONE "
+    "test function using @pytest.mark.parametrize or a loop over case tuples "
+    "with fresh objects/state per row and readable row ids; do not emit one "
+    "test function per literal input. For table-driven tests you may also "
+    "provide a structured parametrize object {\"params\":[\"a\",\"b\"], "
+    "\"rows\":[{\"args\":[1,2],\"id\":\"case1\"}]} instead of writing the "
+    "decorator by hand; the harness renders valid pytest parametrize code. "
+    "Before replying, self-check: every literal parametrize row has exactly "
+    "the declared number of tuple/list values, every test argument is "
+    "parametrized or a known pytest fixture, imports come only from the public "
+    "contract, metadata ids exist, and each row creates fresh state. Also "
+    "verify every test-local arithmetic, slicing, parsing, or helper "
+    "expression succeeds for every parametrized row without raising before "
+    "the target call. Each "
+    "entry in tests must contain exactly ONE top-level test_ function (shared "
+    "imports and helpers may accompany it); never pack multiple test functions "
+    "into one code string. "
+    "Give every test these JSON fields: "
+    "name, kind (positive|negative|property), intent (stable obligation id from "
+    "the obligation card), covers (list of obligation ids it covers), group "
+    "(consolidation group id), and code. Also propose 3-6 counterexample "
+    "mutations only when useful: small local source edits that violate THIS "
+    "invariant; the tests must catch them. Reply with ONLY JSON: "
+    '{"tests": [{"name": "test_...", '
+    '"kind": "positive|negative|property", '
+    '"intent": "I1:clause:1", "covers": ["I1:clause:1"], '
+    '"group": "validation", "code": "def test_...(): ..."}], '
+    '"mutations": [{"description": "...", "edits": [{"path": "relative/path.py", '
+    '"find": "exact existing text", "replace": "replacement text"}]}]}'
+)
+
+# Network-capable modules/submodules. Pure-stdlib data modules such as
+# urllib.parse or http.HTTPStatus are allowed under the general rule that
+# tests may import pure standard-library utilities.
+BANNED_IMPORTS = {
+    "requests", "httpx", "socket", "aiohttp", "websocket", "websockets",
+    "ftplib", "smtplib", "urllib.request", "urllib.error", "http.client",
+    "http.server",
+}
+_NETWORK_ROOTS = {"requests", "httpx", "socket", "aiohttp", "websocket",
+                  "websockets", "ftplib", "smtplib"}
 IMPORT_ERROR_MARKERS = (
     "errors during collection", "ERROR collecting", "ModuleNotFoundError",
     "ImportError", "SyntaxError", "IndentationError",
@@ -234,13 +334,12 @@ def _public_target_symbols(target: Path) -> set[str]:
 
 
 def normalize_test_imports(code: str, inv: dict, ws: Path) -> str:
-    """Repair missing/placeholder imports mechanically from the target module.
+    """Repair missing/placeholder imports mechanically from target modules.
 
-    - rewrites `from your_module import ...` (or a non-existent module whose
-      imported names are all public target symbols) to the exact target module;
-    - injects missing imports of public target symbols referenced as bare names;
-    - injects `import pytest` if `pytest` is referenced without import.
-    Returns the original code when no change is needed.
+    Handles all declared target files, injects imports only when the symbol is
+    not bound at module scope (local shadowing does not suppress imports for
+    other functions), and is workspace/stdlib based rather than host-env
+    dependent.
     """
     try:
         tree = ast.parse(code)
@@ -249,77 +348,102 @@ def normalize_test_imports(code: str, inv: dict, ws: Path) -> str:
     targets = target_files(inv, ws)
     if not targets:
         return code
-    try:
-        rel = targets[0].relative_to(ws).as_posix()
-    except ValueError:
+    specs: list[tuple[str, set[str], Path]] = []
+    for target in targets:
+        try:
+            rel = target.relative_to(ws).as_posix()
+        except ValueError:
+            continue
+        if rel.endswith("/__init__.py"):
+            mod_name = rel[:-len("/__init__.py")].replace("/", ".")
+        elif rel == "__init__.py":
+            mod_name = ws.name
+        else:
+            mod_name = (rel[:-3].replace("/", ".") if rel.endswith(".py")
+                        else rel.replace("/", "."))
+        public = _public_target_symbols(target)
+        if public:
+            specs.append((mod_name, set(public), target))
+    if not specs:
         return code
-    if rel.endswith("/__init__.py"):
-        mod_name = rel[:-len("/__init__.py")].replace("/", ".")
-    elif rel == "__init__.py":
-        mod_name = ws.name
-    else:
-        mod_name = rel[:-3].replace("/", ".") if rel.endswith(".py") else rel.replace("/", ".")
-    public = _public_target_symbols(targets[0])
-    if not public:
-        return code
+    all_public = set().union(*(pub for _mod, pub, _path in specs))
     import builtins
-    import importlib.util
+    import sys
 
     def module_exists(name: str) -> bool:
         base = ws / name.replace(".", "/")
-        if (base.with_suffix(".py")).is_file() or (base / "__init__.py").is_file():
+        if base.with_suffix(".py").is_file() or (base / "__init__.py").is_file():
             return True
-        try:
-            return importlib.util.find_spec(name.split(".")[0]) is not None
-        except _IMPORT_LOOKUP_ERRORS:
-            return False
+        root = name.split(".", 1)[0]
+        return root in getattr(sys, "stdlib_module_names", set())
 
-    bound: set[str] = set()
-    for n in ast.walk(tree):
-        if isinstance(n, ast.Import):
-            for al in n.names:
-                bound.add(al.asname or al.name.split(".")[0])
-        elif isinstance(n, ast.ImportFrom):
-            for al in n.names:
-                bound.add(al.asname or al.name)
-        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            bound.add(n.name)
-        elif isinstance(n, ast.arg):
-            bound.add(n.arg)
-        elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
-            bound.add(n.id)
-        elif isinstance(n, ast.ExceptHandler) and isinstance(n.name, str):
-            bound.add(n.name)
+    def target_names(target: ast.AST) -> list[str]:
+        if isinstance(target, ast.Name):
+            return [target.id]
+        if isinstance(target, (ast.Tuple, ast.List)):
+            out: list[str] = []
+            for elt in target.elts:
+                out.extend(target_names(elt))
+            return out
+        if isinstance(target, ast.Starred):
+            return target_names(target.value)
+        return []
+
+    module_bound: set[str] = set()
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Import):
+            for al in stmt.names:
+                module_bound.add(al.asname or al.name.split(".")[0])
+        elif isinstance(stmt, ast.ImportFrom):
+            for al in stmt.names:
+                module_bound.add(al.asname or al.name)
+        elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef,
+                               ast.ClassDef)):
+            module_bound.add(stmt.name)
+        elif isinstance(stmt, ast.Assign):
+            for target in stmt.targets:
+                module_bound.update(target_names(target))
+        elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+            module_bound.add(stmt.target.id)
     changed = False
     for n in ast.walk(tree):
         if isinstance(n, ast.ImportFrom) and n.module and n.level == 0:
             names = [al.name for al in n.names if al.name != "*"]
-            if not module_exists(n.module) and names and all(x in public for x in names):
-                n.module = mod_name
-                changed = True
+            if not module_exists(n.module) and names                     and all(x in all_public for x in names):
+                for mod_name, pub, _path in specs:
+                    if all(x in pub for x in names):
+                        n.module = mod_name
+                        changed = True
+                        break
     used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)
             and isinstance(n.ctx, ast.Load)}
     builtin_names = set(dir(builtins))
-    needed = sorted(x for x in public
-                    if x in used and x not in bound and x not in builtin_names)
     new_nodes: list[ast.stmt] = []
     add_pytest = False
-    if needed:
-        public_aliases = set()
+    for mod_name, pub, _path in specs:
+        needed = sorted(x for x in pub
+                        if x in used and x not in module_bound
+                        and x not in builtin_names)
+        if not needed:
+            continue
+        public_aliases: set[str] = set()
+        star_import = False
         for n in ast.walk(tree):
-            if isinstance(n, ast.ImportFrom) and n.level == 0 and n.module == mod_name:
+            if isinstance(n, ast.ImportFrom) and n.level == 0 \
+                    and n.module == mod_name:
                 for al in n.names:
+                    if al.name == "*":
+                        star_import = True
                     public_aliases.add(al.asname or al.name)
-                if any(al.name == "*" for al in n.names):
-                    needed = []
-                    break
+        if star_import:
+            continue
         missing = [x for x in needed if x not in public_aliases]
         if missing:
             new_nodes.append(ast.ImportFrom(
                 module=mod_name,
                 names=[ast.alias(name=x) for x in missing], level=0))
             changed = True
-    if "pytest" in used and "pytest" not in bound:
+    if "pytest" in used and "pytest" not in module_bound:
         add_pytest = True
         changed = True
     if not changed:
@@ -332,7 +456,8 @@ def normalize_test_imports(code: str, inv: dict, ws: Path) -> str:
                 and isinstance(tree.body[0].value, ast.Constant)
                 and isinstance(tree.body[0].value.value, str)):
             idx = 1
-        while (idx < len(tree.body) and isinstance(tree.body[idx], ast.ImportFrom)
+        while (idx < len(tree.body) and isinstance(tree.body[idx],
+                                                   ast.ImportFrom)
                and tree.body[idx].module == "__future__"):
             idx += 1
         tree.body[idx:idx] = new_nodes
@@ -344,58 +469,46 @@ def normalize_test_imports(code: str, inv: dict, ws: Path) -> str:
 
 
 GOLD_EXEMPLAR = '''
-EXAMPLE (a similar invariant, written as a neutral synthetic example to the
-expected standard - positive, negative, boundary, fresh-object and
-reference-free property matrix - plus mutants, each a plausible misreading):
+EXAMPLE (a similar invariant, written in schema-only form to the expected
+standard - positive, negative, boundary, fresh-object and reference-free
+property matrix - plus mutants, each a plausible misreading):
 
-INVARIANT: indent_block(lines, *, width=4) returns a new list where each input
-line is prefixed by width spaces; lines must be a list of strings and width
-must be an int >= 1 otherwise ValueError; the input list is not mutated; an
-empty list returns [].
+INVARIANT: <API symbol and signature from the public contract> returns a value
+whose observable relation is stated by the public formula/rules; inputs outside
+the documented constraint domain raise or return the documented failure; any
+documented state/immutability rule holds for fresh objects.
 
-TEST CODE:
-from demolib.textwrap import indent_block
+TEST CODE (derive every identifier from the public contract; these are
+placeholders only, never literal names to import):
 
+from <contract-package>.<contract-module> import <contract-symbol>
 
-def test_default_and_positive():
-    assert indent_block(["a", "b"]) == ["    a", "    b"]
-    assert indent_block(["x"], width=2) == ["  x"]
+def test_<positive_behavior>() -> None:
+    # Call <contract-symbol> with documented valid inputs and assert the
+    # exact relation/formula or contract-stated value, not a guessed constant.
+    ...
 
+def test_<negative_behavior>() -> None:
+    # For each stated constraint class, construct a fresh invalid input and
+    # assert the documented exception with pytest.raises(<DocumentedError>)
+    # or try/except <DocumentedError>, and verify documented state is unchanged.
+    ...
 
-def test_invalid_width_and_no_mutation():
-    lines = ["a"]
-    try:
-        indent_block(lines, width=0)
-        assert False, "width 0 must raise ValueError"
-    except ValueError:
-        pass
-    try:
-        indent_block(lines, width=True)
-        assert False, "bool width must raise ValueError"
-    except ValueError:
-        pass
-    assert lines == ["a"]
-
-
-def test_property_matrix():
-    for width in (1, 2, 4):
-        src = ["a", "b"]
-        out = indent_block(src, width=width)
-        assert out == [" " * width + line for line in src]
-        assert out is not src
-        assert src == ["a", "b"]
-    assert indent_block([]) == []
+def test_<property_matrix>() -> None:
+    # Loop/parametrize over a small matrix covering stated boundary classes;
+    # assert only relations derived from the public contract and use fresh
+    # inputs/objects per row.
+    ...
 
 MUTANTS:
-- return the input list without indenting
-- mutate the input list in place
-- use width - 1 spaces
-- accept width 0
-- reject an empty list
+- <one plausible local source edit violating a stated return/value relation>
+- <one plausible edit violating a stated validation/boundary class>
+- <one plausible edit violating a stated state, ordering or default rule>
 
 Write tests of THIS depth and shape for the invariant above: small independent
 tests, fresh objects per test, no shared mutable state, plain fake objects
-instead of unittest.mock, and every clause covered by at least one test.
+instead of unittest.mock, and every clause covered by at least one test. Use
+only the public contract's exact names; do not copy placeholder names.
 '''
 
 
@@ -479,6 +592,44 @@ def build_generation_prompt(inv: dict, ws: Path,
             {"role": "user", "content": user}]
 
 
+def build_blind_generation_prompt(
+        inv: dict,
+        tests_per_invariant: int = DEFAULT_TESTS_PER_INVARIANT,
+        *,
+        contract_card: str = "",
+        contract_json: str = "",
+        obligation_card: str = "") -> list[dict]:
+    """Build a source-blind prompt from public contract/invariant metadata only."""
+    covers = ", ".join(str(x) for x in (inv.get("covers") or [])) or "(none)"
+    target = inv.get("target") or "(derive only from the public contract and invariant)"
+    count = max(1, int(tests_per_invariant))
+    user = (
+        f"INVARIANT {inv.get('id', 'I1')}: {inv.get('statement', '')}\n"
+        f"TARGET: {target}\n"
+        f"COVERS: {covers}\n"
+        f"Write at least {count} test function(s) only when at least {count} "
+        "distinct REQUIRED clause obligations need separate setup or "
+        "observation; otherwise write the minimum number needed to cover every "
+        "REQUIRED clause obligation at least once (never pad to the count). "
+        "Cover every public symbol named by INVARIANT/TARGET/COVERS; include at least one concrete test per exported symbol and keep each test compact and non-duplicative, respecting omitted defaults. Derive every expected value from the stated rules. For rules with formulas, ordering, iteration, or transformation semantics, implement a small pure reference helper in the test from the stated rule and compare the function result to that helper instead of hand-coding guessed values; if public examples exist, verify the helper against them. For each stated validation or constraint rule, include a distinguishing negative case that violates exactly that rule while satisfying every other stated rule; never place a valid input in a raises/negative test. Branch isolation: for every stated validation, rejection, transition or selection rule construct a case where that rule is the sole deciding condition with all other stated preconditions satisfied or non-triggering (no masking); assert both the documented outcome and any documented state or unchanged state when public text states it; for stated membership, identity, ordering or position behavior cover representative positions/states instead of only the default/first setup; include one row per distinct decision branch and parameterize repetitive rows. Partition coverage: every negative case must violate exactly the targeted condition while all other stated preconditions, types, ranges and membership requirements are satisfied and non-masking (one-fault negative); for OR/AND condition groups (contradictory branch combinations) isolate each disjunct with the other disjuncts inert; test boundary neighborhoods (below/exact/above, immediate neighbors, interior/far extremes when public rules imply a range); cover quantifier/class partitions (zero/one/two occurrences and each stated allowed or excluded class); test transformation boundaries (clipping, trimming, normalization, or mapping at input edges and the resulting transformed value); repeat rejected/invalid/repeated operations in equivalent states and interleave operations to catch state reset; derive a partition grid and cover at least one row per relevant cell using parametrization. Cover each stated boundary, transition, and observable state or return property with concrete assertions. Use `_` for loop variables that are not otherwise referenced. Do not write standalone tests for OPTIONAL hint obligations. "
+        "Add more test functions only when distinct stated clauses or incompatible setup/observation modes require them; consolidate repetitive input matrices into @pytest.mark.parametrize or a looped case table inside one test function. "
+        "Prefer relational/invariant assertions derived from public contract formulas or stated relations over hardcoded literal expected values.\n"
+    )
+    if contract_card.strip():
+        user += "\n" + contract_card.strip() + "\n"
+    if contract_json.strip():
+        user += (
+            "\nPUBLIC API CONTRACT JSON (binding public contract data; the "
+            "rendered public API card above is the readable reference):\n"
+            + contract_json.strip() + "\n")
+    if obligation_card.strip():
+        user += "\n" + obligation_card.strip() + "\n"
+    user += ("\nReply with ONLY the JSON tests+mutations object now. Include "
+             "intent, covers and group metadata on every test.")
+    return [{"role": "system", "content": BLIND_GENERATOR_SYS},
+            {"role": "user", "content": user}]
+
+
 def _first_complete_json_object(t: str) -> dict | None:
     """Extract the first balanced JSON object from prose/fenced text.
 
@@ -556,9 +707,28 @@ def parse_generation(text: object) -> dict | None:
     if isinstance(raw_tests, list):
         for t in raw_tests:
             if isinstance(t, dict) and isinstance(t.get("code"), str) and t["code"].strip():
-                tests.append({"name": str(t.get("name") or f"test_{len(tests) + 1}"),
-                              "kind": str(t.get("kind") or "positive"),
-                              "code": t["code"]})
+                entry = {
+                    "name": str(t.get("name") or f"test_{len(tests) + 1}"),
+                    "kind": str(t.get("kind") or "positive"),
+                    "code": t["code"],
+                }
+                intent = t.get("intent") or t.get("obligation")
+                if isinstance(intent, str) and intent.strip():
+                    entry["intent"] = intent.strip()
+                group = t.get("group")
+                if isinstance(group, str) and group.strip():
+                    entry["group"] = group.strip()
+                parametrize_spec = t.get("parametrize")
+                if isinstance(parametrize_spec, dict):
+                    entry["parametrize"] = parametrize_spec
+                covers = t.get("covers")
+                if isinstance(covers, str) and covers.strip():
+                    covers = [covers.strip()]
+                if isinstance(covers, (list, tuple)):
+                    vals = [str(x).strip() for x in covers if str(x).strip()]
+                    if vals:
+                        entry["covers"] = vals
+                tests.append(entry)
     if not tests and isinstance(obj.get("code"), str) and obj["code"].strip():
         tests.append({"name": str(obj.get("test_name") or "test_from_invariant"),
                       "kind": "positive", "code": obj["code"]})
@@ -576,11 +746,21 @@ def ast_problems(code: str) -> list[str]:
     """Reject non-tests: syntax errors, no assertions, tautologies, network."""
     try:
         tree = ast.parse(code)
-    except SyntaxError as exc:
-        return [f"syntax: {exc}"]
+    except _AST_PARSE_ERRORS as exc:
+        return [f"syntax: {type(exc).__name__}: {str(exc)[:160]}"]
     probs: list[str] = []
     funcs = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
-    if not any(f.name.startswith("test_") for f in funcs):
+    has_test_func = any(f.name.startswith("test_") for f in funcs)
+    if not has_test_func:
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+                if any(isinstance(item, (ast.FunctionDef,
+                                         ast.AsyncFunctionDef))
+                       and item.name.startswith("test_")
+                       for item in node.body):
+                    has_test_func = True
+                    break
+    if not has_test_func:
         probs.append("must define at least one test_ function at module level")
     asserts = [n for n in ast.walk(tree) if isinstance(n, ast.Assert)]
     has_check = bool(asserts)
@@ -592,7 +772,9 @@ def ast_problems(code: str) -> list[str]:
                         src = ast.unparse(item.context_expr)
                     except _AST_PARSE_ERRORS:
                         src = ""
-                    if re.search(r"\b(raises|warns)\b", src):
+                    if re.search(r"\b(raises|warns|assertRaises|"
+                                 r"assertWarns|expect_raises|expect_error)\b",
+                                 src, re.I):
                         has_check = True
             elif isinstance(node, ast.Raise) and node.exc is not None:
                 exc = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
@@ -610,6 +792,9 @@ def ast_problems(code: str) -> list[str]:
                     has_check = True
     if not has_check:
         probs.append("no assert statements")
+    from .support.local_attribute_guards import local_attribute_problems
+    for item in local_attribute_problems(code).get("blocking") or []:
+        probs.append(str(item.get("message") or "undefined attribute access"))
     parents: dict[ast.AST, ast.AST] = {}
     for node in ast.walk(tree):
         for child in ast.iter_child_nodes(node):
@@ -666,12 +851,16 @@ def ast_problems(code: str) -> list[str]:
         type), and in a wrong-exception handler ``except WrongError: assert
         False`` (a real failure branch, not a tautology).
         """
-        if not (isinstance(node.test, ast.Constant) and node.test.value is False):
+        if not (isinstance(node.test, ast.Constant)
+                and not node.test.value):
             return False
         cur: ast.AST = node
         try_parent: ast.Try | None = None
         location = ""
         handler_node: ast.ExceptHandler | None = None
+        conditional_ok = False
+        with_raises = False
+        dead_branch = False
         while cur in parents:
             parent = parents[cur]
             if isinstance(parent, ast.Try):
@@ -689,16 +878,61 @@ def ast_problems(code: str) -> list[str]:
                     return False
                 try_parent = parent
                 break
-            if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef,
-                                   ast.ClassDef, ast.Module)):
-                return False
+            if isinstance(parent, ast.With):
+                for item in parent.items:
+                    try:
+                        src = ast.unparse(item.context_expr)
+                    except _AST_PARSE_ERRORS:
+                        src = ""
+                    if re.search(r"\b(raises|warns|assertRaises|"
+                                 r"assertWarns)\b", src):
+                        with_raises = True
             if isinstance(parent, ast.If):
-                # definitely-dead branches (e.g. `if False: try: assert False`)
-                if isinstance(parent.test, ast.Constant) and not parent.test.value:
-                    return False
+                # definitely-dead branches (e.g. `if False: ... assert False`)
+                if isinstance(parent.test, ast.Constant):
+                    if not parent.test.value:
+                        dead_branch = True
+                else:
+                    # Reachable conditional failure sentinel only when the
+                    # condition itself depends on an exercised call or a
+                    # value derived from one (e.g. ``if not accepts(x)`` or
+                    # ``ok = accepts(x); if not ok``).
+                    cond_text = ""
+                    try:
+                        cond_text = ast.unparse(parent.test)
+                    except _AST_PARSE_ERRORS:
+                        cond_text = ""
+                    if any(isinstance(sub, ast.Call)
+                           for sub in ast.walk(parent.test)):
+                        conditional_ok = True
+                    else:
+                        cond_names = {
+                            sub.id for sub in ast.walk(parent.test)
+                            if isinstance(sub, ast.Name)}
+                        for sub in ast.walk(parent):
+                            if isinstance(sub, ast.Assign) \
+                                    and any(isinstance(t, ast.Name)
+                                            for t in sub.targets) \
+                                    and any(isinstance(c, ast.Call)
+                                            for c in ast.walk(sub.value)):
+                                assigned = {
+                                    t.id for t in sub.targets
+                                    if isinstance(t, ast.Name)}
+                                if assigned & cond_names:
+                                    conditional_ok = True
+                                    break
+            if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                   ast.ClassDef)):
+                break
             # allow wrapping in loops/with/non-dead conditionals inside a test
             cur = parent
+        if dead_branch:
+            return False
         if try_parent is None:
+            if with_raises:
+                return True
+            if conditional_ok:
+                return True
             return False
         anc = parents.get(try_parent)
         while anc is not None and not isinstance(
@@ -706,14 +940,29 @@ def ast_problems(code: str) -> list[str]:
             anc = parents.get(anc)
         if anc is None:
             return False
-        if len(try_parent.body) < 2:
-            return False
         if not try_parent.handlers:
             return False
         if location == "handler":
-            return handler_node is not None and not _is_broad_handler(handler_node)
-        if location in ("orelse", "final"):
-            return True
+            # A wrong-exception handler asserting failure is a real branch,
+            # even when the handler is broad or the try body is a single call.
+            return handler_node is not None
+        if location == "orelse":
+            # try succeeded: failure sentinel is valid when the try body
+            # actually exercises a call and handlers are specific.
+            if not any(isinstance(sub, ast.Call)
+                       for stmt in try_parent.body
+                       for sub in ast.walk(stmt)):
+                return False
+        elif location == "final":
+            # finally always executes; an unconditional sentinel there is a
+            # tautology regardless of try outcome.
+            return False
+        body_calls = any(
+            isinstance(sub, ast.Call)
+            for stmt in try_parent.body for sub in ast.walk(stmt))
+        if len(try_parent.body) < 2:
+            if not body_calls:
+                return False
         for h in try_parent.handlers:
             if _is_broad_handler(h) and not _handler_checks_exception_type(h):
                 return False
@@ -724,15 +973,33 @@ def ast_problems(code: str) -> list[str]:
             if _guarded_fallback_assert(a):
                 continue
             probs.append("assert on a constant (tautology)")
+    def _banned_import_name(full: str) -> bool:
+        root = full.split(".", 1)[0]
+        if root in _NETWORK_ROOTS or root in BANNED_IMPORTS:
+            return True
+        return any(full == item or full.startswith(item + ".")
+                   for item in BANNED_IMPORTS)
+
     for node in ast.walk(tree):
         names: list[str] = []
         if isinstance(node, ast.Import):
-            names = [al.name.split(".")[0] for al in node.names]
+            for al in node.names:
+                nm = al.name
+                if _banned_import_name(nm):
+                    names.append(nm)
         elif isinstance(node, ast.ImportFrom):
-            names = [(node.module or "").split(".")[0]]
+            module = node.module or ""
+            for al in node.names:
+                if al.name == "*":
+                    full = module
+                else:
+                    full = f"{module}.{al.name}" if module else al.name
+                # From-importing a pure submodule/name is allowed unless the
+                # imported capability itself is network-capable.
+                if _banned_import_name(full):
+                    names.append(full)
         for nm in names:
-            if nm in BANNED_IMPORTS:
-                probs.append(f"network import: {nm}")
+            probs.append(f"network import: {nm}")
     return probs
 
 

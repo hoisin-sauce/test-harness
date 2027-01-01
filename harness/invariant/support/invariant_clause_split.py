@@ -1,7 +1,7 @@
 """Per-clause invariant generation (experimental A/B candidate).
 
-The measured reliability boundary tracks clause count: the single-mechanism
-store invariant was enforced 12/12, the four-clause retry invariant 0/12.
+Reliability tracks clause count in evaluation; splitting multi-clause
+invariants into independent prompts improves enforcement.
 This module splits a multi-clause invariant into one prompt per clause, runs
 the kept pipeline on each clause independently, and merges the resulting tests
 back into one candidate for grading.

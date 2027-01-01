@@ -1710,18 +1710,18 @@ def fix_bad_import_names(ws: Path, text: str = "") -> list[dict]:
         new_src = "".join(lines)
         if rename_usages:
             import io
-            import tokenize
+            import tokenize as _py_tokenize
             try:
                 toks = []
-                for tok in tokenize.generate_tokens(io.StringIO(new_src).readline):
-                    if (tok.type == tokenize.NAME
+                for tok in _py_tokenize.generate_tokens(io.StringIO(new_src).readline):
+                    if (tok.type == _py_tokenize.NAME
                             and tok.string in rename_usages):
-                        tok = tokenize.TokenInfo(
+                        tok = _py_tokenize.TokenInfo(
                             tok.type, rename_usages[tok.string],
                             tok.start, tok.end, tok.line)
                     toks.append(tok)
-                new_src = tokenize.untokenize(toks)
-            except (tokenize.TokenError, IndentationError):
+                new_src = _py_tokenize.untokenize(toks)
+            except (_py_tokenize.TokenError, IndentationError):
                 continue
         try:
             compile(new_src, rel, "exec")
@@ -2048,7 +2048,7 @@ def fix_undefined_local_references(ws: Path, text: str) -> list[dict]:
     Model edits often define a module-level symbol and then reference a drifted
     spelling of it.  When preflight reports an undefined global name in the
     same file and exactly one local module-level symbol is a canonical or close
-    spelling match, rename the references via tokenize and accept only if the
+    spelling match, rename the references via Python tokenization helpers and accept only if the
     file still compiles and the undefined name disappears.
     """
     if not text:
@@ -2106,20 +2106,20 @@ def fix_undefined_local_references(ws: Path, text: str) -> list[dict]:
                 continue
             try:
                 import io
-                import tokenize
+                import tokenize as _py_tokenize
                 toks = []
-                for tok in tokenize.generate_tokens(io.StringIO(src).readline):
-                    if tok.type == tokenize.NAME and tok.string == bad:
-                        tok = tokenize.TokenInfo(
+                for tok in _py_tokenize.generate_tokens(io.StringIO(src).readline):
+                    if tok.type == _py_tokenize.NAME and tok.string == bad:
+                        tok = _py_tokenize.TokenInfo(
                             tok.type, cand, tok.start, tok.end, tok.line)
                     toks.append(tok)
-                new_src = tokenize.untokenize(toks)
+                new_src = _py_tokenize.untokenize(toks)
                 compile(new_src, rel_p, "exec")
                 if bad in _undefined_runtime_names(new_src):
                     continue
                 if bad in _undefined_default_constants(new_src):
                     continue
-            except (tokenize.TokenError, IndentationError, SyntaxError):
+            except (_py_tokenize.TokenError, IndentationError, SyntaxError):
                 continue
             if new_src == src:
                 continue

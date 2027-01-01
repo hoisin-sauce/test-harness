@@ -33,7 +33,7 @@ RISKY_IO_MARKERS = (
 INJECTION_RULE_MARKERS = (
     "inject", "fake", "stub", "protocol", "mock", "monkeypatch",
     "no real", "offline", "callback", "callable", "supplied",
-    "passed in", "no client", "no network", "no external",
+    "passed in", "no network", "no external",
 )
 
 _OUT_OF_CONTRACT_MARKERS = (
@@ -42,8 +42,8 @@ _OUT_OF_CONTRACT_MARKERS = (
     "not required by the contract",
 )
 _PROPAGATED_MARKERS = (
-    "propagat", "from injected", "from clock", "from sleep",
-    "from client", "from callback", "from dependency",
+    "propagat", "injected dependency", "supplied dependency",
+    "passed-in dependency", "dependency error",
 )
 _EXC_NAME_RE = re.compile(
     r"\b([A-Za-z_][A-Za-z0-9_]*(?:Error|Exception|Warning|Exit|Interrupt)?)\b")
@@ -556,6 +556,16 @@ def invariant_target_problem(target: object, contract: object | None = None
         if not matched:
             return f"target '{raw}' is not declared in api_contract"
     return ""
+
+
+def normalize_semantic_text(text: object) -> str:
+    """Normalize public behavior/obligation text without synonym tables.
+
+    The blind pipeline must not encode fixture-shaped equivalence phrases.
+    Callers that need rubric-only compatibility can append their own canonical
+    terms outside the core harness.
+    """
+    return re.sub(r"\s+", " ", str(text or "").lower().replace("==", "=")).strip()
 
 
 def obligation_fact_result(fact: object, contract: object) -> dict:

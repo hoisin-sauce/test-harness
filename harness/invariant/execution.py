@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -35,7 +36,17 @@ from .prompts import (
     parse_generation,
     target_files,
 )
-
+from .support.generation_chat import (
+    CONTINUATION_INSTRUCTION,
+    DEFAULT_REASONING_BUDGET,
+    DEFAULT_REASONING_BUDGET_MESSAGE,
+    chat_with_continuation,
+    http_chat_continue,
+    invariant_reasoning_budget,
+    invariant_reasoning_budget_message,
+)
+from .support import mutation_diagnostics as _mutation_diagnostics
+from .support import execution_quality as _execution_quality
 _CHAT_ERRORS = (OSError, RuntimeError, ValueError, TypeError, KeyError)
 _BASE_ERRORS = (OSError, ValueError, subprocess.SubprocessError)
 _EDIT_ERRORS = (OSError, ValueError, UnicodeError, KeyError)
@@ -52,6 +63,33 @@ def _pytest_env() -> dict:
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
     return env
+
+
+def _eval_fanout(value: int | None = None) -> int:
+    """Resolve evaluation subprocess concurrency (1 disables fan-out)."""
+    if value is None:
+        raw = os.environ.get("INVARIANT_EVAL_FANOUT", "").strip()
+        if raw:
+            try:
+                value = int(raw)
+            except (TypeError, ValueError):
+                value = None
+        if value is None:
+            value = min(4, max(1, os.cpu_count() or 1))
+    try:
+        return max(1, min(16, int(value)))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _parallel_map(fn, items, fanout: int):
+    items = list(items)
+    if not items:
+        return []
+    if fanout <= 1 or len(items) <= 1:
+        return [fn(item) for item in items]
+    with ThreadPoolExecutor(max_workers=min(fanout, len(items))) as ex:
+        return list(ex.map(fn, items))
 
 
 def run_pytest(scratch: Path, test_file: Path, timeout: float = PYTEST_TIMEOUT_S) -> dict:
@@ -74,6 +112,54 @@ def run_pytest(scratch: Path, test_file: Path, timeout: float = PYTEST_TIMEOUT_S
 
 def is_import_error(tail: str) -> bool:
     return any(m in (tail or "") for m in IMPORT_ERROR_MARKERS)
+
+
+def baseline_failure_kind(entry: dict) -> str:
+    """Classify why a generated test failed or was excluded on baseline."""
+    if entry.get("guards"):
+        return "guard"
+    if entry.get("flaky"):
+        return "flaky"
+    baseline = entry.get("baseline") or {}
+    if baseline.get("ok"):
+        return ""
+    tail = str(baseline.get("tail") or "")
+    if baseline.get("rc") is None and "timeout" in tail.lower():
+        return "timeout"
+    lower_tail = tail.lower()
+    if "error collecting" in lower_tail \
+            or "errors during collection" in lower_tail:
+        return "collection"
+    if "syntaxerror" in lower_tail or "indentationerror" in lower_tail:
+        return "syntax"
+    if is_import_error(tail):
+        return "import"
+    if "AssertionError" in tail or "E   assert" in tail \
+            or "\nassert " in tail:
+        return "assertion"
+    if "Traceback" in tail or "Error" in tail or "Exception" in tail:
+        return "exception"
+    return "other"
+
+
+def _baseline_summary(tests: list[dict]) -> dict:
+    total = len(tests)
+    passed = sum(1 for e in tests if (e.get("baseline") or {}).get("ok"))
+    failed = total - passed
+    kinds: dict[str, int] = {}
+    for entry in tests:
+        kind = baseline_failure_kind(entry)
+        if kind and kind != "flaky":
+            kinds[kind] = kinds.get(kind, 0) + 1
+    flaky = sum(1 for e in tests if e.get("flaky"))
+    return {
+        "total": total,
+        "passed": passed,
+        "failed": failed,
+        "flaky_excluded": flaky,
+        "pass_ratio": round(passed / total, 3) if total else 0.0,
+        "failure_kinds": kinds,
+    }
 
 
 COVERAGE_RUNNER = r'''
@@ -99,14 +185,17 @@ def run_pytest_with_coverage(scratch: Path, test_file: Path,
         rel = test_file.relative_to(scratch).as_posix()
     except ValueError:
         rel = str(test_file)
-    runner = scratch / "_inv_coverage_runner.py"
-    out_json = scratch / "_inv_coverage.json"
+    token = uuid.uuid4().hex[:12]
+    runner = scratch / f"_inv_coverage_runner_{token}.py"
+    out_json = scratch / f"_inv_coverage_{token}.json"
     runner.write_text(COVERAGE_RUNNER, encoding="utf-8")
     try:
         if out_json.exists():
             out_json.unlink()
+        # Pass basenames relative to cwd=scratch so long workspace roots do not
+        # exceed Windows command-line/path limits.
         r = subprocess.run(
-            [sys.executable, str(runner), rel, str(out_json)],
+            [sys.executable, runner.name, rel, out_json.name],
             cwd=str(scratch), capture_output=True, text=True, encoding="utf-8",
             errors="replace", timeout=timeout, env=_pytest_env())
         data = json.loads(out_json.read_text(encoding="utf-8")) if out_json.exists() else {}
@@ -125,56 +214,12 @@ def run_pytest_with_coverage(scratch: Path, test_file: Path,
 
 
 def _executable_lines(path: Path) -> set[int]:
-    try:
-        code = compile(path.read_text(encoding="utf-8", errors="replace"), str(path), "exec")
-    except (OSError, SyntaxError, ValueError):
-        return set()
-    lines: set[int] = set()
-    stack = [code]
-    while stack:
-        c = stack.pop()
-        try:
-            for _, _, ln in c.co_lines():
-                if ln:
-                    lines.add(ln)
-        except AttributeError:  # pragma: no cover - old python
-            pass
-        for const in c.co_consts:
-            if hasattr(const, "co_lines"):
-                stack.append(const)
-    return lines
-
-
+    return _execution_quality.executable_lines(path)
 
 
 def coverage_of(executed: dict[str, list[int]], ws: Path,
                 targets: list[Path]) -> dict:
-    exec_norm: dict[Path, set[int]] = {}
-    for k, v in executed.items():
-        p = Path(k)
-        if not p.is_absolute():
-            p = ws / p
-        exec_norm[p.resolve()] = set(v)
-    files: dict[str, dict] = {}
-    covered_total = 0
-    exec_total = 0
-    for t in targets:
-        tp = t.resolve()
-        hit = exec_norm.get(tp, set())
-        executable = _executable_lines(tp)
-        if not executable:
-            continue
-        covered = len(hit & executable)
-        files[t.relative_to(ws).as_posix()] = {
-            "covered": covered, "executable": len(executable),
-            "ratio": round(covered / len(executable), 3)}
-        covered_total += covered
-        exec_total += len(executable)
-    return {
-        "files": files,
-        "ratio": round(covered_total / exec_total, 3) if exec_total else None,
-        "target_reached": any(v["covered"] > 0 for v in files.values()),
-    }
+    return _execution_quality.coverage_of(executed, ws, targets)
 
 
 # --------------------------------------------------------------------------
@@ -231,11 +276,11 @@ def generate_tests(chat_fn, invariants: list[dict], ws: Path, *,
                    extend_step: int = 1600, retries: int = 1) -> dict[str, dict]:
     """One model call per invariant, all in flight at once (bounded by fanout).
 
-    A reply cut off by the output cap (finish_reason == "length") is retried
-    with a larger cap up to max_n_predict before it is judged.
+    A reply cut off by the output cap (finish_reason == "length") is continued
+    from its partial output with a larger answer-token cap, up to
+    max_n_predict, before it is judged.
     """
     out: dict[str, dict] = {}
-    cap_ceiling = max(int(n_predict), int(max_n_predict or n_predict))
 
     def work(inv: dict) -> tuple[dict, dict]:
         msgs = (prompt_fn(inv, ws, tests_per_invariant) if prompt_fn
@@ -245,30 +290,24 @@ def generate_tests(chat_fn, invariants: list[dict], ws: Path, *,
         last: dict = {}
         for attempt in range(retries + 1):
             t0 = time.time()
-            cap = int(n_predict)
-            extensions: list[dict] = []
-            while True:
-                try:
-                    res = chat_fn(msgs, cap)
-                except _CHAT_ERRORS as exc:
-                    res = {"content": "", "error": str(exc)[:240]}
-                if (res.get("finish_reason") == "length" and not res.get("error")
-                        and cap < cap_ceiling):
-                    new_cap = min(cap_ceiling, cap + int(extend_step))
-                    extensions.append({"from": cap, "to": new_cap})
-                    cap = new_cap
-                    continue
-                break
-            gen = parse_generation(res.get("content") or "")
-            tm = res.get("timings") or {}
+            final, meta = chat_with_continuation(
+                chat_fn, msgs, n_predict, max_n_predict=max_n_predict,
+                extend_step=extend_step)
+            tm = final.get("timings") or {}
+            gen = parse_generation(final.get("content") or "")
             last = {
                 "invariant": inv,
                 "generation": gen,
-                "raw": (res.get("content") or "")[:6000],
-                "error": res.get("error"),
+                "raw": (final.get("content") or "")[:6000],
+                "error": final.get("error"),
                 "attempt": attempt,
-                "max_tokens": cap,
-                "budget_extensions": extensions,
+                "max_tokens": int(meta.get("max_tokens") or n_predict),
+                "budget_extensions": list(meta.get("budget_extensions") or []),
+                "continuations": list(meta.get("continuations") or []),
+                "continuation_turns": int(meta.get("continuation_turns") or 0),
+                "reasoning_chars": int(final.get("reasoning_chars") or 0),
+                "reasoning_budget_tokens": final.get(
+                    "reasoning_budget_tokens"),
                 "wall_s": round(time.time() - t0, 3),
                 "predicted_n": int(tm.get("predicted_n") or 0),
                 "prompt_n": int(tm.get("prompt_n") or 0),
@@ -382,6 +421,10 @@ def generate_validated(chat_fn, invariants: list[dict], ws: Path, *,
                                extend_step=extend_step)
     root = work_root or Path(tempfile.mkdtemp(prefix="inv_repair_"))
     cap_ceiling = max(int(n_predict), int(max_n_predict or n_predict))
+    from .support import invariant_source_mutants as source_mutants
+    smoke_mode = (source_mutants.source_mutation_smoke_mode()
+                  if include_source else "off")
+    smoke_limit = source_mutants.source_mutation_smoke_max_mutants()
 
     def work(inv: dict) -> tuple[str, dict]:
         rec = generated[inv["id"]]
@@ -431,16 +474,13 @@ def generate_validated(chat_fn, invariants: list[dict], ws: Path, *,
                     break
             else:
                 new_msgs = repair_messages_multi(msgs, rec.get("raw") or "", failures)
-                cap = int(n_predict)
                 try:
-                    while True:
-                        res = chat_fn(new_msgs, cap)
-                        if res.get("finish_reason") == "length" and cap < cap_ceiling:
-                            cap = min(cap_ceiling, cap + int(extend_step))
-                            continue
-                        break
-                    gen2 = parse_generation(res.get("content") or "")
-                    raw2 = (res.get("content") or "")[:6000]
+                    final, _cont_meta = chat_with_continuation(
+                        chat_fn, new_msgs, n_predict,
+                        max_n_predict=cap_ceiling,
+                        extend_step=1600)
+                    gen2 = parse_generation(final.get("content") or "")
+                    raw2 = (final.get("content") or "")[:6000]
                 except _CHAT_ERRORS as exc:  # pragma: no cover - defensive
                     rec["repairs"].append({"round": k, "status": "error",
                                            "error": str(exc)[:200]})
@@ -470,6 +510,25 @@ def generate_validated(chat_fn, invariants: list[dict], ws: Path, *,
                     chosen_gen = dict(chosen_gen, tests=kept)
             rec["generation"] = chosen_gen
             rec["raw"] = chosen_raw
+        if smoke_mode != "off" and rec.get("generation") \
+                and (rec["generation"].get("tests") or []):
+            smoke_tests = list(rec["generation"].get("tests") or [])
+            smoke = source_mutants.run_source_mutation_smoke(
+                inv, smoke_tests, ws, mode=smoke_mode,
+                max_mutants=smoke_limit, work_root=root,
+                pytest_timeout=min(float(pytest_timeout), 30.0),
+                chat_fn=chat_fn if smoke_mode == "repair" else None,
+                n_predict=n_predict)
+            repaired_tests = smoke.get("tests")
+            rec["source_mutation_smoke"] = {
+                k: v for k, v in smoke.items() if k != "tests"}
+            added_n = int((smoke.get("repair") or {}).get("added") or 0)
+            if smoke_mode == "repair" and isinstance(repaired_tests, list) \
+                    and (len(repaired_tests) > len(smoke_tests)
+                         or (added_n > 0
+                             and repaired_tests != smoke_tests)):
+                rec["generation"] = dict(rec["generation"],
+                                         tests=list(repaired_tests))
         return inv["id"], rec
 
     try:
@@ -492,10 +551,12 @@ def validate_one(rec: dict, ws_src: Path, work_root: Path, *,
                  min_coverage: float = DEFAULT_MIN_COVERAGE,
                  pytest_timeout: float = PYTEST_TIMEOUT_S,
                  coverage_timeout: float = COVERAGE_TIMEOUT_S,
-                 mutation_timeout: float | None = None) -> dict:
+                 mutation_timeout: float | None = None,
+                 eval_fanout: int | None = None) -> dict:
     if mutation_timeout is None:
         mutation_timeout = min(pytest_timeout,
                                float(os.environ.get("INVARIANT_MUTATION_TIMEOUT", "45")))
+    fanout = _eval_fanout(eval_fanout)
     inv = rec["invariant"]
     gen = rec.get("generation") or {}
     res = {
@@ -505,7 +566,9 @@ def validate_one(rec: dict, ws_src: Path, work_root: Path, *,
         "tests": [], "mutations": [],
         "mutation_score": None, "valid_mutants": 0, "caught_mutants": 0,
         "has_negative": False, "coverage": None, "wall_s": None,
+        "baseline": _baseline_summary([]),
     }
+    _execution_quality.attach_mutation_quality(res)
     tests = gen.get("tests") or []
     if not tests:
         res["verdict"] = "no_test"
@@ -518,9 +581,11 @@ def validate_one(rec: dict, ws_src: Path, work_root: Path, *,
         tests_dir = scratch / "tests"
         tests_dir.mkdir(parents=True, exist_ok=True)
         good: list[dict] = []
+        pending_baseline: list[dict] = []
         for k, t in enumerate(tests):
             entry = {"name": t["name"], "kind": t.get("kind"), "guards": [],
-                     "baseline": None, "path": None}
+                     "baseline": None, "path": None, "baseline_ok": None,
+                     "baseline_failure_kind": None}
             code = normalize_test_imports(str(t.get("code") or ""), inv, ws_src)
             probs = ast_problems(code)
             entry["guards"] = probs
@@ -531,25 +596,48 @@ def validate_one(rec: dict, ws_src: Path, work_root: Path, *,
             safe = re.sub(r"[^A-Za-z0-9_]+", "_", f"{inv['id']}_{t['name']}_{k}")
             test_file = tests_dir / f"test_inv_{safe}.py"
             test_file.write_text(code, encoding="utf-8")
-            baseline = run_pytest(scratch, test_file, pytest_timeout)
-            entry["baseline"] = baseline
-            entry["path"] = test_file.relative_to(scratch).as_posix()
+            pending_baseline.append({
+                "entry": entry, "file": test_file, "kind": t.get("kind")})
+
+        def check_baseline(item):
+            baseline = run_pytest(scratch, item["file"], pytest_timeout)
+            rerun = None
             if baseline["ok"]:
                 # a test that passes once but leaks state is not a valid test:
                 # rerun it before trusting it for the mutation matrix
-                rerun = run_pytest(scratch, test_file, pytest_timeout)
+                rerun = run_pytest(scratch, item["file"], pytest_timeout)
+            return baseline, rerun
+
+        baseline_results = _parallel_map(check_baseline, pending_baseline, fanout)
+        for item, (baseline, rerun) in zip(pending_baseline, baseline_results):
+            entry = item["entry"]
+            entry["baseline"] = baseline
+            entry["path"] = item["file"].relative_to(scratch).as_posix()
+            if rerun is not None:
                 entry["rerun"] = rerun
                 if rerun["ok"]:
-                    good.append({"entry": entry, "file": test_file,
-                                 "kind": t.get("kind")})
+                    good.append({"entry": entry, "file": item["file"],
+                                 "kind": item["kind"]})
                 else:
                     entry["flaky"] = True
-            if str(t.get("kind") or "").lower() == "negative" and baseline["ok"]:
+            if str(item["kind"] or "").lower() == "negative" and baseline["ok"]:
                 res["has_negative"] = True
+        for entry in res["tests"]:
+            entry["baseline_ok"] = bool(
+                (entry.get("baseline") or {}).get("ok"))
+            entry["baseline_failure_kind"] = baseline_failure_kind(entry)
+        res["baseline"] = _baseline_summary(res["tests"])
         if not good:
             res["verdict"] = "invalid"
             res["problems"] = ["no test passes the baseline"]
-            return res
+            return _mutation_diagnostics.maybe_attach_mutation_diagnostics(res, pending_baseline, scratch, lambda f: run_pytest_with_coverage(scratch, f, coverage_timeout), None, gen.get("mutations") or [])
+
+        def run_good_on_mutant(g):
+            r = run_pytest(scratch, g["file"], mutation_timeout)
+            kind = ("pass" if r["ok"]
+                    else "invalid" if is_import_error(r["tail"]) else "fail")
+            return g, kind, r
+
         for mut in gen.get("mutations") or []:
             m = {"description": str(mut.get("description") or "")[:200],
                  "applied": False, "valid": False, "caught": False, "runs": []}
@@ -560,11 +648,11 @@ def validate_one(rec: dict, ws_src: Path, work_root: Path, *,
                 continue
             m["applied"] = True
             try:
-                for g in good:
-                    r = run_pytest(scratch, g["file"], mutation_timeout)
-                    kind = ("pass" if r["ok"]
-                            else "invalid" if is_import_error(r["tail"]) else "fail")
-                    m["runs"].append({"test": g["entry"]["name"], "result": kind})
+                mutant_results = _parallel_map(
+                    run_good_on_mutant, good, fanout)
+                for g, kind, raw in mutant_results:
+                    m["runs"].append(_execution_quality.mutant_run_record(
+                        g["entry"]["name"], kind, raw))
                     if kind in ("pass", "fail"):
                         m["valid"] = True
                     if kind == "fail":
@@ -572,6 +660,7 @@ def validate_one(rec: dict, ws_src: Path, work_root: Path, *,
             finally:
                 restore_edits(originals)
             res["mutations"].append(m)
+        _execution_quality.attach_mutation_quality(res)
         valid = [m for m in res["mutations"] if m["valid"]]
         caught = [m for m in valid if m["caught"]]
         res["valid_mutants"] = len(valid)
@@ -581,11 +670,16 @@ def validate_one(rec: dict, ws_src: Path, work_root: Path, *,
         if not valid:
             res["problems"].append("no valid mutants")
         if coverage:
-            targets = target_files(inv, scratch)
+            targets = _execution_quality.coverage_targets(
+                scratch, inv, target_files(inv, scratch),
+                rec.get("coverage_targets"))
             if targets:
                 union: dict[str, set[int]] = {}
-                for g in good:
-                    cr = run_pytest_with_coverage(scratch, g["file"], coverage_timeout)
+                cov_runs = _parallel_map(
+                    lambda g: run_pytest_with_coverage(
+                        scratch, g["file"], coverage_timeout),
+                    good, fanout)
+                for g, cr in zip(good, cov_runs):
                     if not cr.get("ok") and not cr.get("executed"):
                         res["problems"].append(
                             f"coverage run failed for {g['entry']['name']}: "
@@ -596,6 +690,7 @@ def validate_one(rec: dict, ws_src: Path, work_root: Path, *,
                 cov = coverage_of({k: sorted(v) for k, v in union.items()}, scratch, targets)
                 cov["targets"] = [t.relative_to(scratch).as_posix() for t in targets]
                 res["coverage"] = cov
+        _execution_quality.maybe_attach_suite_checks(res, scratch, good, pytest_timeout)
         weak_reasons = []
         if res["mutation_score"] < min_mutation_score:
             weak_reasons.append(
@@ -613,7 +708,7 @@ def validate_one(rec: dict, ws_src: Path, work_root: Path, *,
             res["problems"].extend(weak_reasons)
         else:
             res["verdict"] = "enforced"
-        return res
+        return _mutation_diagnostics.maybe_attach_mutation_diagnostics(res, pending_baseline, scratch, lambda f: run_pytest_with_coverage(scratch, f, coverage_timeout), None, gen.get("mutations") or [])
     except _VALIDATE_ERRORS as exc:
         res["problems"].append(f"validation error: {exc}"[:300])
         return res
@@ -644,6 +739,10 @@ def validate_generated(generated: dict[str, dict], ws: Path,
                     min_valid_mutants=min_valid_mutants,
                     coverage=coverage, min_coverage=min_coverage,
                     pytest_timeout=pytest_timeout), recs))
+        for result, rec in zip(results, recs):
+            smoke = rec.get("source_mutation_smoke")
+            if isinstance(smoke, dict):
+                result["source_mutation_smoke"] = smoke
     finally:
         if not keep:
             shutil.rmtree(root, ignore_errors=True)
@@ -664,13 +763,33 @@ def summarize(results: list[dict]) -> dict:
             and isinstance(r["coverage"].get("ratio"), (int, float))]
     neg = sum(1 for r in results if r.get("has_negative"))
     flaky = sum(1 for r in results for t in r.get("tests") or [] if t.get("flaky"))
-    return {
+    baseline = _baseline_summary(
+        [t for r in results for t in (r.get("tests") or [])
+         if isinstance(t, dict)])
+    smoke_rows = [
+        r.get("source_mutation_smoke") for r in results
+        if isinstance(r.get("source_mutation_smoke"), dict)
+        and r["source_mutation_smoke"].get("enabled")]
+    summary = {
         "n": len(results), **counts,
         "with_negative_test": neg,
         "flaky_tests_excluded": flaky,
         "mean_mutation_score": round(sum(scores) / len(scores), 3) if scores else None,
         "mean_target_coverage": round(sum(covs) / len(covs), 3) if covs else None,
+        "baseline_tests": baseline,
     }
+    if smoke_rows:
+        smoke_scores = [float(s.get("score") or 0.0)
+                        for s in smoke_rows
+                        if isinstance(s.get("score"), (int, float))]
+        summary["source_mutation_smoke"] = {
+            "runs": len(smoke_rows),
+            "mean_score": round(sum(smoke_scores) / len(smoke_scores), 3)
+            if smoke_scores else None,
+            "survivors": sum(len(s.get("survivors") or [])
+                             for s in smoke_rows),
+        }
+    return summary
 
 
 def build_report(chat_fn, invariants: object, ws: Path, *,
@@ -685,6 +804,29 @@ def build_report(chat_fn, invariants: object, ws: Path, *,
     generated = generate_tests(chat_fn, invs, ws, fanout=fanout,
                                n_predict=n_predict,
                                tests_per_invariant=tests_per_invariant)
+    from .support import invariant_source_mutants as source_mutants
+    smoke_mode = source_mutants.source_mutation_smoke_mode()
+    if smoke_mode != "off":
+        smoke_limit = source_mutants.source_mutation_smoke_max_mutants()
+        for inv in invs:
+            rec = generated.get(inv["id"])
+            if not rec or not (rec.get("generation") or {}).get("tests"):
+                continue
+            smoke_tests = list(rec["generation"]["tests"])
+            smoke = source_mutants.run_source_mutation_smoke(
+                inv, smoke_tests, ws, mode=smoke_mode,
+                max_mutants=smoke_limit,
+                chat_fn=chat_fn if smoke_mode == "repair" else None,
+                n_predict=n_predict)
+            repaired = smoke.get("tests")
+            rec["source_mutation_smoke"] = {
+                k: v for k, v in smoke.items() if k != "tests"}
+            added_n = int((smoke.get("repair") or {}).get("added") or 0)
+            if smoke_mode == "repair" and isinstance(repaired, list) \
+                    and (len(repaired) > len(smoke_tests)
+                         or (added_n > 0 and repaired != smoke_tests)):
+                rec["generation"] = dict(rec["generation"],
+                                         tests=list(repaired))
     gen_s = round(time.time() - t0, 2)
     t1 = time.time()
     results = validate_generated(generated, ws, fanout=fanout,
@@ -721,13 +863,16 @@ def http_chat(port: int, messages: list[dict], n_predict: int,
               timeout: float = 600.0, *, temperature: float | None = None,
               top_k: int | None = None, seed: int | None = None,
               thinking: bool | None = None, grammar: str | None = None,
-              model: str | None = None) -> dict:
+              model: str | None = None,
+              reasoning_budget_tokens: int | None = None,
+              reasoning_budget_message: str | None = None) -> dict:
     if thinking is None:
-        thinking = os.environ.get("INVARIANT_THINKING", "1") != "0"
+        thinking = os.environ.get("INVARIANT_THINKING", "0") != "0"
+    answer_tokens = max(1, int(n_predict))
     body = {
         "model": str(model or os.environ.get("HARNESS_CHAT_MODEL", "local-model")),
         "messages": messages,
-        "max_tokens": int(n_predict),
+        "max_tokens": answer_tokens,
         "temperature": float(temperature if temperature is not None
                              else os.environ.get("INVARIANT_TEMP", "0.3")),
         "top_k": int(top_k if top_k is not None else 20),
@@ -736,6 +881,22 @@ def http_chat(port: int, messages: list[dict], n_predict: int,
         "cache_prompt": True,
         "chat_template_kwargs": {"enable_thinking": bool(thinking)},
     }
+    if thinking:
+        if reasoning_budget_tokens is None:
+            budget = invariant_reasoning_budget()
+        else:
+            try:
+                budget = max(0, int(reasoning_budget_tokens))
+            except (TypeError, ValueError):
+                budget = invariant_reasoning_budget()
+        total = answer_tokens + budget
+        body["max_tokens"] = int(total)
+        body["reasoning_budget_tokens"] = min(budget, max(0, total - 1))
+        msg = (reasoning_budget_message
+               if reasoning_budget_message is not None
+               else invariant_reasoning_budget_message())
+        if str(msg or "").strip():
+            body["reasoning_budget_message"] = str(msg).strip()
     if grammar:
         body["grammar"] = grammar
     req = urllib.request.Request(
@@ -747,9 +908,19 @@ def http_chat(port: int, messages: list[dict], n_predict: int,
         d = json.loads(resp.read().decode("utf-8"))
     choice = (d.get("choices") or [{}])[0] if isinstance(d, dict) else {}
     msg = choice.get("message") or {}
-    return {"content": msg.get("content") or "",
+    content = msg.get("content") or ""
+    if not isinstance(content, str):
+        content = json.dumps(content, default=str)
+    reasoning = msg.get("reasoning_content") or msg.get("reasoning") or ""
+    if not isinstance(reasoning, str):
+        reasoning = json.dumps(reasoning, default=str)
+    return {"content": content,
+            "reasoning": reasoning,
             "timings": d.get("timings") or {},
             "finish_reason": choice.get("finish_reason"),
+            "message_id": str(d.get("message_id") or d.get("id") or "") if isinstance(d, dict) else "",
+            "reasoning_budget_tokens": body.get("reasoning_budget_tokens"),
+            "request_max_tokens": int(body["max_tokens"]),
             "wall_s": round(time.time() - t0, 3)}
 
 
@@ -771,9 +942,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--coverage", type=int, default=0,
                     help="measure target line coverage with stdlib trace")
     ap.add_argument("--min-coverage", type=float, default=DEFAULT_MIN_COVERAGE)
+    ap.add_argument("--source-mutation-smoke",
+                    choices=("off", "smoke", "repair"), default=None,
+                    help="optional source-derived self-mutation smoke mode "
+                         "for non-blind generation (default: env/off)")
     ap.add_argument("--dry-run", action="store_true",
                     help="normalize and print prompts without calling a model")
     args = ap.parse_args(argv)
+    if args.source_mutation_smoke is not None:
+        os.environ["INVARIANT_SOURCE_MUTATION_SMOKE"] = \
+            args.source_mutation_smoke
 
     ws = Path(args.workspace).resolve()
     if not ws.exists():

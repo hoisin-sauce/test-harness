@@ -21,8 +21,8 @@ placeholder modules or values):
   record calls; do not pass a bare function where an object is required.
 - When a parameter is documented as a callable, pass a recording callable with
   the documented signature, never a bare list or number.
-- Use the exact declared constants, defaults, ordered sequence/index clamping,
-  attempt counts and exception classes shown in the source and contract.
+- Use the exact declared constants, defaults, ordering, count/limit rules
+  and exception classes shown in the source and contract.
 - A response/result is successful only when the source/contract treats it as
   success; each documented failure class follows its stated error path.
 - For must-raise cases use `pytest.raises(<exact declared exception class>)`

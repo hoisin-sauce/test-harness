@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from harness.runner.kernels import slugify
+from harness.runner.kernels import make_slug
 from harness.runner.task_lint import lint_task_bundle
 
 
@@ -386,8 +386,8 @@ def make_run_dir(out_root: str | Path, stamp: str, *,
                  kernel_labels: list[str], task_ids: list[str]) -> Path:
     base_root = Path(out_root)
     base_root.mkdir(parents=True, exist_ok=True)
-    kernel_part = slugify("-".join(kernel_labels), fallback="kernels")[:40]
-    task_part = slugify("-".join(task_ids), fallback="tasks")[:40]
+    kernel_part = make_slug("-".join(kernel_labels), fallback="kernels")[:40]
+    task_part = make_slug("-".join(task_ids), fallback="tasks")[:40]
     stem = f"{stamp}_{kernel_part}_{task_part}"
     candidate = base_root / stem
     n = 2
@@ -532,7 +532,7 @@ def run_batch(
 
     for kernel in opts.kernels:
         if opts.per_kernel_subdirs:
-            slug = str(kernel.get("slug") or slugify(kernel.get("label")))
+            slug = str(kernel.get("slug") or make_slug(kernel.get("label")))
             count = used_slugs.get(slug, 0) + 1
             used_slugs[slug] = count
             if count > 1:

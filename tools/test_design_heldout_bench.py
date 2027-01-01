@@ -47,7 +47,8 @@ def test_discover_heldout_cases_and_public_payload_isolation():
         "H15_parse_version", "H16_to_base", "H17_shopping_cart",
         "H18_sched_time_slots", "H19_topological_order",
         "H20_parse_cents", "H21_logbook", "H22_tokenpkg",
-        "H23_parse_date", "H24_fnv1a32"]
+        "H23_parse_date", "H24_fnv1a32", "H25_roman_numerals",
+        "H26_hex_color", "H27_spiral_order", "H28_simplify_fraction"]
     for c in cases:
         assert c["spec"] and c["visible_tests"]
         assert c["gold_files"] and c["gold_contract"]["exports"]
@@ -183,15 +184,15 @@ def test_leakage_audit_and_invariant_prompt_do_not_expose_heldout_data(tmp_path)
 
 def test_selftest_end_to_end_invariants_hold_and_catch_mutants(tmp_path):
     report = dh.run_selftest(run_root=tmp_path / "selftest")
-    assert report["summary"]["cases"] == 24
-    assert report["summary"]["passed"] == 24, report
+    assert report["summary"]["cases"] == 28
+    assert report["summary"]["passed"] == 28, report
     assert report["summary"]["failed"] == 0
-    assert report["summary"]["planner_satisfied"] == 24
-    assert report["summary"]["contract_ok"] == 24
-    assert report["summary"]["invariants_ok"] == 24
-    assert report["summary"]["execution_enforced"] == 24
-    assert report["summary"]["execution_strict"] == 24
-    assert report["summary"]["baseline_ok"] == 24
+    assert report["summary"]["planner_satisfied"] == 28
+    assert report["summary"]["contract_ok"] == 28
+    assert report["summary"]["invariants_ok"] == 28
+    assert report["summary"]["execution_enforced"] == 28
+    assert report["summary"]["execution_strict"] == 28
+    assert report["summary"]["baseline_ok"] == 28
     assert report["summary"]["mean_mutation_score"] == 1.0
     assert report["summary"]["mutation_score_basis"] == \
         "baseline_passing_tests_only"
@@ -199,7 +200,7 @@ def test_selftest_end_to_end_invariants_hold_and_catch_mutants(tmp_path):
     assert report["summary"]["baseline_passing_tests"] > 0
     assert report["summary"]["baseline_failure_kinds"] == {}
     assert report["summary"]["mean_mutation_score_baseline_clean_cases"] == 1.0
-    assert report["summary"]["generated_cases"] == 24
+    assert report["summary"]["generated_cases"] == 28
     assert report["summary"]["conformance_failed_cases"] == 0
     for c in report["cases"]:
         assert c["pass"] is True, c

@@ -16,6 +16,7 @@ import design_heldout_controls as ctl  # noqa: E402
 from design_heldout_more_a import INVALID_STATEMENTS as _MORE_A_INVALID  # noqa: E402
 from design_heldout_more_b import INVALID_STATEMENTS as _MORE_B_INVALID  # noqa: E402
 from design_heldout_more_c import INVALID_STATEMENTS as _MORE_C_INVALID  # noqa: E402
+from design_heldout_more_d import INVALID_STATEMENTS as _MORE_D_INVALID  # noqa: E402
 
 INVALID_INVARIANT_STATEMENTS = {
     "H1_recent_window": "RecentWindow(capacity) is a window; items() returns a "
@@ -48,11 +49,12 @@ INVALID_INVARIANT_STATEMENTS = {
 INVALID_INVARIANT_STATEMENTS.update(_MORE_A_INVALID)
 INVALID_INVARIANT_STATEMENTS.update(_MORE_B_INVALID)
 INVALID_INVARIANT_STATEMENTS.update(_MORE_C_INVALID)
+INVALID_INVARIANT_STATEMENTS.update(_MORE_D_INVALID)
 
 
 def test_valid_paraphrases_pass_strict_rubric():
     controls = ctl.paraphrase_controls()
-    assert len(controls) == 72
+    assert len(controls) == 84
     for control in controls:
         case = control["case"]
         design_obj = dh.reference_design(case)

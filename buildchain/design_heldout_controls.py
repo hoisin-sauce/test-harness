@@ -219,10 +219,12 @@ PARAPHRASES: dict[str, list[str]] = {
 from design_heldout_more_a import PARAPHRASES as _MORE_A_PARAPHRASES  # noqa: E402
 from design_heldout_more_b import PARAPHRASES as _MORE_B_PARAPHRASES  # noqa: E402
 from design_heldout_more_c import PARAPHRASES as _MORE_C_PARAPHRASES  # noqa: E402
+from design_heldout_more_d import PARAPHRASES as _MORE_D_PARAPHRASES  # noqa: E402
 
 PARAPHRASES.update(_MORE_A_PARAPHRASES)
 PARAPHRASES.update(_MORE_B_PARAPHRASES)
 PARAPHRASES.update(_MORE_C_PARAPHRASES)
+PARAPHRASES.update(_MORE_D_PARAPHRASES)
 
 
 def paraphrase_controls() -> list[dict]:

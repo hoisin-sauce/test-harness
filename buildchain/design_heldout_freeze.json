@@ -16,6 +16,10 @@
   "H22_tokenpkg": "2f9c6133ec1b8a49fbbef8f7abf1e003f31106aaeed01eefefb15d485b146891",
   "H23_parse_date": "cc86b54bb386f01868145128c2912093a53f34f5b0ac1c3ffc6c36aa4c467d47",
   "H24_fnv1a32": "ee39242a05b64e091da3c3467796d8a7c235bba89e6890264791ddd7d2aaeaeb",
+  "H25_roman_numerals": null,
+  "H26_hex_color": null,
+  "H27_spiral_order": null,
+  "H28_simplify_fraction": null,
   "H2_discount_cents": null,
   "H3_slugify": "9b2f70c9fecb69d04097ceb006d624e6c2fb2d22b8379b783475a9f0af6f0dca",
   "H4_get_with_retries": "0780773b315e6064d29c3960ddfdb8e85fd540a8856ddb2ca30866d149b52eee",
@@ -169,6 +173,42 @@
    "reference_invariants": "d10c15bae37b479b0d2be9c4b8bc5ddd95099b4536e8914056718dcee30ad630",
    "spec": "4fe318744483f7fbf6159881d1edbb2d5f7656eebe3eeb3bebfd42413bc19266",
    "visible_tests": "e0e66dc3f82e3742effe29b4afa17ff7a41198c66fc24011c3f7dc362b30c144"
+  },
+  "H25_roman_numerals": {
+   "gold_contract": "2ff34f8e499b01df10b330d60cb46e9cf585d5de2849b3d1d361e064d88e3ed0",
+   "gold_files": "17802a129bb0cde57269f1252c4bed35d72304645afad80eb99810f39ecf25e9",
+   "gold_mutations": "a9aeea30e3e68f4200da53c5dd619a9d1e464f8cdb4cfa584e85ff445eb72e97",
+   "gold_tests": "dd8d1df2da7075a218ec521f831eb33d23237ef53588fff51a270ce727ce6d34",
+   "reference_invariants": "b7244032818f2c98f7f3af8f85b305d7db1bdaba96f73418b8f3dae568d018ec",
+   "spec": "57a93b868c7ee0826c8a9bac79740d8084f586f042cee07d46a15757c8a95f3f",
+   "visible_tests": "bc85a9de6fdb434c5351c0c3ca5cac0cd7058e195fe36822a624d03653834d7f"
+  },
+  "H26_hex_color": {
+   "gold_contract": "63074a22dc0c5385af2c6390cbbaac1c28ace19a862b8f13469215ce43b2b817",
+   "gold_files": "d5cae115dbb5935c49f61866c9e155e2e0268bea3af2b238034db4efbf573edd",
+   "gold_mutations": "3dd4ae0dd717d6ce2c417832925f52523920ab3cb598978d6459cfd6cf234d37",
+   "gold_tests": "54ffb754959f367f8c8a73cccbf40d0e6057f63e2e32a97d087e20efc40a33f8",
+   "reference_invariants": "ec94049bcfcdfa770b974c165ea02a9d53ff51656b0eb7de0fffa93dd263529e",
+   "spec": "4678a695a9c9066dedf3d8a3b6bb4229c5987464a646ba71bac8b47708452c35",
+   "visible_tests": "50e7f68a43489b0c2feffe6fb2dd82f893e24e862ab231bac6696252936da034"
+  },
+  "H27_spiral_order": {
+   "gold_contract": "05e4fead087a7eabb91d501ccef6329e007b051d43e56be5ba9b8f36a868a604",
+   "gold_files": "97c53cc3bcb62ff9c865652dea021da545cccfd08100ed9aebe0978c78c07e2a",
+   "gold_mutations": "bc95661649c0a1de2e468c24bd9f6271f626cf02ffeb87e145b4d48e975d38d9",
+   "gold_tests": "7ae1e731125b7e2ce26bc32e63893e27046d2456d4be97e8fc974e6c9b4a19b6",
+   "reference_invariants": "99facff4010700247035bfad009d24011189a52415d532c7470f1b171cadc2b8",
+   "spec": "8977c1df6d610cf8aa4f7c6f919b154196e8c3d59217192574263c9f4967840c",
+   "visible_tests": "a9b21d831288511b99ff17501c7dd997aa4fdd0a5dde7f6d3c19312702b4f654"
+  },
+  "H28_simplify_fraction": {
+   "gold_contract": "9920c7aa1e37624119390011cf4cb691ed9d3df7d044bbee0b1335ef940ed619",
+   "gold_files": "984fc33bb2fd1735613a79fa9aa4ec21b21e0fa8f2df6b348d6f0c102fa7b1da",
+   "gold_mutations": "845f2eef9764783ce083502fcaf2548705817a91ed48689d260d2d6f63608c3a",
+   "gold_tests": "1b08ca901d2d39fa8e753be80fe39a3d0ecfb4f350c325ac4fa38c957c1271ff",
+   "reference_invariants": "35a53e08fb70ebba6bfa002558bb26565a2c3a1ee37aa7de14c72e967db4c273",
+   "spec": "81e23f5efa08cde1a280c0e8818768d1a6d588d0cd84412ad746f72ed7db4844",
+   "visible_tests": "6427aa8308284c60e1a5ef85d2dc85be7d284b73f397249f60fe20eabffd9970"
   },
   "H2_discount_cents": {
    "gold_contract": "16544f8b8a0eca16e3a808362ca3d4efd6a741b1dd44ce47433a825c6d5c02dd",

@@ -1343,11 +1343,13 @@ from design_heldout_extra_cases import EXTRA_CASES as _EXTRA_CASES
 from design_heldout_more_a import CASES as _MORE_A_CASES
 from design_heldout_more_b import CASES as _MORE_B_CASES
 from design_heldout_more_c import CASES as _MORE_C_CASES
+from design_heldout_more_d import CASES as _MORE_D_CASES
 
 _CASES.extend(_EXTRA_CASES)
 _CASES.extend(_MORE_A_CASES)
 _CASES.extend(_MORE_B_CASES)
 _CASES.extend(_MORE_C_CASES)
+_CASES.extend(_MORE_D_CASES)
 
 
 def discover_cases() -> list[dict]:

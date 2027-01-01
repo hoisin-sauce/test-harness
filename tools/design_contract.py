@@ -23,6 +23,7 @@ import os
 import re, sys
 from pathlib import Path; _r = Path(__file__).resolve().parents[1]; sys.path[:0] = [str(_r), str(_r / "tools")]
 from harness.design import contract_eval as _ce
+from harness.design import contract_quality as _cq
 STANDARD_ANSWERS_FILENAME = "answers.json"
 STANDARD_ANSWERS_RELPATH = "tests/answers.json"
 STANDARD_ANSWERS_SCHEMA = "harness-clarifications-v1"
@@ -219,7 +220,7 @@ def normalize_contract(raw: object) -> dict:
                 _str_list(testability) if isinstance(testability, (list, tuple))
                 else str(testability).strip())
         for key in ("value", "value_kind", "bases", "when", "methods", "attributes",
-                    "out_of_scope", "defaults", "keyword_only"):
+                    "out_of_scope", "defaults", "keyword_only", "rules", "examples", "formula"):
             if key in e:
                 val = e[key]
                 if key == "value":
@@ -317,48 +318,8 @@ def invariant_entries(invariants: object) -> list[dict]:
     return out
 
 
-def _derived_refs(statement: str, contract: dict) -> list[str]:
-    refs: list[str] = []
-    for e in contract.get("exports") or []:
-        sym = str(e.get("symbol") or "").strip()
-        if not sym:
-            continue
-        mod = str(e.get("module") or "").strip()
-        patterns = [re.escape(sym)]
-        tail = sym.rsplit(".", 1)[-1]
-        if tail and tail != sym:
-            patterns.append(re.escape(tail))
-        if mod:
-            patterns.append(re.escape(f"{mod}:{sym}"))
-        for pat in patterns:
-            if re.search(r"(?<![A-Za-z0-9_])" + pat + r"(?![A-Za-z0-9_])",
-                         statement):
-                if sym not in refs:
-                    refs.append(sym)
-                break
-    return refs
-
-
-def _api_like_tokens(statement: str) -> list[str]:
-    """Extract code-like API references from an invariant statement."""
-    tokens: list[str] = []
-    dotted = re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+\b",
-                        statement)
-    tokens.extend(dotted)
-    calls = re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", statement)
-    tokens.extend(c for c in calls if "_" in c or c.endswith(("Error", "Exception")))
-    allcaps = re.findall(r"\b([A-Z][A-Z0-9]*_[A-Z0-9_]+)\b", statement)
-    tokens.extend(allcaps)
-    camel = re.findall(r"\b([A-Z][a-z0-9]+(?:[A-Z][A-Za-z0-9]*)+)\b",
-                       statement)
-    tokens.extend(camel)
-    out: list[str] = []
-    for t in tokens:
-        if t.lower() in ("e.g", "i.e"):
-            continue
-        if t not in out:
-            out.append(t)
-    return out
+_derived_refs = _cq.derived_refs
+_api_like_tokens = _cq.api_like_tokens
 
 
 def _module_problem(module: str, targets: dict[str, set[str]],
@@ -548,6 +509,9 @@ def contract_check(api_contract: object, invariants: object, task: dict,
             if not e.get("methods") and info is None:
                 fail("contract_signature", label,
                      "protocol export needs methods or a callable signature")
+        for rule, item, evidence in _cq.rules_examples_problems(
+                e, info, label):
+            fail(rule, item, evidence)
 
         refs = e.get("contract_refs")
         if requirements is not None:
@@ -584,9 +548,17 @@ def contract_check(api_contract: object, invariants: object, task: dict,
         fail("plan_invariants", "invariants",
              "invariants must be a non-empty list of strings or statements")
     inv_ref_entries: list[tuple[dict, list[str]]] = []
+    seen_invariants: dict[str, str] = {}
     for inv in inv_entries:
         iid = str(inv.get("id") or "I")
         statement = str(inv.get("statement") or "")
+        norm_stmt = re.sub(r"\s+", " ", statement.strip().lower()).rstrip(".;")
+        if norm_stmt and norm_stmt in seen_invariants:
+            fail("invariant_duplicate", iid,
+                 f"duplicate invariant statement also declared by "
+                 f"{seen_invariants[norm_stmt]}")
+        elif norm_stmt:
+            seen_invariants[norm_stmt] = iid
         target = str(inv.get("target") or "").strip()
         if target:
             target_problem = _ce.invariant_target_problem(target, contract)

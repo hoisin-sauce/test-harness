@@ -138,7 +138,25 @@ CONTRACT_SYS = (
     "The raises list must contain only exception types that are part of the "
     "API contract; do not list incidental or out-of-contract errors (for "
     "example natural runtime errors from inputs that the spec places outside "
-    "the contract)."
+    "the contract). Where the public spec defines a deterministic closed-form "
+    "rule for an export, you may attach optional public metadata 'rules': "
+    "{'formula':'tiny pure arithmetic expression over signature parameter names'} "
+    "and/or 'examples':[{'args':[...],'kwargs':{},'expected':...}]. Only include "
+    "rules/examples explicitly grounded in the public spec, use signature "
+    "parameter names and JSON literals, and never put arbitrary code, imports or "
+    "unstated behavior in them. "
+    "Planner quality rules: every invariant must name the contract export(s) "
+    "it constrains and state a falsifiable, observable predicate over a stated "
+    "input domain; state boundary conditions, return shape, defaults, "
+    "keyword-only rules and exact exception classes/triggering conditions only "
+    "when the spec supports them. Avoid vague wording such as 'works "
+    "correctly', 'reasonable', 'appropriate', 'properly' or 'handles well' "
+    "without an observable check; avoid duplicate or overlapping invariants "
+    "(merge related clauses into one concise semicolon-separated statement); "
+    "never assert private attributes, synthetic helper APIs or unstated "
+    "validation. Keep each contract behavior statement concrete and "
+    "observable, and make rules/examples consistent with behavior and "
+    "signature parameter names. "
     + DESIGN_TOOL_HINT
 )
 
@@ -185,11 +203,15 @@ ALIGN_CRITICS = (
                "clause/test mapping and invariants."),
     ("questions", "Focus on genuine ambiguities in the specification, API contract or "
                   "invariants that warrant a clarifying question; respect RESOLVED CLARIFICATIONS."),
-    ("contract", "Focus on contract+invariant co-design: every invariant must be observable "
-                 "through contract APIs, every contract parameter/default/constant/exception/"
-                 "protocol must have defined behavior, and external I/O, time or environment "
-                 "dependencies must be injectable. Ask questions when a required detail is "
-                 "unspecified."),
+    ("contract", "Focus on contract+invariant co-design: every invariant must "
+                 "be falsifiable and observable through contract APIs, every "
+                 "contract parameter/default/constant/exception/protocol must "
+                 "have defined behavior, and external I/O, time or environment "
+                 "dependencies must be injectable. Flag vague/unfalsifiable "
+                 "invariant wording, duplicate or overlapping invariants, "
+                 "missing failure/boundary/default behavior, and any "
+                 "inconsistent rules/formula/examples. Ask questions when a "
+                 "required detail is unspecified."),
 )
 
 
@@ -210,7 +232,9 @@ REPAIR_SYS = (
     "as a JSON object containing one or more complete corrected lists: requirements, tests, phases "
     "or invariants, or the complete corrected api_contract object. Omit every unchanged section; "
     "never rewrite a section that does not need to change. Keep every passing item and keep the "
-    "contract and invariants consistent. Reply with ONLY JSON."
+    "contract and invariants consistent. Fix only reported validation evidence, including "
+    "falsifiability/precision of invariants, duplicate invariant statements, and inconsistent "
+    "rules/formula/examples; preserve unaffected items. Reply with ONLY JSON."
     + DESIGN_TOOL_HINT
 )
 
@@ -225,7 +249,9 @@ SUPERVISOR_SYS = (
     "even if reworded, and never contradict a resolved answer in the design. "
     "Also flag contract/invariant inconsistencies (an invariant not testable through the public "
     "contract, or a contract parameter/default/constant/exception/protocol without defined "
-    "behavior or injection). No style issues. If the design is aligned and unambiguous, return "
+    "behavior or injection), vague or unfalsifiable invariant wording, duplicate/overlapping "
+    "invariants, and rules/formula/examples that contradict contract behavior. No style issues. "
+    "If the design is aligned and unambiguous, return "
     "empty lists. Reply with ONLY JSON: "
     '{"verdict":"aligned|mismatch|questions",'
     '"issues":[{"item":"W2","quote":"exact text","why":"what the design gets wrong"}],'

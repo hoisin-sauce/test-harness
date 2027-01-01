@@ -183,6 +183,62 @@ def test_gold_white_normalize_contract_and_signature_parsing():
             dc.signature_info(bad)
 
 
+def test_planner_prompts_require_falsifiable_consistent_invariants():
+    import design
+    text = "\n".join([design.CONTRACT_SYS, design.SUPERVISOR_SYS,
+                      design.REPAIR_SYS,
+                      dict(design.ALIGN_CRITICS)["contract"]])
+    assert "falsifiable" in text
+    assert "vague" in text
+    assert "duplicate" in text
+    assert "rules/formula/examples" in text
+    assert "synthetic helper APIs" in text or "private" in text
+
+
+def test_gold_white_contract_rules_examples_and_duplicate_invariants(tmp_path):
+    ws, task = _workspace(tmp_path)
+    reqs = _requirements()
+    inv = _invariants()
+    good = json.loads(json.dumps(_contract()))
+    entry = next(e for e in good["exports"] if e["symbol"] == "helper")
+    entry["rules"] = {"formula": "x"}
+    entry["examples"] = [{"args": [3], "kwargs": {}, "expected": 3}]
+    assert dc.contract_check(good, inv, task, ws, requirements=reqs) == [
+        {"id": "design_checks", "ok": True}]
+
+    bad_formula = json.loads(json.dumps(good))
+    next(e for e in bad_formula["exports"]
+         if e["symbol"] == "helper")["rules"] = {"formula": "x +"}
+    ev = [f for f in dc.contract_check(
+        bad_formula, inv, task, ws, requirements=reqs)
+        if f.get("ok") is False]
+    assert any(f["id"] == "contract_rule_syntax" for f in ev)
+
+    bad_name = json.loads(json.dumps(good))
+    next(e for e in bad_name["exports"]
+         if e["symbol"] == "helper")["rules"] = {"formula": "y"}
+    ev = [f for f in dc.contract_check(
+        bad_name, inv, task, ws, requirements=reqs)
+        if f.get("ok") is False]
+    assert any(f["id"] == "contract_rule_syntax"
+               and "unknown name" in f["evidence"] for f in ev)
+
+    bad_example = json.loads(json.dumps(good))
+    next(e for e in bad_example["exports"]
+         if e["symbol"] == "helper")["examples"] = [
+        {"args": [3], "kwargs": {}, "expected": 4}]
+    ev = [f for f in dc.contract_check(
+        bad_example, inv, task, ws, requirements=reqs)
+        if f.get("ok") is False]
+    assert any(f["id"] == "contract_example_mismatch" for f in ev)
+
+    dup = ["helper(x) returns x", "helper(x)   returns x"]
+    ev = [f for f in dc.contract_check(
+        good, dup, task, ws, requirements=reqs)
+        if f.get("ok") is False]
+    assert any(f["id"] == "invariant_duplicate" for f in ev)
+
+
 def test_gold_white_contract_check_rejects_incomplete_or_mismatched_pairs(tmp_path):
     ws, task = _workspace(tmp_path)
     reqs = _requirements()

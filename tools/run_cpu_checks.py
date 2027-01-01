@@ -5,6 +5,7 @@ Usage (from the whack-arch root, using the task venv Python):
     python tools/run_cpu_checks.py
     python tools/run_cpu_checks.py -k twoagent
     python tools/run_cpu_checks.py --with-invariants
+    python tools/run_cpu_checks.py --invariants-only
     python tools/run_cpu_checks.py --all-cpu
 
 The default suite is the fast release gate referenced by the harness refactor plan
@@ -24,6 +25,11 @@ ROOT = TOOLS.parent
 
 CORE_TESTS = [
     "test_harness_purity.py",
+    "test_harness_generality.py",
+    "test_fair_stream_limiter.py",
+    "test_oracle_free_hygiene.py",
+    "test_no_gold_leakage.py",
+    "test_generality_validator_plan.py",
     "test_hardening_contracts.py",
     "test_edit_guards.py",
     "test_harness_gates.py",
@@ -49,7 +55,63 @@ INVARIANT_TESTS = [
     "test_invariant_api_card_schema.py",
     "test_invariant_selection.py",
     "test_invariant_synthetic_reference.py",
+    "test_invariant_blind_prompt.py",
+    "test_invariant_contract_card.py",
+    "test_invariant_contract_conformance.py",
+    "test_invariant_test_sizing.py",
+    "test_invariant_static_recovery.py",
+    "test_invariant_pytest_static.py",
+    "test_invariant_runtime_guards.py",
+    "test_invariant_local_attribute_guards.py",
+    "test_invariant_pure_local_helpers.py",
+    "test_invariant_callback_taint.py",
+    "test_invariant_secondary_assertions.py",
+    "test_invariant_guard_fallback.py",
+    "test_invariant_logic_verifier.py",
+    "test_invariant_semantic_defect_guidance.py",
+    "test_invariant_test_quality.py",
+    "test_invariant_protocol_fake_checks.py",
+    "test_invariant_public_rules.py",
+    "test_invariant_assertion_quality.py",
+    "test_invariant_test_preprocess.py",
+    "test_invariant_diagnostic_eval.py",
+    "test_invariant_deterministic_semantics.py",
+    "test_invariant_case_coverage.py",
+    "test_invariant_branch_isolation.py",
+    "test_invariant_obligation_visibility.py",
+    "test_invariant_partition_audit_grounding.py",
+    "test_invariant_revision_guard.py",
+    "test_invariant_source_mutants.py",
+    "test_public_validation_false_positive_regressions.py",
+    "test_contract_rubric_semantics.py",
+    "test_test_audit.py",
+    "test_invariant_audit_speedups.py",
+    "test_invariant_audit_coverage.py",
+    "test_invariant_audit_coverage_wiring.py",
+    "test_invariant_baseline_triage.py",
+    "test_invariant_coverage_false_positives.py",
+    "test_invariant_coverage_arcs.py",
+    "test_invariant_coverage_integration.py",
+    "test_invariant_evaluation_quality_integration.py",
+    "test_invariant_exercised_coverage.py",
+    "test_invariant_gold_fixture_audit.py",
+    "test_invariant_quality_scorecard.py",
+    "test_invariant_suite_checks.py",
+    "test_invariant_gate_policy.py",
+    "test_invariant_generic_guidance.py",
+    "test_invariant_guard_row_analysis.py",
+    "test_invariant_mutation_diagnostics.py",
+    "test_invariant_negative_isolation.py",
+    "test_invariant_partition_templates.py",
+    "test_invariant_preflight_assertions.py",
+    "test_invariant_preflight_grounding.py",
+    "test_invariant_preflight_integration.py",
+    "test_invariant_preflight_oracle.py",
+    "test_invariant_preflight_schema.py",
+    "test_cpu_checks_manifest.py",
 ]
+
+OPTIONAL_TESTS: frozenset[str] = frozenset()
 
 ALL_CPU_EXCLUDE = (
     "test_gui.py",
@@ -60,7 +122,19 @@ ALL_CPU_EXCLUDE = (
 )
 
 
+def missing_listed_test_files(names: list[str], *,
+                              optional: frozenset[str] = OPTIONAL_TESTS
+                              ) -> list[str]:
+    return [str(name) for name in names
+            if str(name) not in optional
+            and not (TOOLS / str(name)).is_file()]
+
+
 def _existing(names: list[str]) -> list[str]:
+    missing = missing_listed_test_files(names)
+    if missing:
+        raise FileNotFoundError(
+            "listed CPU test files missing: " + ", ".join(missing))
     return [str(TOOLS / n) for n in names if (TOOLS / n).is_file()]
 
 
@@ -69,6 +143,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("-k", default="", help="pytest -k expression")
     ap.add_argument("--with-invariants", action="store_true",
                     help="also run the selected invariant generator tests")
+    ap.add_argument("--invariants-only", action="store_true",
+                    help="run only the invariant generator tests")
     ap.add_argument("--all-cpu", action="store_true",
                     help="discover tools/test_*.py (excluding GUI-only files)")
     ap.add_argument("--collect-only", action="store_true")
@@ -78,6 +154,8 @@ def main(argv: list[str] | None = None) -> int:
         files = sorted(
             str(p) for p in TOOLS.glob("test_*.py")
             if p.name not in ALL_CPU_EXCLUDE)
+    elif args.invariants_only:
+        files = _existing(INVARIANT_TESTS)
     else:
         names = list(CORE_TESTS)
         if args.with_invariants:

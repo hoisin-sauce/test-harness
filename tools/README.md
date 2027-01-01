@@ -38,6 +38,10 @@ $py = '..\whack-26\.venv\Scripts\python.exe'
 # mandatory fast CPU gate (includes purity, ratchet, task linter, etc.)
 & $py tools\run_cpu_checks.py
 
+# invariant-generator CPU tests through the central runner CLI
+& $py tools\run_tasks.py invariants
+& $py tools\run_tasks.py invariants --with-core -k guard
+
 # focused guardrails
 & $py -m pytest tools\test_harness_purity.py -q
 & $py -m pytest tools\test_onboarding_docs.py -q

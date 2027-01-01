@@ -12,6 +12,7 @@ These tests verify both the benchmark mechanics and the full invariant loop:
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -192,6 +193,14 @@ def test_selftest_end_to_end_invariants_hold_and_catch_mutants(tmp_path):
     assert report["summary"]["execution_strict"] == 24
     assert report["summary"]["baseline_ok"] == 24
     assert report["summary"]["mean_mutation_score"] == 1.0
+    assert report["summary"]["mutation_score_basis"] == \
+        "baseline_passing_tests_only"
+    assert report["summary"]["baseline_failing_tests"] == 0
+    assert report["summary"]["baseline_passing_tests"] > 0
+    assert report["summary"]["baseline_failure_kinds"] == {}
+    assert report["summary"]["mean_mutation_score_baseline_clean_cases"] == 1.0
+    assert report["summary"]["generated_cases"] == 24
+    assert report["summary"]["conformance_failed_cases"] == 0
     for c in report["cases"]:
         assert c["pass"] is True, c
         assert c["execution"]["strict"] is True
@@ -336,6 +345,92 @@ def test_http_chat_wire_format_and_implementation_hook(tmp_path, monkeypatch):
     assert report["implementation_source"] == "provided"
 
 
+def test_live_test_chat_uses_reasoning_budget_on_every_turn(monkeypatch):
+    seen = []
+
+    def fake_http_chat(port, messages, n, **kwargs):
+        seen.append({"port": port, "messages": messages, "n": n,
+                     **kwargs})
+        return {"content": "{}", "timings": {}}
+
+    def fake_http_continue(port, previous_message_id, n, **kwargs):
+        seen.append({"port": port, "previous_message_id": previous_message_id,
+                     "n": n, **kwargs})
+        return {"content": "{}", "timings": {}}
+
+    monkeypatch.setattr(dh.it, "http_chat", fake_http_chat)
+    monkeypatch.setattr(dh.it, "http_chat_continue", fake_http_continue)
+    monkeypatch.setenv("INVARIANT_THINKING", "1")
+    monkeypatch.setenv("INVARIANT_REASONING_BUDGET", "1234")
+    monkeypatch.delenv("INVARIANT_REASONING_BUDGET_MESSAGE", raising=False)
+    chat = dh.make_live_test_chat(8123, model="m1")
+    msgs = [{"role": "user", "content": "hi"}]
+    chat(msgs, 77)
+    chat.continue_message("chatcmpl-1", 2000)
+    assert len(seen) == 2
+    assert seen[0]["messages"] == msgs
+    assert seen[1]["previous_message_id"] == "chatcmpl-1"
+    assert seen[1]["n"] == 2000
+    for call in seen:
+        assert call["port"] == 8123
+        assert call["model"] == "m1"
+        assert call["thinking"] is True
+        assert call["reasoning_budget_tokens"] == 1234
+        assert "Stop reasoning now" in call["reasoning_budget_message"]
+
+    seen.clear()
+    monkeypatch.setenv("INVARIANT_THINKING", "0")
+    chat = dh.make_live_test_chat(8123)
+    chat(msgs, 77)
+    chat.continue_message("chatcmpl-2", 2000)
+    for call in seen:
+        assert call["thinking"] is False
+        assert "reasoning_budget_tokens" not in call
+        assert "reasoning_budget_message" not in call
+
+    # Per-call overrides let concurrent benchmark workers use different
+    # thinking/resume/budget settings without mutating os.environ.
+    seen.clear()
+    monkeypatch.setenv("INVARIANT_THINKING", "0")
+    monkeypatch.setenv("INVARIANT_RESUME", "0")
+    monkeypatch.setenv("INVARIANT_REASONING_BUDGET", "999")
+    chat = dh.make_live_test_chat(
+        8123, model="m2", thinking=True, resume=True,
+        reasoning_budget=321, reasoning_budget_message="custom stop")
+    assert hasattr(chat, "continue_message")
+    chat(msgs, 55)
+    chat.continue_message("chatcmpl-3", 999)
+    for call in seen:
+        assert call["model"] == "m2"
+        assert call["thinking"] is True
+        assert call["reasoning_budget_tokens"] == 321
+        assert call["reasoning_budget_message"] == "custom stop"
+    assert os.environ["INVARIANT_THINKING"] == "0"
+    assert os.environ["INVARIANT_RESUME"] == "0"
+    assert os.environ["INVARIANT_REASONING_BUDGET"] == "999"
+
+    chat_no_resume = dh.make_live_test_chat(8123, thinking=False, resume=False)
+    assert not hasattr(chat_no_resume, "continue_message")
+
+    # Selective thinking: off for initial attempt, on for recovery/fresh.
+    seen.clear()
+    monkeypatch.setenv("INVARIANT_THINKING", "0")
+    chat_recovery = dh.make_live_test_chat(
+        8123, thinking="recovery", resume=True,
+        reasoning_budget=222, reasoning_budget_message="recover stop")
+    chat_recovery(msgs, 12)
+    assert seen[-1]["thinking"] is False
+    assert "reasoning_budget_tokens" not in seen[-1]
+    chat_recovery.set_recovery_phase("recovery")
+    chat_recovery(msgs, 12)
+    assert seen[-1]["thinking"] is True
+    assert seen[-1]["reasoning_budget_tokens"] == 222
+    assert seen[-1]["reasoning_budget_message"] == "recover stop"
+    chat_recovery.set_recovery_phase("initial")
+    chat_recovery(msgs, 12)
+    assert seen[-1]["thinking"] is False
+
+
 def test_fail_fast_aborts_on_first_invariant_generation_failure(tmp_path):
     case = _case("H2_discount_cents")
     base_planner = dh.make_fake_planner(case)
@@ -430,6 +525,132 @@ def test_run_live_fail_fast_stops_after_early_abort(tmp_path, monkeypatch):
     assert report["summary"]["failed"] == 1
 
 
+def test_run_case_uses_pluggable_evaluate_fn(tmp_path):
+    case = _case("H2_discount_cents")
+    calls = []
+
+    def evaluate(rec, ws, work_root, **kwargs):
+        calls.append((rec["invariant"]["id"], kwargs.get("coverage")))
+        return it.validate_one(rec, ws, work_root, **kwargs)
+
+    report = dh.run_case(
+        case, planner_fn=dh.make_fake_planner(case),
+        test_chat_fn=dh.gold_test_chat(case),
+        evaluation_mode="blind", run_root=tmp_path / "eval_hook",
+        evaluate_fn=evaluate)
+    assert report["pass"] is True, report
+    assert calls == [(case["id"], True)]
+
+
+def test_classify_failure_covers_triage_classes():
+    cases = [
+        {"pass": False, "early_abort": "invariant_sizing_failed"},
+        {"pass": False, "early_abort": "invariant_conformance_failed"},
+        {"pass": False, "early_abort": "invariant_static_validation_failed"},
+        {"pass": False, "early_abort": "invariant_generation_failed"},
+        {"pass": False, "early_abort": "invariant_static_recovery_exhausted"},
+        {"pass": False, "early_abort": "planner_not_satisfied"},
+        {"pass": False, "early_abort": "contract_or_invariant_rubric_failed"},
+        {"pass": False, "planner_status": "satisfied",
+         "contract": {"ok": True}, "invariants": {"ok": True},
+         "execution": {"ok": False, "baseline_ok": False},
+         "leakage": {"ok": True}},
+        {"pass": False, "planner_status": "satisfied",
+         "contract": {"ok": True}, "invariants": {"ok": True},
+         "execution": {"ok": False, "baseline_ok": True,
+                       "verdict": "weak", "mutation_score": 0.5},
+         "leakage": {"ok": True}},
+        {"pass": False, "planner_status": "satisfied",
+         "contract": {"ok": True}, "invariants": {"ok": True},
+         "execution": {"ok": False, "baseline_ok": True,
+                       "coverage": {"target_reached": False}},
+         "leakage": {"ok": True}},
+        {"pass": True, "execution": {"ok": True}},
+    ]
+    assert [dh.classify_failure(c) for c in cases] == [
+        "sizing_failure", "conformance_failure",
+        "static_validation_failure", "generation_failure",
+        "static_recovery_exhausted", "planner_failure", "rubric_failure",
+        "baseline_semantic_failure", "mutation_weakness",
+        "coverage_failure", None]
+    summary = dh.summarize_report([
+        {"id": "A", "pass": False, "early_abort": "invariant_sizing_failed",
+         "planner_status": "satisfied", "contract": {"ok": True, "score": 1},
+         "invariants": {"ok": True, "clauses": {"ratio": 1}},
+         "execution": {"ok": False}, "leakage": {"ok": True},
+         "recovery": {}, "target_recovery": {"count": 0},
+         "generated_tests": {}, "outcome": "fail",
+         "clarification_mode": "autonomous"},
+    ])
+    assert summary["failure_classes"] == {"sizing_failure": 1}
+
+
+def test_resolve_parallel_streams_respects_vram_slots_and_context(monkeypatch):
+    monkeypatch.delenv("BENCH_MAX_STREAMS", raising=False)
+    monkeypatch.delenv("BENCH_STREAM_TOKEN_RESERVE", raising=False)
+    caps = dh.resolve_parallel_streams(
+        10, server_np=10, ctx=131072, unified_kv=True)
+    assert caps["context_cap"] == 8
+    assert caps["max_safe"] == 7
+    assert caps["effective"] == 7
+    assert caps["capped"] is True
+    # 65K unified KV only fits 4 streams at the 16K per-stream reserve.
+    low_ctx = dh.resolve_parallel_streams(
+        7, server_np=10, ctx=65536, unified_kv=True)
+    assert low_ctx["context_cap"] == 4
+    assert low_ctx["effective"] == 4
+    # Never exceed server slots.
+    few_slots = dh.resolve_parallel_streams(
+        7, server_np=3, ctx=131072, unified_kv=True)
+    assert few_slots["effective"] == 3
+    # Explicit opt-in can raise the safe ceiling within ctx/slot limits.
+    monkeypatch.setenv("BENCH_MAX_STREAMS", "8")
+    wider = dh.resolve_parallel_streams(
+        10, server_np=10, ctx=131072, unified_kv=True)
+    assert wider["effective"] == 8
+
+
+def test_run_live_runs_cases_in_parallel_when_requested(tmp_path, monkeypatch):
+    import threading
+
+    cases = [{"id": "A"}, {"id": "B"}, {"id": "C"}]
+    barrier = threading.Barrier(2)
+    lock = threading.Lock()
+    active = {"n": 0, "peak": 0}
+
+    monkeypatch.setattr(dh, "make_live_planner",
+                        lambda *a, **k: (lambda ws, task, clar=None: {}))
+    monkeypatch.setattr(dh, "make_live_test_chat",
+                        lambda *a, **k: (lambda msgs, n: {}))
+
+    def fake_run_case(case, **kwargs):
+        with lock:
+            active["n"] += 1
+            active["peak"] = max(active["peak"], active["n"])
+        try:
+            if case["id"] in ("A", "B"):
+                barrier.wait(timeout=10)
+            return {"id": case["id"], "pass": True, "early_abort": None,
+                    "planner_status": "satisfied",
+                    "contract": {"ok": True, "score": 1.0},
+                    "invariants": {"ok": True, "clauses": {"ratio": 1.0}},
+                    "execution": {"ok": True, "mutation_score": 1.0,
+                                  "strict": True, "baseline_ok": True},
+                    "recovery": {}, "leakage": {"ok": True}}
+        finally:
+            with lock:
+                active["n"] -= 1
+
+    monkeypatch.setattr(dh, "run_case", fake_run_case)
+    report = dh.run_live(cases, port=9999,
+                         run_root=tmp_path / "parallel_live",
+                         fail_fast=False, parallel=2)
+    assert report["parallel"] == 2
+    assert active["peak"] == 2
+    assert [c["id"] for c in report["cases"]] == ["A", "B", "C"]
+    assert report["summary"]["passed"] == 3
+
+
 def test_cli_discover_dry_run_and_usage(capsys):
     mod = dh
     assert mod.main([]) == 2
@@ -442,3 +663,114 @@ def test_cli_discover_dry_run_and_usage(capsys):
     data = json.loads(text)
     assert [c["id"] for c in data] == ["H2_discount_cents"]
     assert "gold_files" not in text and "gold_tests" not in text
+
+
+def _summary_case(*, baseline_ok: bool, score: float, verdict: str,
+                  conformance_ok, sizing_stats: dict | None = None) -> dict:
+    entry = {"id": "I1", "n_tests": 2, "n_requested": 2,
+             "n_parsed": 2, "n_accepted": 2, "n_rejected": 0,
+             "conformance_ok": conformance_ok,
+             "deduped_tests": 0, "merged_intents": 0}
+    if sizing_stats is not None:
+        entry["test_sizing"] = {"ok": True, "blocking": [],
+                                "warnings": [], "stats": sizing_stats}
+    return {
+        "id": "case", "evaluation_mode": "blind", "pass": False,
+        "strict_pass": False, "planner_status": "satisfied",
+        "clarification_mode": "autonomous", "outcome": "fail",
+        "contract": {"ok": True, "score": 1.0},
+        "invariants": {"ok": True, "clauses": {"ratio": 1.0}},
+        "recovery": {"answered": False},
+        "target_recovery": {"count": 0},
+        "generated_tests": {"source": "model_chat",
+                            "per_invariant": [entry]},
+        "execution": {
+            "ok": False, "verdict": verdict, "strict": False,
+            "mutation_score": score, "baseline_ok": baseline_ok,
+            "suite_baseline_pass": baseline_ok,
+            "baseline_tests": (
+                {"total": 2, "passed": 2, "failed": 0, "flaky_excluded": 0,
+                 "pass_ratio": 1.0, "failure_kinds": {}}
+                if baseline_ok else
+                {"total": 2, "passed": 1, "failed": 1, "flaky_excluded": 0,
+                 "pass_ratio": 0.5, "failure_kinds": {"assertion": 1}}),
+            "baseline_failing_tests": (
+                [] if baseline_ok else
+                [{"name": "test_bad", "failure_kind": "assertion"}]),
+            "tests": [],
+        },
+    }
+
+
+def test_summary_report_baseline_conformance_and_mutation_basis_fields():
+    sized = {
+        "deduped_tests": 1, "merged_intents": 1,
+        "parameterized_functions": 2, "parameter_rows": 5,
+        "duplicate_intents": 0, "uncovered_clauses": 1,
+        "uncovered_hints": 2, "obligation_count": 4,
+        "distinct_intent_count": 3, "test_functions": 2,
+    }
+    case_clean = _summary_case(
+        baseline_ok=True, score=1.0, verdict="enforced",
+        conformance_ok=True, sizing_stats=sized)
+    case_clean["generated_tests"]["cross_invariant_dedupe"] = {
+        "deduped_count": 2, "merged_intents": 2, "deduped": []}
+    case_bad = _summary_case(
+        baseline_ok=False, score=0.5,
+        verdict="invariant_conformance_failed",
+        conformance_ok=False)
+    report = dh.summarize_report([case_clean, case_bad])
+    # Existing schema keys remain present.
+    assert report["cases"] == 2
+    assert report["failed"] == 2
+    assert report["baseline_ok"] == 1
+    assert report["mean_mutation_score"] == 0.75
+    assert report["mean_contract_score"] == 1.0
+    assert report["mean_invariant_clause_ratio"] == 1.0
+    # New honest reporting fields.
+    assert report["generated_cases"] == 2
+    assert report["conformance_failed_cases"] == 1
+    assert report["sizing_failed_cases"] == 0
+    assert report["baseline_clean_cases"] == 1
+    assert report["baseline_passing_tests"] == 3
+    assert report["baseline_failing_tests"] == 1
+    assert report["baseline_test_pass_ratio"] == 0.75
+    assert report["baseline_failure_kinds"] == {"assertion": 1}
+    assert report["mutation_score_basis"] == "baseline_passing_tests_only"
+    assert report["mean_mutation_score_baseline_clean_cases"] == 1.0
+    assert report["deduped_tests"] == 3
+    assert report["merged_intents"] == 3
+    assert report["parameterized_functions"] == 2
+    assert report["parameter_rows"] == 5
+    assert report["uncovered_obligations"] == 1
+    assert report["invariant_sizing"]["obligation_count"] == 4
+
+
+def test_summary_report_static_recovery_fields():
+    recovered = _summary_case(
+        baseline_ok=True, score=1.0, verdict="enforced", conformance_ok=True)
+    recovered["invariant_recovery_mode"] = "static"
+    recovered["static_recovery_feedback_used"] = True
+    recovered["static_recovery_exhausted"] = False
+    recovered["generated_tests"]["recovery_mode"] = "static"
+    recovered["generated_tests"]["per_invariant"][0]["static_recovery"] = {
+        "mode": "static", "extra_attempts": 2, "recovered": True,
+        "exhausted": False}
+    exhausted = _summary_case(
+        baseline_ok=False, score=None,
+        verdict="invariant_static_recovery_exhausted",
+        conformance_ok=False)
+    exhausted["early_abort"] = "invariant_static_recovery_exhausted"
+    exhausted["invariant_recovery_mode"] = "static"
+    exhausted["static_recovery_feedback_used"] = True
+    exhausted["static_recovery_exhausted"] = True
+    exhausted["generated_tests"]["recovery_mode"] = "static"
+    exhausted["generated_tests"]["per_invariant"][0]["static_recovery"] = {
+        "mode": "static", "extra_attempts": 1, "recovered": False,
+        "exhausted": True}
+    report = dh.summarize_report([recovered, exhausted])
+    assert report["static_recovery_cases"] == 2
+    assert report["static_recovered_cases"] == 1
+    assert report["static_recovery_exhausted_cases"] == 1
+    assert report["static_recovery_extra_attempts"] == 3
+    assert report["conformance_failed_cases"] == 1

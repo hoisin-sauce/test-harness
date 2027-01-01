@@ -13,6 +13,7 @@ from __future__ import annotations
 import ast
 import json
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -77,6 +78,45 @@ _GENERIC_NAMES = {
     "ValueError", "TypeError", "None", "True", "False", "Policy",
     "unrelated",
 }
+
+
+def test_all_harness_files_avoid_heldout_vocab_and_fixture_phrases():
+    """Full-tree scan (comments/docstrings included) against held-out vocab."""
+    harness = ROOT / "harness"
+    vocab_path = ROOT / "buildchain" / "design_heldout_vocab.json"
+    tokens: set[str] = set(EXPLICIT_SCENARIO_TOKENS)
+    if vocab_path.is_file():
+        vocab = json.loads(vocab_path.read_text(encoding="utf-8"))
+        for key in ("packages", "symbols", "constants", "error_names",
+                    "modules", "gold_test_names"):
+            tokens.update(str(x) for x in vocab.get(key) or [])
+    # Stdlib module names may legitimately appear in generic harness code even
+    # when the same identifier is also used as a held-out symbol.
+    tokens -= {t for t in tokens if t in sys.stdlib_module_names}
+    phrases = (
+        "H3 slugify", "Arabic-Indic", "window*index",
+        "denied-call quota", "zero totals are not dropped",
+        "summed amounts equal a zero", "floor/clamp/fallback",
+        "ordered sequence/index clamping", "pinned fields",
+        "RETRYABLE(", "start <= end", "ragged-row", "pair-arity",
+    )
+    offenders: list[tuple[str, list[str]]] = []
+    for path in sorted(harness.rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        hits: list[str] = []
+        for tok in sorted(tokens):
+            if re.search(rf"(?<![A-Za-z0-9_]){re.escape(tok)}"
+                         rf"(?![A-Za-z0-9_])", text):
+                hits.append(tok)
+        low = text.lower()
+        for phrase in phrases:
+            if phrase.lower() in low:
+                hits.append(phrase)
+        if hits:
+            offenders.append((str(path.relative_to(ROOT)), sorted(set(hits))))
+    assert not offenders, f"held-out vocabulary/phrases in harness: {offenders}"
 
 
 def _module_files(mod: str) -> list[Path]:

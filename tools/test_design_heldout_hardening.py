@@ -192,6 +192,27 @@ def test_live_runner_env_config_is_portable_and_env_overridable(monkeypatch):
     assert env["HARNESS_CTX"] == "8192"
     assert env["HARNESS_NP"] == "3"
     assert env["HARNESS_KV_UNIFIED"] == "1"
+    assert env["DESIGN_HELDOUT_INVARIANT_FEATURES"] == "all"
+    assert env["DESIGN_HELDOUT_INVARIANT_RECOVERY"] == "none"
+    assert env["INVARIANT_THINKING"] == "0"
+    assert env["INVARIANT_RESUME"] == "1"
+    assert env["INVARIANT_REASONING_BUDGET"] == "1600"
+    assert env["DESIGN_HELDOUT_TEST_AUDIT"] == "selective"
+    monkeypatch.setenv("INVARIANT_THINKING", "1")
+    assert lr.build_harness_env(args)["INVARIANT_THINKING"] == "1"
+    monkeypatch.delenv("INVARIANT_THINKING", raising=False)
+    feature_args = parser.parse_args(["--features", "fix1,fix3"])
+    assert lr.build_harness_env(feature_args)[
+        "DESIGN_HELDOUT_INVARIANT_FEATURES"] == "fix1,fix3"
+    recovery_args = parser.parse_args(["--invariant-recovery", "static"])
+    assert lr.build_harness_env(recovery_args)[
+        "DESIGN_HELDOUT_INVARIANT_RECOVERY"] == "static"
+    rounds_args = parser.parse_args(["--static-recovery-rounds", "3"])
+    assert lr.build_harness_env(rounds_args)[
+        "DESIGN_HELDOUT_STATIC_RECOVERY_ROUNDS"] == "3"
+    diag_args = parser.parse_args(["--evaluate-exhausted-recovery"])
+    assert lr.build_harness_env(diag_args)[
+        "DESIGN_HELDOUT_EVALUATE_EXHAUSTED_RECOVERY"] == "1"
     override = parser.parse_args(["--profile", "custom",
                                   "--kv-unified", "0"])
     assert lr.build_harness_env(override)["HARNESS_KV_UNIFIED"] == "0"
@@ -213,6 +234,14 @@ def test_live_runner_env_config_is_portable_and_env_overridable(monkeypatch):
     assert parser.parse_args([]).evaluation_mode == "blind"
     assert parser.parse_args(["--evaluation-mode",
                               "test_aware"]).evaluation_mode == "test_aware"
+
+
+def test_live_runner_parallel_defaults_to_seven_streams(monkeypatch):
+    monkeypatch.delenv("DESIGN_HELDOUT_PARALLEL", raising=False)
+    assert lr.build_parser().parse_args([]).parallel == 7
+    monkeypatch.setenv("DESIGN_HELDOUT_PARALLEL", "2")
+    assert lr.build_parser().parse_args([]).parallel == 2
+    assert lr.build_parser().parse_args(["--parallel", "3"]).parallel == 3
 
 
 def test_stage_metadata_is_explicit_for_chat_calls():

@@ -14,6 +14,7 @@ if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
 import replay_journal as replay_journal_mod  # noqa: E402
+import run_cpu_checks as run_cpu_checks_mod  # noqa: E402
 import run_journal as run_journal_mod  # noqa: E402
 from harness.runner import batch, batch_cli, kernels, profiles, restore_points  # noqa: E402
 
@@ -476,6 +477,68 @@ def test_cli_resume_dry_run_selects_phase_gate_and_rejects_ambiguous_action(
     ])
     assert rc2 == 2
     assert "action-level selectors require a single task" in capsys.readouterr().err
+
+
+def test_cli_invariants_dispatches_to_cpu_check_runner(
+        tmp_path, monkeypatch):
+    (tmp_path / "tools").mkdir()
+    script = tmp_path / "tools" / "run_cpu_checks.py"
+    script.write_text("# test stub\n", encoding="utf-8")
+    calls: list[dict] = []
+
+    def fake_call(cmd, cwd=None):
+        calls.append({"cmd": list(cmd), "cwd": cwd})
+        return 0
+
+    monkeypatch.setattr(batch_cli, "ROOT", tmp_path)
+    monkeypatch.setattr(batch_cli.subprocess, "call", fake_call)
+    rc = batch_cli.main([
+        "invariants", "-k", "guard", "--pytest-arg=-q",
+        "--python", str(tmp_path / "py.exe"),
+    ])
+    assert rc == 0
+    first = calls[-1]
+    assert first["cwd"] == str(tmp_path)
+    assert first["cmd"][0].endswith("py.exe")
+    assert first["cmd"][1] == str(script)
+    assert "--invariants-only" in first["cmd"]
+    assert "-k" in first["cmd"]
+    assert first["cmd"][first["cmd"].index("-k") + 1] == "guard"
+    assert "-q" in first["cmd"]
+
+    rc = batch_cli.main([
+        "invariants", "--with-core", "--collect-only",
+    ])
+    assert rc == 0
+    second = calls[-1]
+    assert "--with-invariants" in second["cmd"]
+    assert "--invariants-only" not in second["cmd"]
+    assert "--collect-only" in second["cmd"]
+
+
+def test_cli_invariants_fails_closed_when_runner_missing(
+        tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(batch_cli, "ROOT", tmp_path)
+    rc = batch_cli.main(["invariants"])
+    assert rc == 2
+    assert "invariant test runner not found" in capsys.readouterr().err
+
+
+def test_run_cpu_checks_invariants_only_filters_suite(monkeypatch):
+    seen: dict = {}
+
+    def fake_call(cmd, cwd=None):
+        seen["cmd"] = list(cmd)
+        seen["cwd"] = cwd
+        return 0
+
+    monkeypatch.setattr(run_cpu_checks_mod.subprocess, "call", fake_call)
+    rc = run_cpu_checks_mod.main(["--invariants-only", "--collect-only"])
+    assert rc == 0
+    cmd = seen["cmd"]
+    assert any("test_invariant_tests.py" in item for item in cmd)
+    assert not any(item.endswith("test_harness.py") for item in cmd)
+    assert "--collect-only" in cmd
 
 
 def test_cli_queue_builds_inner_command_and_submits(tmp_path, monkeypatch,

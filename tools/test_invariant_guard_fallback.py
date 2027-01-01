@@ -107,6 +107,16 @@ def test_unreachable_or_nested_fallback_assert_rejected():
     )
     assert any("tautology" in p for p in it.ast_problems(lone))
 
+def test_unexercised_if_branch_assert_false_still_rejected():
+    code = (
+        "def test_x():\n"
+        "    flag = True\n"
+        "    if flag:\n"
+        "        assert False, 'no exercised call'\n"
+    )
+    assert any("tautology" in p for p in it.ast_problems(code))
+
+
 def test_raise_assertion_error_counts_as_check():
     code = (
         "def test_raises_valueerror():\n"

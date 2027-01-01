@@ -13,6 +13,7 @@ for p in (str(TOOLS), str(BUILDCHAIN)):
 
 import design_heldout_bench as dh  # noqa: E402
 import design_heldout_cases as hc  # noqa: E402
+from harness.invariant.support import invariant_contract as ic  # noqa: E402
 
 
 def _case(cid: str) -> dict:
@@ -57,6 +58,29 @@ def test_blind_planner_and_invariant_prompts_have_no_test_artifacts(tmp_path):
     probe = case["visible_tests"][0]["code"]
     assert dh.audit_leakage(case, [probe], test_blind=True)["ok"] is False
     assert dh.audit_leakage(case, [probe])["ok"] is True
+
+
+def test_leakage_name_matching_requires_identifier_boundaries():
+    case = _case("H4_get_with_retries")
+    gold_name = ""
+    import re
+    for t in case.get("gold_tests") or []:
+        found = re.findall(r"def\s+(test_[A-Za-z0-9_]+)",
+                           str(t.get("code") or ""))
+        if found:
+            gold_name = found[0]
+            break
+    assert gold_name
+    padded = f"{gold_name}_generated_suffix"
+    # A generated test whose name merely contains a gold name as a prefix is
+    # not a leak.
+    assert dh.audit_leakage(
+        case, [f"def {padded}():\n    pass\n"], test_blind=True)["ok"] is True
+    # The exact gold identifier still triggers the detector (positive control).
+    leak = dh.audit_leakage(
+        case, [f"def {gold_name}():\n    pass\n"], test_blind=True)
+    assert leak["ok"] is False
+    assert any(gold_name in hit for hit in leak["hits"])
 
 
 def test_blind_generation_is_one_shot_without_oracle_feedback(tmp_path):
@@ -136,6 +160,12 @@ def test_blind_selftest_passes_with_spec_only_reference_design(tmp_path):
     assert result["generation_feedback_used"] is False
     assert result["salvaged_tests"] == 0
     assert result["leakage"]["ok"] is True
+    assert result["invariant_features"] == {
+        name: True for name in dh.INVARIANT_FEATURE_NAMES}
+    assert result["execution"]["mutation_score_basis"] == \
+        "baseline_passing_tests_only"
+    assert result["execution"]["suite_baseline_pass"] is True
+    assert result["execution"]["baseline_tests"]["failed"] == 0
 
 
 def test_requested_eligible_requirement_ids_get_targeted_validator_hint(
@@ -166,3 +196,100 @@ def test_requested_eligible_requirement_ids_get_targeted_validator_hint(
             "oracle": "contract"}]) if f.get("ok") is False]
     assert any(f["id"] == "invariant_contract_unknown"
                and "requirement id" in f["evidence"] for f in fails), fails
+
+
+def test_blind_conformance_rejects_contract_violating_test_before_freeze(tmp_path):
+    case = _case("H2_discount_cents")
+    invs = dh.it.normalize_invariants(dh.reference_invariants(case))
+    clauses = [o["id"] for i in invs
+               for o in ic.statement_obligations(i)
+               if o.get("kind") == "clause" and o.get("id")]
+    payload = json.dumps({"tests": [{
+        "name": "test_bad", "kind": "positive",
+        "intent": "I1:clause:1", "covers": clauses,
+        "group": "conformance-negative",
+        "code": ("from pricetag.pricing import missing_symbol\n\n"
+                 "def test_bad():\n"
+                 "    assert missing_symbol(1) == 0\n"),
+    }], "mutations": []})
+    calls: list[str] = []
+
+    def chat(messages, n):
+        calls.append(str(messages[-1].get("content") or ""))
+        return {"content": payload, "timings": {}}
+
+    report = dh.run_case(
+        case, planner_fn=dh.make_fake_planner(
+            case, include_visible_tests=False),
+        test_chat_fn=chat, evaluation_mode="blind",
+        run_root=tmp_path / "conformance_reject",
+        fail_fast=False)
+    assert report["pass"] is False
+    assert report["early_abort"] == "invariant_conformance_failed"
+    assert report["execution"]["verdict"] == "invariant_conformance_failed"
+    assert report["execution"]["baseline_ok"] is False
+    assert report["execution"]["conformance_ok"] is None or \
+        report["execution"]["conformance_ok"] is False
+    assert report["generation_feedback_used"] is False
+    assert report["salvaged_tests"] == 0
+    assert len(calls) == 1
+    assert "PYTEST OUTPUT" not in calls[0]
+    entry = report["generated_tests"]["per_invariant"][0]
+    assert entry["conformance_ok"] is False
+    assert entry["conformance_blocking_count"] >= 1
+    assert entry["rejected_tests"] == ["test_bad"]
+    assert any(item["rule"] == "undeclared_import_symbol"
+               for item in entry["conformance"]["blocking"])
+
+
+def test_blind_conformance_feature_toggle_controls_gate(tmp_path, monkeypatch):
+    case = _case("H2_discount_cents")
+    invs = dh.it.normalize_invariants(dh.reference_invariants(case))
+    clauses = [o["id"] for i in invs
+               for o in ic.statement_obligations(i)
+               if o.get("kind") == "clause" and o.get("id")]
+    payload = json.dumps({"tests": [{
+        "name": "test_bad", "kind": "positive",
+        "intent": "I1:clause:1", "covers": clauses,
+        "group": "conformance-negative",
+        "code": ("from pricetag.pricing import missing_symbol\n\n"
+                 "def test_bad():\n"
+                 "    assert missing_symbol(1) == 0\n"),
+    }], "mutations": []})
+
+    def chat(messages, n):
+        return {"content": payload, "timings": {}}
+
+    monkeypatch.setenv("DESIGN_HELDOUT_INVARIANT_FEATURES",
+                       "prompt,card,obligations,sizing")
+    report = dh.run_case(
+        case, planner_fn=dh.make_fake_planner(
+            case, include_visible_tests=False),
+        test_chat_fn=chat, evaluation_mode="blind",
+        run_root=tmp_path / "conformance_off", fail_fast=False)
+    assert report["invariant_features"]["conformance"] is False
+    assert report.get("early_abort") != "invariant_conformance_failed"
+    first = report["generated_tests"]["per_invariant"][0]
+    assert "conformance_ok" not in first
+
+def test_derived_audit_prompt_hidden_gold_name_still_flagged():
+    case = _case("H11_split_evenly")
+    gold_name = ""
+    import re
+    for t in case.get("gold_tests") or []:
+        found = re.findall(r"def\s+(test_[A-Za-z0-9_]+)",
+                           str(t.get("code") or ""))
+        if found:
+            gold_name = found[0]
+            break
+    assert gold_name
+    derived = ("You are an adversarial test-suite auditor.\\n"
+               "GENERATED TESTS: def %s(): pass" % gold_name)
+    assert dh.audit_leakage(case, [derived], test_blind=True)["ok"] is False
+    generated = [{"name": gold_name,
+                  "code": "def %s(): pass" % gold_name}]
+    assert dh.audit_leakage(
+        case, [derived], test_blind=True,
+        generated_tests=generated)["ok"] is True
+    external = "Please write def %s(): pass" % gold_name
+    assert dh.audit_leakage(case, [external], test_blind=True)["ok"] is False

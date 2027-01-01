@@ -330,6 +330,61 @@ def test_is_import_error_markers():
     assert not it.is_import_error("E   assert 2 == 3\n1 failed")
 
 
+def test_parse_generation_preserves_sizing_metadata():
+    payload = json.dumps({"tests": [{
+        "name": "test_x", "kind": "property",
+        "intent": "I1:clause:1",
+        "covers": ["I1:clause:1", "I1:hint:boundary"],
+        "group": "validation:limit",
+        "code": "def test_x():\n    assert fn(1) == 1\n",
+    }], "mutations": []})
+    gen = it.parse_generation(payload)
+    assert gen is not None
+    test = gen["tests"][0]
+    assert test["intent"] == "I1:clause:1"
+    assert test["covers"] == ["I1:clause:1", "I1:hint:boundary"]
+    assert test["group"] == "validation:limit"
+
+
+def test_baseline_failure_kind_and_summary_fields():
+    assert it.baseline_failure_kind({"guards": ["bad"]}) == "guard"
+    assert it.baseline_failure_kind({"flaky": True}) == "flaky"
+    assert it.baseline_failure_kind({
+        "baseline": {"ok": False, "rc": None, "tail": "timeout after 5s"}},
+    ) == "timeout"
+    assert it.baseline_failure_kind({
+        "baseline": {"ok": False, "rc": 1,
+                     "tail": "E   assert 1 == 2\nAssertionError"}},
+    ) == "assertion"
+    assert it.baseline_failure_kind({
+        "baseline": {"ok": False, "rc": 1,
+                     "tail": "Traceback (most recent call last):\nValueError"}},
+    ) == "exception"
+    assert it.baseline_failure_kind({
+        "baseline": {"ok": False, "rc": 1,
+                     "tail": "ERROR collecting tests/test_x.py\n"
+                             "parametrize row shape invalid"}},
+    ) == "collection"
+    assert it.baseline_failure_kind({
+        "baseline": {"ok": False, "rc": 1,
+                     "tail": "ModuleNotFoundError: No module named 'x'"}},
+    ) == "import"
+    good = {"name": "test_good", "baseline": {"ok": True}}
+    bad = {"name": "test_bad",
+           "baseline": {"ok": False, "rc": 1,
+                        "tail": "E   assert 1 == 2\nAssertionError"}}
+    summary = it.summarize([{
+        "verdict": "enforced", "mutation_score": 1.0, "coverage": None,
+        "has_negative": True, "tests": [good, bad],
+    }])
+    bt = summary["baseline_tests"]
+    assert bt["total"] == 2
+    assert bt["passed"] == 1
+    assert bt["failed"] == 1
+    assert bt["pass_ratio"] == 0.5
+    assert bt["failure_kinds"] == {"assertion": 1}
+
+
 def test_summarize_empty_and_mixed():
     assert it.summarize([])["n"] == 0
     mixed = [
@@ -435,6 +490,206 @@ def test_http_chat_parses_response():
     assert out["content"] == "hello"
     assert out["timings"]["predicted_n"] == 3
     assert out["finish_reason"] == "stop"
+    assert out["reasoning"] == ""
+
+
+def test_http_chat_sends_reasoning_budget_and_reserves_answer(monkeypatch):
+    seen = {}
+
+    class _Resp:
+        def __init__(self, payload):
+            self._payload = payload
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return self._payload
+
+    def fake_urlopen(req, timeout=600.0):
+        seen["body"] = json.loads(req.data.decode("utf-8"))
+        return _Resp(json.dumps({
+            "choices": [{"message": {"content": "{}",
+                                     "reasoning_content": "thought"},
+                         "finish_reason": "stop"}],
+            "timings": {"predicted_n": 9},
+        }).encode("utf-8"))
+
+    monkeypatch.setattr(it.urllib.request, "urlopen", fake_urlopen)
+    out = it.http_chat(
+        8123, [{"role": "user", "content": "hi"}], 77, thinking=True,
+        reasoning_budget_tokens=500, reasoning_budget_message="stop now")
+    body = seen["body"]
+    assert body["chat_template_kwargs"] == {"enable_thinking": True}
+    assert body["max_tokens"] == 577
+    assert body["reasoning_budget_tokens"] == 500
+    assert body["reasoning_budget_message"] == "stop now"
+    assert out["content"] == "{}"
+    assert out["reasoning"] == "thought"
+    assert out["reasoning_budget_tokens"] == 500
+    assert out["request_max_tokens"] == 577
+
+
+def test_http_chat_thinking_off_omits_reasoning_budget(monkeypatch):
+    seen = {}
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return json.dumps({
+                "choices": [{"message": {"content": "{}"},
+                             "finish_reason": "stop"}],
+                "timings": {},
+            }).encode("utf-8")
+
+    def fake_urlopen(req, timeout=600.0):
+        seen["body"] = json.loads(req.data.decode("utf-8"))
+        return _Resp()
+
+    monkeypatch.setattr(it.urllib.request, "urlopen", fake_urlopen)
+    it.http_chat(8123, [{"role": "user", "content": "hi"}], 77,
+                 thinking=False, reasoning_budget_tokens=500,
+                 reasoning_budget_message="stop now")
+    body = seen["body"]
+    assert body["chat_template_kwargs"] == {"enable_thinking": False}
+    assert body["max_tokens"] == 77
+    assert "reasoning_budget_tokens" not in body
+    assert "reasoning_budget_message" not in body
+
+
+def test_http_chat_reasoning_budget_env_defaults(monkeypatch):
+    seen = {}
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return json.dumps({
+                "choices": [{"message": {"content": "{}"},
+                             "finish_reason": "stop"}],
+                "timings": {},
+            }).encode("utf-8")
+
+    def fake_urlopen(req, timeout=600.0):
+        seen["body"] = json.loads(req.data.decode("utf-8"))
+        return _Resp()
+
+    monkeypatch.setenv("INVARIANT_THINKING", "1")
+    monkeypatch.setenv("INVARIANT_REASONING_BUDGET", "1200")
+    monkeypatch.setenv("INVARIANT_REASONING_BUDGET_MESSAGE", "finish now")
+    monkeypatch.setattr(it.urllib.request, "urlopen", fake_urlopen)
+    it.http_chat(8123, [{"role": "user", "content": "hi"}], 16)
+    body = seen["body"]
+    assert body["max_tokens"] == 1216
+    assert body["reasoning_budget_tokens"] == 1200
+    assert body["reasoning_budget_message"] == "finish now"
+
+
+def test_http_chat_continue_wire_format(monkeypatch):
+    seen = {}
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return json.dumps({
+                "id": "chatcmpl-abc",
+                "message_id": "chatcmpl-abc",
+                "choices": [{"message": {"content": "continued"},
+                             "finish_reason": "stop"}],
+                "timings": {"prompt_n": 1, "predicted_n": 2},
+            }).encode("utf-8")
+
+    def fake_urlopen(req, timeout=600.0):
+        seen["body"] = json.loads(req.data.decode("utf-8"))
+        return _Resp()
+
+    monkeypatch.setattr(it.urllib.request, "urlopen", fake_urlopen)
+    out = it.http_chat_continue(8123, "chatcmpl-abc", 4000, thinking=False)
+    body = seen["body"]
+    assert "messages" not in body
+    assert body["previous_message_id"] == "chatcmpl-abc"
+    assert body["max_tokens"] == 4000
+    assert out["content"] == "continued"
+    assert out["message_id"] == "chatcmpl-abc"
+
+    monkeypatch.setenv("INVARIANT_REASONING_BUDGET", "600")
+    seen.clear()
+    out2 = it.http_chat_continue(8123, "chatcmpl-abc", 4000, thinking=True)
+    assert seen["body"]["max_tokens"] == 4600
+    assert out2["request_max_tokens"] == 4600
+
+
+def test_chat_with_continuation_falls_back_when_server_state_missing():
+    from harness.invariant.support.generation_chat import chat_with_continuation
+    seen = []
+
+    def chat(msgs, n):
+        seen.append(("chat", [dict(m) for m in msgs], n))
+        if len(seen) == 1:
+            return {"content": "part1", "finish_reason": "length",
+                    "message_id": "chatcmpl-1", "timings": {}}
+        return {"content": " part2", "finish_reason": "stop",
+                "timings": {}}
+
+    def continue_message(mid, n):
+        seen.append(("continue", mid, n))
+        return {"content": "", "error": "unknown previous_message_id",
+                "finish_reason": None, "timings": {}}
+
+    chat.continue_message = continue_message
+    final, meta = chat_with_continuation(
+        chat, [{"role": "user", "content": "hi"}], 10,
+        max_n_predict=30, extend_step=10)
+    assert final["content"] == "part1 part2"
+    assert final["finish_reason"] == "stop"
+    assert [x[0] for x in seen] == ["chat", "continue", "chat"]
+    assert meta["continuation_fallbacks"][0]["from"] == "message_id"
+    assert meta["continuation_fallbacks"][0]["to"] == "transcript"
+    assert "unknown previous_message_id" in \
+        meta["continuation_fallbacks"][0]["error"]
+
+
+def test_generate_uses_server_message_id_continuation(tmp_path):
+    ws = _ws(tmp_path)
+    full = json.dumps(GOOD)
+    seen = []
+
+    def chat(msgs, n):
+        seen.append(("start", [dict(m) for m in msgs], n))
+        return {"content": full[:18], "finish_reason": "length",
+                "message_id": "chatcmpl-1", "timings": {}}
+
+    def continue_message(message_id, n):
+        seen.append(("continue", message_id, n))
+        return {"content": full, "finish_reason": "stop",
+                "message_id": message_id, "timings": {}}
+
+    chat.continue_message = continue_message
+    invs = it.normalize_invariants(["x"])
+    out = it.generate_tests(chat, invs, ws, n_predict=1000, max_n_predict=3000)
+    rec = out["I1"]
+    assert rec["generation"] is not None
+    assert len(seen) == 2
+    assert seen[1] == ("continue", "chatcmpl-1", 2600)
+    assert rec["continuations"][0]["via"] == "message_id"
+    assert rec["continuation_turns"] == 1
 
 
 # --------------------------------------------------------------------------
@@ -617,17 +872,21 @@ def test_generate_survives_chat_exception(tmp_path):
     assert out["I1"]["generation"] is None
     assert "server down" in (out["I1"]["error"] or "")
 
-def test_generate_extends_on_length(tmp_path):
+def test_generate_extends_on_length_continues_partial_output(tmp_path):
     ws = _ws(tmp_path)
     calls = []
+    seen = []
+    full = json.dumps(GOOD)
+    split = len(full) // 2
 
     def chat(msgs, n):
         calls.append(n)
+        seen.append([dict(m) for m in msgs])
         if len(calls) == 1:
-            return {"content": "{\"tests\": [", "finish_reason": "length",
-                    "timings": {"predicted_n": n}}
-        return {"content": json.dumps(GOOD), "finish_reason": "stop",
-                "timings": {"predicted_n": 50}}
+            return {"content": full[:split], "finish_reason": "length",
+                    "timings": {"prompt_n": 10, "predicted_n": n}}
+        return {"content": full[split:], "finish_reason": "stop",
+                "timings": {"prompt_n": 20, "predicted_n": 50}}
 
     invs = it.normalize_invariants(["x"])
     out = it.generate_tests(chat, invs, ws, n_predict=1000, max_n_predict=3000)
@@ -635,6 +894,35 @@ def test_generate_extends_on_length(tmp_path):
     assert calls == [1000, 2600]
     assert rec["generation"] is not None
     assert rec["budget_extensions"] == [{"from": 1000, "to": 2600}]
+    assert rec["continuation_turns"] == 1
+    assert rec["predicted_n"] == 1050
+    assert len(seen) == 2
+    assert len(seen[1]) == len(seen[0]) + 2
+    assert seen[1][:2] == seen[0]
+    assert seen[1][2]["role"] == "assistant"
+    assert seen[1][2]["content"] == full[:split]
+    assert seen[1][3]["role"] == "user"
+    assert "Continue from the exact point" in seen[1][3]["content"]
+
+
+def test_generate_continuation_dedupes_repeated_prefix(tmp_path):
+    ws = _ws(tmp_path)
+    full = json.dumps(GOOD)
+    split = 20
+    calls = []
+
+    def chat(msgs, n):
+        calls.append(n)
+        if len(calls) == 1:
+            return {"content": full[:split], "finish_reason": "length"}
+        # Model restarts and returns the full object including the prefix.
+        return {"content": full, "finish_reason": "stop"}
+
+    invs = it.normalize_invariants(["x"])
+    out = it.generate_tests(chat, invs, ws, n_predict=1000, max_n_predict=3000)
+    assert out["I1"]["generation"] is not None
+    assert out["I1"]["raw"].startswith(full[:split])
+    assert out["I1"]["raw"].count(full[:split]) == 1
 
 def test_hanging_test_times_out_to_invalid(tmp_path):
     ws = _ws(tmp_path)
@@ -927,6 +1215,30 @@ def test_repair_loop_recovers_gold_fixture(tmp_path):
         ws, work, min_valid_mutants=3)
     assert vr["verdict"] == "enforced", vr
     assert vr["mutation_score"] == 1.0
+
+def test_validate_one_eval_fanout_matches_sequential(tmp_path):
+    ws = _ws(tmp_path)
+    inv = it.normalize_invariants([{"id": "I1", "statement": "add sums",
+                                    "target": "mypkg.core:add"}])[0]
+    rec = {"invariant": inv,
+           "generation": {"tests": list(MULTI["tests"]),
+                          "mutations": list(MULTI["mutations"])}}
+    work1 = tmp_path / "work1"
+    work4 = tmp_path / "work4"
+    work1.mkdir(); work4.mkdir()
+    r1 = it.validate_one(rec, ws, work1, min_mutation_score=0.5,
+                         min_valid_mutants=1, coverage=True,
+                         eval_fanout=1)
+    r4 = it.validate_one(rec, ws, work4, min_mutation_score=0.5,
+                         min_valid_mutants=1, coverage=True,
+                         eval_fanout=4)
+    assert (r1["verdict"], r1["mutation_score"], r1["valid_mutants"],
+            r1["caught_mutants"], r1["baseline"]) == (
+                r4["verdict"], r4["mutation_score"], r4["valid_mutants"],
+                r4["caught_mutants"], r4["baseline"])
+    assert (r1.get("coverage") or {}).get("ratio") == \
+        (r4.get("coverage") or {}).get("ratio")
+
 
 def test_repair_keeps_best_attempt(tmp_path):
     ws = _ws(tmp_path)

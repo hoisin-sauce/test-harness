@@ -6,9 +6,33 @@ from pathlib import Path
 import invariant_contract as ic
 
 
+from harness.invariant.support import invariant_contract as ic
+
+
 def _inv(statement: str) -> dict:
     return {"id": "I1", "statement": statement,
             "target": "tpkg.mod:fn", "covers": ["fn"]}
+
+
+def test_statement_obligations_have_stable_ids_and_blind_card_guardrail():
+    inv = _inv("fn(x, *, limit=5) returns x; invalid limit raises ValueError")
+    obs = ic.statement_obligations(inv)
+    ids = [o.get("id") for o in obs]
+    assert ids and len(ids) == len(set(ids))
+    assert "I1:clause:1" in ids and "I1:clause:2" in ids
+    assert any(i.startswith("I1:hint:") for i in ids if i)
+    card = ic.statement_obligation_card(obs, blind=True)
+    assert "I1:clause:1" in card and "I1:clause:2" in card
+    assert "REQUIRED clause" in card and "OPTIONAL hint" in card
+    assert any(o.get("required") is True for o in obs
+               if o.get("kind") == "clause")
+    assert any(o.get("required") is False for o in obs
+               if o.get("kind") == "hint")
+    assert "optional hints are guidance only" in card.lower()
+    assert "unstated helpers" in card
+    assert "synthetic-only" not in card
+    default_card = ic.statement_obligation_card(obs)
+    assert "synthetic-only" in default_card
 
 
 def test_statement_obligations_cover_clauses_and_hints():

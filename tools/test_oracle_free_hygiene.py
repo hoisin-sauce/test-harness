@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -64,7 +65,19 @@ BLIND_PROMPT_MODULES = (
     "design.py",
     "design_contract.py",
     "harness/design/stage.py",
-    "harness/design/contract_eval.py",
+    "harness/design/semantic_defect_guidance.py",
+    "harness/design/audit_grounding.py",
+    "harness/design/test_audit.py",
+    "harness/invariant/prompts.py",
+    "harness/invariant/support/contract_card.py",
+    "harness/invariant/support/case_obligations.py",
+    "harness/invariant/support/branch_isolation.py",
+    "harness/invariant/support/branch_audit.py",
+    "harness/invariant/support/invariant_contract.py",
+    "harness/invariant/support/invariant_obligations.py",
+    "harness/invariant/support/invariant_prompt_variants.py",
+    "harness/invariant/support/invariant_retry_prompt.py",
+    "harness/invariant/support/invariant_synthetic_reference.py",
     "invariant_synthetic_reference.py",
     "invariant_contract.py",
     "invariant_tests.py",
@@ -82,7 +95,26 @@ BLIND_PROMPT_MODULES = (
     "invariant_repair_v2.py",
     "invariant_selection.py",
     "invariant_source_mutants.py",
+    "harness/invariant/support/static_recovery.py",
+    "harness/invariant/support/public_contract_checks.py",
+    "harness/invariant/support/pure_assertion_checks.py",
+    "harness/invariant/support/public_family_checks.py",
+
+    "harness/invariant/support/deterministic_semantics.py",
+    "harness/invariant/support/constraint_model.py",
+    "harness/invariant/support/case_coverage.py",
+    "harness/invariant/support/public_validator.py",
+    "harness/invariant/support/local_attribute_guards.py",
+    "harness/invariant/support/logic_verifier_provider.py",
+    "harness/invariant/support/test_preprocess.py",
+    "harness/invariant/support/test_quality.py",
+    "harness/invariant/support/test_sizing.py",
+    "harness/invariant/support/assertion_quality.py",
 )
+
+
+def _prompt_module_path(name: str) -> Path:
+    return (ROOT / name) if "/" in name else (TOOLS / name)
 
 
 def _string_constants(path: Path) -> list[str]:
@@ -97,25 +129,25 @@ def _string_constants(path: Path) -> list[str]:
 def test_blind_prompt_builders_have_no_fixture_tailoring_terms():
     hits: list[tuple[str, str]] = []
     for name in BLIND_PROMPT_MODULES:
-        path = TOOLS / name
-        if not path.exists():
-            continue
+        path = _prompt_module_path(name)
+        assert path.is_file(), f"missing prompt module: {name}"
         # Inspect string constants only: identifiers/comments are code, while
         # prompts/caveats/cards are built from string constants.
         for s in _string_constants(path):
             low = s.lower()
             for term in FORBIDDEN_BLIND_TERMS:
-                if term.lower() in low:
+                if term == "sk-":
+                    if re.search(r"(?<![a-z0-9_])sk-", low):
+                        hits.append((name, term))
+                elif term.lower() in low:
                     hits.append((name, term))
     assert not hits, f"fixture-specific tailoring terms in prompt strings: {hits}"
     # No fixture IDs in prompt-builder string constants.
     for name in BLIND_PROMPT_MODULES:
-        path = TOOLS / name
-        if not path.exists():
-            continue
+        path = _prompt_module_path(name)
+        assert path.is_file(), f"missing prompt module: {name}"
         for s in _string_constants(path):
-            import re
-            assert not re.search(r"\bG(?:[1-9]|1[0-4])\b", s), (
+            assert not re.search(r"\b(?:G(?:[1-9]|1[0-4])|H(?:[1-9]|1\d|2[0-4]))\b", s), (
                 f"fixture ID in prompt string of {name}: {s[:120]!r}")
 
 
@@ -190,14 +222,54 @@ def test_all_prompt_modules_have_zero_heldout_vocabulary_contamination():
     ph, manifest = _vocab_manifest()
     hits = []
     for name in BLIND_PROMPT_MODULES:
-        path = TOOLS / name
-        if not path.exists():
-            continue
+        path = _prompt_module_path(name)
+        assert path.is_file(), f"missing prompt module: {name}"
         for text in ph.prompt_module_strings(path):
             res = ph.find_contamination(text, manifest)
             if not res["ok"]:
                 hits.append((name, res["hits"]))
     assert not hits, f"held-out vocabulary in prompt modules: {hits}"
+
+
+def test_manifest_sync_and_injected_token_negative_controls():
+    from pathlib import Path as _Path
+    buildchain = str(_Path(__file__).resolve().parent.parent / "buildchain")
+    if buildchain not in sys.path:
+        sys.path.insert(0, buildchain)
+    import design_heldout_bench as dh
+    raw = json.loads(
+        (_Path(__file__).resolve().parent.parent / "buildchain" /
+         "design_heldout_vocab.json").read_text(encoding="utf-8"))
+    for key in ("answer_phrases", "constants", "error_names",
+                "gold_test_names", "modules", "mutant_descriptions",
+                "packages", "symbols"):
+        assert raw.get(key), f"manifest key {key} is empty"
+    cases = dh.discover_cases()
+    assert {c.get("package") for c in cases} <= set(raw["packages"])
+    gold_names = set()
+    mutations = set()
+    for c in cases:
+        for t in c.get("gold_tests") or []:
+            gold_names.update(re.findall(
+                r"def\s+(test_[A-Za-z0-9_]+)", str(t.get("code") or "")))
+        for m in c.get("gold_mutations") or []:
+            desc = str(m.get("description") or "").strip()
+            if desc:
+                mutations.add(desc)
+    assert gold_names <= set(raw["gold_test_names"])
+    assert mutations <= set(raw["mutant_descriptions"])
+    ph, manifest = _vocab_manifest()
+    probes = [
+        str(raw["gold_test_names"][0]),
+        str(raw["packages"][0]),
+        str(raw["symbols"][0]),
+        str(raw["constants"][0]),
+        str(raw["answer_phrases"][0]),
+        str(raw["mutant_descriptions"][0]),
+    ]
+    for probe in probes:
+        assert ph.find_contamination(
+            "injected fixture text: " + probe, manifest)["ok"] is False
 
 
 def test_prompt_contamination_gate_rejects_literal_and_semantic_leaks():
